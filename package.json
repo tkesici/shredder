@@ -1,0 +1,23 @@
+{
+  "name": "guitar-stage-3d",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Sahne Yıldızı 3D — 3D Konser Sahnesi Gitar Çalma ve Ritim Oyunu",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.5.3",
+    "tailwindcss": "^3.4.17",
+    "typescript": "~5.7.2",
+    "vite": "^6.2.0"
+  }
+}
