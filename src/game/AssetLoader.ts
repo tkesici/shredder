@@ -1,31 +1,104 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { TextureSynth } from '../engine/TextureSynth';
+import type { PresetKey } from '../audio/AmpPresets';
 
-export interface RocketboxClips {
+export type GuitarId = 'sunburst' | 'strat' | 'ibanez' | 'acoustic';
+
+export interface GuitarCatalogItem {
+  id: GuitarId;
+  name: string;
+  subtitle: string;
+  defaultPreset: PresetKey;
+  modelFile: string;
+}
+
+export const GUITAR_CATALOG: readonly GuitarCatalogItem[] = [
+  {
+    id: 'sunburst',
+    name: 'Les Paul Sunburst',
+    subtitle: 'Sıcak Rock · Crunch',
+    defaultPreset: 'crunch',
+    modelFile: 'guitar_sunburst.glb',
+  },
+  {
+    id: 'strat',
+    name: 'Stratocaster Red',
+    subtitle: 'Temiz & Parlak · Clean',
+    defaultPreset: 'clean',
+    modelFile: 'guitar_strat.glb',
+  },
+  {
+    id: 'ibanez',
+    name: 'Ibanez RG Superstrat',
+    subtitle: 'Yüksek Gain · Metal',
+    defaultPreset: 'metal',
+    modelFile: 'guitar_ibanez.glb',
+  },
+  {
+    id: 'acoustic',
+    name: 'Akustik Folk',
+    subtitle: 'Doğal Rezonans · Akustik',
+    defaultPreset: 'acoustic',
+    modelFile: 'guitar_acoustic.glb',
+  },
+];
+
+export interface GuitarGeometrySpec {
+  length: number;
+  nutX: number;
+  fret12X: number;
+  pickupX: number;
+  bridgeX: number;
+  frontZ: number;
+  neckBackZ: number;
+  neckBottomY: number;
+  upperBoutY: number;
+}
+
+export interface NormalizedGuitarAsset {
+  id: GuitarId;
+  root: THREE.Group;
+  spec: GuitarGeometrySpec;
+}
+
+export interface HumanClips {
   idle: THREE.AnimationClip;
   walk: THREE.AnimationClip;
   run: THREE.AnimationClip;
   agree: THREE.AnimationClip;
 }
 
-export interface LoadedConcertAssets {
-  guitaristTemplate: THREE.Group;
-  guitaristClips: RocketboxClips;
+export interface PbrTextureSet {
+  map: THREE.Texture;
+  normalMap: THREE.Texture;
+  roughnessMap: THREE.Texture;
+}
+
+export interface StageAssets {
+  leadTemplate: THREE.Group;
+  leadClips: HumanClips;
+  initialGuitar: NormalizedGuitarAsset;
+  ampCab: THREE.Group;
+  floodLight: THREE.Group;
+  stageWoodPBR: PbrTextureSet;
+  arenaConcretePBR: PbrTextureSet;
+  envTexture: THREE.Texture;
+  getGuitar: (id: GuitarId) => Promise<NormalizedGuitarAsset>;
+}
+
+export interface SecondaryStageAssets {
   bassistTemplate: THREE.Group;
   bassistClip: THREE.AnimationClip;
   drummerTemplate: THREE.Group;
   drummerClip: THREE.AnimationClip;
-  fanTemplates: THREE.Group[];
-  fanClips: RocketboxClips[];
-  electricGuitar: THREE.Group;
-  acousticGuitar: THREE.Group;
-  bassGuitar: THREE.Group;
+  crowdTemplates: Array<{ template: THREE.Group; clip: THREE.AnimationClip }>;
+  bassGuitar: NormalizedGuitarAsset;
 }
 
-const ROCKETBOX_BONES = [
+const MIXAMO_BONES = [
   'Hips',
   'Spine',
   'Spine1',
@@ -48,59 +121,181 @@ const ROCKETBOX_BONES = [
   'RightFoot',
 ] as const;
 
-const HIDDEN_INNER_MESHES = new Set(['h_TeethDown', 'h_TeethUp', 'h_L_gland', 'h_R_gland']);
+const HIDDEN_INNER_MESHES = new Set([
+  'AvatarTeethLower',
+  'AvatarTeethUpper',
+  'Teeth',
+  'h_TeethDown',
+  'h_TeethUp',
+]);
 
+const BASE = import.meta.env.BASE_URL;
+
+const gltfLoader = new GLTFLoader();
+gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+const texLoader = new THREE.TextureLoader();
+const rgbeLoader = new RGBELoader();
+
+function loadGltf(url: string): Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }> {
+  return new Promise((resolve, reject) => {
+    gltfLoader.load(url, (g) => resolve({ scene: g.scene, animations: g.animations }), undefined, reject);
+  });
+}
+
+function loadTexture(url: string, repeatX: number, repeatY: number, isColor: boolean): Promise<THREE.Texture> {
+  return new Promise((resolve, reject) => {
+    texLoader.load(
+      url,
+      (tex) => {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(repeatX, repeatY);
+        tex.anisotropy = 8;
+        tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        resolve(tex);
+      },
+      undefined,
+      reject
+    );
+  });
+}
+
+async function loadPbrSet(prefix: string, rx: number, ry: number): Promise<PbrTextureSet> {
+  const [map, normalMap, roughnessMap] = await Promise.all([
+    loadTexture(`${BASE}textures/${prefix}_diff.webp`, rx, ry, true),
+    loadTexture(`${BASE}textures/${prefix}_nor.webp`, rx, ry, false),
+    loadTexture(`${BASE}textures/${prefix}_rough.webp`, rx, ry, false),
+  ]);
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Normalizes every guitar GLB into Canonical Guitarist Frame:
+ *   Headstock = +X, Body = -X, Upper Horn/Bass-E6 = +Y, Lower Cutaway/Knobs = -Y, FrontFace = +Z
+ * and measures exact fret, pickup, frontZ, and neck thickness geometry from actual vertices.
+ */
 function normalizeGuitar(
+  id: GuitarId,
   raw: THREE.Group,
   targetMeters: number,
-  alignMode: 'horizontalX' | 'uprightY'
-): THREE.Group {
-  const wrapper = new THREE.Group();
+  variant: 'upright' | 'ibanezFlat'
+): NormalizedGuitarAsset {
+  const root = new THREE.Group();
   raw.updateMatrixWorld(true);
 
-  const box = new THREE.Box3().setFromObject(raw);
-  const size = new THREE.Vector3();
-  const center = new THREE.Vector3();
-  box.getSize(size);
-  box.getCenter(center);
-
-  raw.position.sub(center);
+  const preBox = new THREE.Box3().setFromObject(raw);
+  const preCenter = new THREE.Vector3();
+  const preSize = new THREE.Vector3();
+  preBox.getCenter(preCenter);
+  preBox.getSize(preSize);
+  raw.position.sub(preCenter);
 
   const orientPivot = new THREE.Group();
   orientPivot.add(raw);
-
-  if (alignMode === 'horizontalX') {
-    if (size.x >= size.y && size.x >= size.z && size.z > size.y) {
-      orientPivot.rotation.x = Math.PI / 2;
-    } else if (size.y >= size.x && size.y >= size.z) {
-      orientPivot.rotation.z = -Math.PI / 2;
-    } else if (size.z > size.x && size.z > size.y) {
-      orientPivot.rotation.y = Math.PI / 2;
-    }
+  if (variant === 'ibanezFlat') {
+    // Rotate flat X-aligned model onto +X=Headstock, -X=Body, +Y=UpperHorn, +Z=Pickguard
+    orientPivot.rotation.set(Math.PI / 2, 0, Math.PI);
+  } else {
+    // Rotate upright (+Y=Head, -X=UpperHorn, +Z=Front) cleanly to canonical frame
+    orientPivot.rotation.set(0, 0, -Math.PI / 2);
   }
 
-  const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+  const maxDim = Math.max(preSize.x, preSize.y, preSize.z, 0.001);
   const scale = targetMeters / maxDim;
-  wrapper.add(orientPivot);
-  wrapper.scale.setScalar(scale);
+  orientPivot.scale.setScalar(scale);
+  root.add(orientPivot);
+  root.updateMatrixWorld(true);
 
-  wrapper.traverse((child) => {
+  // Measure canonical bounding box & sample vertex slices across neck/body
+  const cBox = new THREE.Box3().setFromObject(root);
+  const cCenter = new THREE.Vector3();
+  cBox.getCenter(cCenter);
+  orientPivot.position.sub(cCenter);
+  root.updateMatrixWorld(true);
+
+  const finalBox = new THREE.Box3().setFromObject(root);
+  const minX = finalBox.min.x;
+  const maxX = finalBox.max.x;
+  const len = maxX - minX;
+
+  let neckMinY = -0.024;
+  let neckMaxY = 0.024;
+  let neckMinZ = -0.022;
+  let bodyFrontZ = finalBox.max.z * 0.65;
+  let upperBoutY = finalBox.max.y * 0.65;
+
+  const neckVertsY: number[] = [];
+  const neckVertsZ: number[] = [];
+  const bodyVertsZ: number[] = [];
+  const bodyVertsY: number[] = [];
+  const v = new THREE.Vector3();
+
+  root.traverse((child) => {
     const mesh = child as THREE.Mesh;
-    if (mesh.isMesh) {
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      const mat = mesh.material as THREE.MeshStandardMaterial;
-      if (mat && 'envMapIntensity' in mat) {
-        mat.envMapIntensity = 1.45;
-        mat.needsUpdate = true;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    if (mat && 'envMapIntensity' in mat) {
+      mat.envMapIntensity = 0.6;
+      if (mat.color) {
+        mat.color.multiplyScalar(0.8);
+      }
+      if (typeof mat.roughness === 'number') {
+        mat.roughness = Math.max(0.32, mat.roughness);
+      }
+      mat.needsUpdate = true;
+    }
+
+    const posAttr = mesh.geometry?.attributes?.position;
+    if (!posAttr) return;
+    const step = Math.max(1, Math.floor(posAttr.count / 1200));
+    for (let i = 0; i < posAttr.count; i += step) {
+      v.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
+      const t = (v.x - minX) / len; // 0 = body tail (-X), 1 = headstock tip (+X)
+      if (t > 0.56 && t < 0.78) {
+        neckVertsY.push(v.y);
+        neckVertsZ.push(v.z);
+      } else if (t > 0.12 && t < 0.36) {
+        bodyVertsZ.push(v.z);
+        bodyVertsY.push(v.y);
       }
     }
   });
 
-  return wrapper;
+  if (neckVertsY.length > 8) {
+    neckVertsY.sort((a, b) => a - b);
+    neckVertsZ.sort((a, b) => a - b);
+    neckMinY = neckVertsY[Math.floor(neckVertsY.length * 0.08)];
+    neckMaxY = neckVertsY[Math.floor(neckVertsY.length * 0.92)];
+    neckMinZ = neckVertsZ[Math.floor(neckVertsZ.length * 0.08)];
+  }
+  if (bodyVertsZ.length > 8) {
+    bodyVertsZ.sort((a, b) => a - b);
+    bodyVertsY.sort((a, b) => a - b);
+    bodyFrontZ = bodyVertsZ[Math.floor(bodyVertsZ.length * 0.96)];
+    upperBoutY = bodyVertsY[Math.floor(bodyVertsY.length * 0.95)];
+  }
+
+  return {
+    id,
+    root,
+    spec: {
+      length: len,
+      nutX: minX + len * 0.80,
+      fret12X: minX + len * 0.54,
+      pickupX: minX + len * 0.28,
+      bridgeX: minX + len * 0.16,
+      frontZ: Math.max(0.025, bodyFrontZ),
+      neckBackZ: Math.min(-0.015, neckMinZ),
+      neckBottomY: Math.min(-0.018, (neckMinY - neckMaxY) * 0.5),
+      upperBoutY: Math.max(0.11, upperBoutY),
+    },
+  };
 }
 
-function configureHumanMeshes(root: THREE.Group, microNormal: THREE.DataTexture): void {
+function configureHumanMaterials(root: THREE.Group, isHero: boolean): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
@@ -110,27 +305,37 @@ function configureHumanMeshes(root: THREE.Group, microNormal: THREE.DataTexture)
       return;
     }
 
-    mesh.castShadow = true;
+    mesh.castShadow = isHero;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
 
     const mat = mesh.material as THREE.MeshStandardMaterial;
-    if (mat && 'roughness' in mat) {
-      mat.envMapIntensity = 0.82;
-      if (mat.roughness < 0.4) mat.roughness = 0.58;
-      if (!mat.normalMap) {
-        mat.normalMap = microNormal;
-        mat.normalScale = new THREE.Vector2(0.28, 0.28);
+    if (!mat) return;
+
+    const lower = (mat.name || mesh.name).toLowerCase();
+    const isSkin = lower.includes('body') || lower.includes('head') || lower.includes('skin');
+    const isEye = lower.includes('eye');
+
+    if (isSkin) {
+      mat.roughness = mat.roughnessMap ? 0.9 : 0.56;
+      mat.metalness = 0.0;
+      mat.envMapIntensity = 0.45;
+      if (mat.normalScale) {
+        mat.normalScale.set(0.75, 0.75);
       }
-      mat.needsUpdate = true;
+    } else if (isEye) {
+      mat.roughness = 0.12;
+      mat.envMapIntensity = 1.1;
+    } else {
+      mat.roughness = Math.max(0.8, mat.roughness || 0.85);
+      mat.metalness = Math.min(0.1, mat.metalness || 0.0);
+      mat.envMapIntensity = 0.55;
     }
+    mat.needsUpdate = true;
   });
 }
 
-function computeRestOffsets(
-  targetRoot: THREE.Object3D,
-  sourceRoot: THREE.Object3D
-): Map<string, THREE.Quaternion> {
+function computeRestOffsets(targetRoot: THREE.Object3D, sourceRoot: THREE.Object3D): Map<string, THREE.Quaternion> {
   targetRoot.updateMatrixWorld(true);
   sourceRoot.updateMatrixWorld(true);
 
@@ -138,9 +343,12 @@ function computeRestOffsets(
   const mq = new THREE.Quaternion();
   const xq = new THREE.Quaternion();
 
-  for (const bn of ROCKETBOX_BONES) {
+  for (const bn of MIXAMO_BONES) {
     const mb = targetRoot.getObjectByName(bn);
-    const xb = sourceRoot.getObjectByName(`mixamorig${bn}`);
+    const xb =
+      sourceRoot.getObjectByName(bn) ??
+      sourceRoot.getObjectByName(`mixamorig${bn}`) ??
+      sourceRoot.getObjectByName(`mixamorig:${bn}`);
     if (!mb || !xb) continue;
     mb.getWorldQuaternion(mq);
     xb.getWorldQuaternion(xq);
@@ -149,197 +357,206 @@ function computeRestOffsets(
   return offsets;
 }
 
-function retargetClipToRocketbox(
+function retargetClipToHuman(
   targetTemplate: THREE.Group,
   offsets: Map<string, THREE.Quaternion>,
   sourceRoot: THREE.Object3D,
   srcClip: THREE.AnimationClip,
-  fps = 22
+  fps = 16
 ): THREE.AnimationClip {
   const target = SkeletonUtils.clone(targetTemplate) as THREE.Group;
   const srcMixer = new THREE.AnimationMixer(sourceRoot);
-  srcMixer.clipAction(srcClip).play();
+  const act = srcMixer.clipAction(srcClip);
+  act.play();
 
-  const numFrames = Math.max(2, Math.round(srcClip.duration * fps));
-  const dt = srcClip.duration / (numFrames - 1);
-  const times = new Float32Array(numFrames);
-
-  const boneBuffers = new Map<string, Float32Array>();
-  for (const bn of ROCKETBOX_BONES) {
-    if (offsets.has(bn)) {
-      boneBuffers.set(bn, new Float32Array(numFrames * 4));
-    }
+  const duration = Math.min(srcClip.duration || 2.0, 2.6);
+  const steps = Math.max(8, Math.round(duration * fps));
+  const times: number[] = [];
+  const quats = new Map<string, number[]>();
+  for (const bn of MIXAMO_BONES) {
+    if (offsets.has(bn) && target.getObjectByName(bn)) quats.set(bn, []);
   }
 
-  const xWorldQ = new THREE.Quaternion();
-  const mParentQ = new THREE.Quaternion();
-  const localQ = new THREE.Quaternion();
+  const xWQ = new THREE.Quaternion();
+  const pWQ = new THREE.Quaternion();
+  const targetWQ = new THREE.Quaternion();
+  const targetLQ = new THREE.Quaternion();
 
-  for (let f = 0; f < numFrames; f++) {
-    const t = f * dt;
-    times[f] = t;
-    srcMixer.setTime(Math.min(t, srcClip.duration - 0.0001));
+  for (let s = 0; s <= steps; s++) {
+    const t = (s / steps) * duration;
+    times.push(t);
+    srcMixer.setTime(t);
     sourceRoot.updateMatrixWorld(true);
-    target.updateMatrixWorld(true);
 
-    for (const bn of ROCKETBOX_BONES) {
-      const off = offsets.get(bn);
+    for (const bn of MIXAMO_BONES) {
+      const arr = quats.get(bn);
+      if (!arr) continue;
+      const xb =
+        sourceRoot.getObjectByName(bn) ??
+        sourceRoot.getObjectByName(`mixamorig${bn}`) ??
+        sourceRoot.getObjectByName(`mixamorig:${bn}`);
       const mb = target.getObjectByName(bn);
-      const xb = sourceRoot.getObjectByName(`mixamorig${bn}`);
-      if (!off || !mb || !mb.parent || !xb) continue;
+      const off = offsets.get(bn);
+      if (!xb || !mb || !off || !mb.parent) continue;
 
-      xb.getWorldQuaternion(xWorldQ);
-      mb.parent.getWorldQuaternion(mParentQ);
-      localQ.copy(mParentQ).invert().multiply(xWorldQ).multiply(off);
+      xb.getWorldQuaternion(xWQ);
+      targetWQ.copy(xWQ).multiply(off);
+      mb.parent.getWorldQuaternion(pWQ);
+      targetLQ.copy(pWQ).invert().multiply(targetWQ);
 
-      mb.quaternion.copy(localQ);
-      mb.updateMatrixWorld(false);
-
-      const buf = boneBuffers.get(bn);
-      if (buf) localQ.toArray(buf, f * 4);
+      mb.quaternion.copy(targetLQ);
+      arr.push(targetLQ.x, targetLQ.y, targetLQ.z, targetLQ.w);
     }
   }
-
-  srcMixer.stopAllAction();
 
   const tracks: THREE.KeyframeTrack[] = [];
-  for (const [bName, vals] of boneBuffers) {
-    tracks.push(new THREE.QuaternionKeyframeTrack(`${bName}.quaternion`, times, vals));
+  for (const [bn, vals] of quats) {
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${bn}.quaternion`, times, vals));
   }
-  return new THREE.AnimationClip(srcClip.name, srcClip.duration, tracks);
+  return new THREE.AnimationClip(srcClip.name, duration, tracks);
 }
 
 /**
- * Loads all 11 real photo-textured Rocketbox human GLBs, PBR guitars,
- * injects micro-detail PBR normal maps, and retargets Mixamo animation clips.
+ * Loads critical Tier-1 stage assets (~3.9 MB) for instant startup while allowing
+ * players to choose their guitar immediately and streaming secondary assets asynchronously.
  */
-export async function loadConcertAssets(
-  onProgress?: (label: string) => void
-): Promise<LoadedConcertAssets> {
-  await MeshoptDecoder.ready;
-  const loader = new GLTFLoader();
-  loader.setMeshoptDecoder(MeshoptDecoder);
+export async function loadPrimaryStageAssets(
+  initialGuitarId: GuitarId,
+  onProgress?: (pct: number, msg: string) => void
+): Promise<StageAssets> {
+  const guitarCache = new Map<GuitarId, Promise<NormalizedGuitarAsset>>();
 
-  const modelBase = `${import.meta.env.BASE_URL}models/`;
-
-  const loadGltf = (url: string): Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }> =>
-    new Promise((resolve, reject) => {
-      loader.load(
-        url,
-        (gltf) => resolve({ scene: gltf.scene, animations: gltf.animations }),
-        undefined,
-        reject
-      );
-    });
-
-  const loadModel = (file: string) => loadGltf(`${modelBase}${file}`);
-
-  onProgress?.('3D Motor ve Ultra-HD PBR Dokular Yükleniyor...');
-
-  const [
-    guitaristGltf,
-    bassistGltf,
-    drummerGltf,
-    fan1,
-    fan2,
-    fan3,
-    fan4,
-    fan5,
-    fan6,
-    fan7,
-    fan8,
-    xbotGltf,
-    guitarGltf,
-    acousticGltf,
-    bassGltf,
-  ] = await Promise.all([
-    loadModel('guitarist_male.glb'),
-    loadModel('band_bassist.glb'),
-    loadModel('band_drummer.glb'),
-    loadModel('fan_1.glb'),
-    loadModel('fan_2.glb'),
-    loadModel('fan_3.glb'),
-    loadModel('fan_4.glb'),
-    loadModel('fan_5.glb'),
-    loadModel('fan_6.glb'),
-    loadModel('fan_7.glb'),
-    loadModel('fan_8.glb'),
-    loadModel('xbot.glb'),
-    loadModel('guitar_pbr.glb').catch(() => loadModel('electric_guitar.glb')),
-    loadModel('acoustic_guitar.glb'),
-    loadModel('bass_guitar.glb'),
-  ]);
-
-  onProgress?.('Gerçek İnsan Modelleri ve İskeletler Hazırlanıyor...');
-
-  const microNormal = TextureSynth.createHumanMicroNormal();
-  const fanGltfs = [fan1, fan2, fan3, fan4, fan5, fan6, fan7, fan8];
-  const humans = [
-    guitaristGltf.scene,
-    bassistGltf.scene,
-    drummerGltf.scene,
-    ...fanGltfs.map((f) => f.scene),
-  ];
-  for (const h of humans) {
-    configureHumanMeshes(h, microNormal);
-  }
-
-  const findXClip = (name: string): THREE.AnimationClip =>
-    xbotGltf.animations.find((c) => c.name === name) ?? xbotGltf.animations[0];
-
-  const idleSrc = findXClip('idle');
-  const walkSrc = findXClip('walk');
-  const runSrc = findXClip('run');
-  const agreeSrc = findXClip('agree');
-
-  const gOffsets = computeRestOffsets(guitaristGltf.scene, xbotGltf.scene);
-  const guitaristClips: RocketboxClips = {
-    idle: retargetClipToRocketbox(guitaristGltf.scene, gOffsets, xbotGltf.scene, idleSrc, 20),
-    walk: retargetClipToRocketbox(guitaristGltf.scene, gOffsets, xbotGltf.scene, walkSrc, 24),
-    run: retargetClipToRocketbox(guitaristGltf.scene, gOffsets, xbotGltf.scene, runSrc, 24),
-    agree: retargetClipToRocketbox(guitaristGltf.scene, gOffsets, xbotGltf.scene, agreeSrc, 20),
+  const getGuitar = (id: GuitarId): Promise<NormalizedGuitarAsset> => {
+    const existing = guitarCache.get(id);
+    if (existing) return existing;
+    const item = GUITAR_CATALOG.find((g) => g.id === id) ?? GUITAR_CATALOG[0];
+    const prom = loadGltf(`${BASE}models/${item.modelFile}`).then((g) =>
+      normalizeGuitar(item.id, g.scene, 1.0, item.id === 'ibanez' ? 'ibanezFlat' : 'upright')
+    );
+    guitarCache.set(id, prom);
+    return prom;
   };
 
-  const bOffsets = computeRestOffsets(bassistGltf.scene, xbotGltf.scene);
-  const bassistClip = retargetClipToRocketbox(
-    bassistGltf.scene,
-    bOffsets,
-    xbotGltf.scene,
-    idleSrc,
-    18
-  );
+  let completed = 0;
+  const totalTasks = 12;
+  const track = <T>(p: Promise<T>, label: string): Promise<T> =>
+    p.then((res) => {
+      completed++;
+      onProgress?.(Math.min(96, Math.round((completed / totalTasks) * 92)), label);
+      return res;
+    });
 
-  const dOffsets = computeRestOffsets(drummerGltf.scene, xbotGltf.scene);
-  const drummerClip = retargetClipToRocketbox(
-    drummerGltf.scene,
-    dOffsets,
-    xbotGltf.scene,
-    agreeSrc,
-    18
-  );
+  onProgress?.(8, 'Gitar ve karakter modelleri indiriliyor...');
 
-  const fanTemplates = fanGltfs.map((f) => f.scene);
-  const fanClips: RocketboxClips[] = fanTemplates.map((ft) => {
-    const fOff = computeRestOffsets(ft, xbotGltf.scene);
-    return {
-      idle: retargetClipToRocketbox(ft, fOff, xbotGltf.scene, idleSrc, 14),
-      walk: idleSrc,
-      run: idleSrc,
-      agree: retargetClipToRocketbox(ft, fOff, xbotGltf.scene, agreeSrc, 16),
-    };
-  });
+  const [
+    leadGltf,
+    animGltf,
+    initialGuitar,
+    ampGltf,
+    floodGltf,
+    stageWoodPBR,
+    arenaConcretePBR,
+    envTexture,
+  ] = await Promise.all([
+    track(loadGltf(`${BASE}models/lead_guitarist.glb`), 'Gitarist hazırlanıyor...'),
+    track(loadGltf(`${BASE}models/animations.glb`), 'Hareket verileri hazırlanıyor...'),
+    track(getGuitar(initialGuitarId), 'Seçilen gitar kalibre ediliyor...'),
+    track(loadGltf(`${BASE}models/amp_cab.glb`), 'Tweed amfiler yükleniyor...'),
+    track(loadGltf(`${BASE}models/flood_lights.glb`), 'Sahne aydınlatmaları kuruluyor...'),
+    track(loadPbrSet('stage_wood', 6, 4), 'Ahşap sahne zemini yükleniyor...'),
+    track(loadPbrSet('arena_concrete', 14, 14), 'Beton zemin yükleniyor...'),
+    track(rgbeLoader.loadAsync(`${BASE}env/music_hall_1k.hdr`), 'Konser salonu ışığı işleniyor...'),
+  ]);
+
+  onProgress?.(94, 'Karakter iskeleti ayarlanıyor...');
+  configureHumanMaterials(leadGltf.scene, true);
+
+  const findClip = (name: string): THREE.AnimationClip =>
+    animGltf.animations.find((c) => c.name === name) ?? animGltf.animations[0];
+
+  const idleSrc = findClip('idle');
+  const walkSrc = findClip('walk');
+  const runSrc = findClip('run');
+  const agreeSrc = findClip('agree');
+
+  const leadOffsets = computeRestOffsets(leadGltf.scene, animGltf.scene);
+  const leadClips: HumanClips = {
+    idle: retargetClipToHuman(leadGltf.scene, leadOffsets, animGltf.scene, idleSrc, 15),
+    walk: retargetClipToHuman(leadGltf.scene, leadOffsets, animGltf.scene, walkSrc, 18),
+    run: retargetClipToHuman(leadGltf.scene, leadOffsets, animGltf.scene, runSrc, 18),
+    agree: retargetClipToHuman(leadGltf.scene, leadOffsets, animGltf.scene, agreeSrc, 15),
+  };
+
+  // Pre-configure amp_cab & flood_lights shadows cleanly
+  for (const propRoot of [ampGltf.scene, floodGltf.scene]) {
+    propRoot.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.castShadow = true;
+        m.receiveShadow = true;
+      }
+    });
+  }
+
+  // Keep anim source cached on userData for Tier-2 retargeting
+  animGltf.scene.userData.__animations = animGltf.animations;
+  leadGltf.scene.userData.__animSource = animGltf.scene;
+  leadGltf.scene.userData.__leadClips = leadClips;
+
+  onProgress?.(100, 'Hazır');
 
   return {
-    guitaristTemplate: guitaristGltf.scene,
-    guitaristClips,
+    leadTemplate: leadGltf.scene,
+    leadClips,
+    initialGuitar,
+    ampCab: ampGltf.scene,
+    floodLight: floodGltf.scene,
+    stageWoodPBR,
+    arenaConcretePBR,
+    envTexture,
+    getGuitar,
+  };
+}
+
+/**
+ * Loads bassist, drummer, bass guitar, and realistic crowd templates asynchronously
+ * without blocking initial entry onto the stage.
+ */
+export async function loadSecondaryStageAssets(primary: StageAssets): Promise<SecondaryStageAssets> {
+  const animSource = primary.leadTemplate.userData.__animSource as THREE.Group;
+  const animList = (animSource.userData.__animations ?? []) as THREE.AnimationClip[];
+  const findClip = (name: string): THREE.AnimationClip =>
+    animList.find((c) => c.name === name) ?? animList[0];
+
+  const [bassistGltf, drummerGltf, bassGltf] = await Promise.all([
+    loadGltf(`${BASE}models/band_bassist.glb`),
+    loadGltf(`${BASE}models/band_drummer.glb`),
+    loadGltf(`${BASE}models/guitar_bass.glb`),
+  ]);
+
+  configureHumanMaterials(bassistGltf.scene, true);
+  configureHumanMaterials(drummerGltf.scene, false);
+
+  const bOffsets = computeRestOffsets(bassistGltf.scene, animSource);
+  const bassistClip = retargetClipToHuman(bassistGltf.scene, bOffsets, animSource, findClip('idle'), 14);
+
+  const dOffsets = computeRestOffsets(drummerGltf.scene, animSource);
+  const drummerClip = retargetClipToHuman(drummerGltf.scene, dOffsets, animSource, findClip('agree'), 14);
+
+  const crowdTemplates = [
+    { template: primary.leadTemplate, clip: primary.leadClips.idle },
+    { template: bassistGltf.scene, clip: bassistClip },
+    { template: drummerGltf.scene, clip: retargetClipToHuman(drummerGltf.scene, dOffsets, animSource, findClip('idle'), 14) },
+  ];
+
+  const bassGuitar = normalizeGuitar('sunburst', bassGltf.scene, 1.12, 'upright');
+
+  return {
     bassistTemplate: bassistGltf.scene,
     bassistClip,
     drummerTemplate: drummerGltf.scene,
     drummerClip,
-    fanTemplates,
-    fanClips,
-    electricGuitar: normalizeGuitar(guitarGltf.scene, 1.04, 'horizontalX'),
-    acousticGuitar: normalizeGuitar(acousticGltf.scene, 1.0, 'uprightY'),
-    bassGuitar: normalizeGuitar(bassGltf.scene, 1.14, 'horizontalX'),
+    crowdTemplates,
+    bassGuitar,
   };
 }

@@ -3,259 +3,193 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Sahne Yıldızı — 3D Konser Simülasyonu</title>
+  <title>Sahne Yıldızı — 3D Konser</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
 </head>
-<body class="bg-[#04060d] text-slate-100 overflow-hidden select-none">
+<body class="bg-[#0a0a0b] text-zinc-100 overflow-hidden select-none">
 
-  <!-- Full-Screen 3D Concert Viewport -->
+  <!-- Fullscreen 3D Concert Viewport -->
   <div id="stage-canvas" class="fixed inset-0 w-screen h-screen cursor-crosshair"></div>
 
-  <!-- Minimalist FPS/TPS Reticle Dot -->
+  <!-- Minimalist Center Focus Dot -->
   <div id="reticleDot" class="hidden fixed inset-0 pointer-events-none z-20 flex items-center justify-center">
-    <div class="w-1 h-1 bg-white/80 shadow-[0_0_6px_rgba(255,255,255,0.9)]"></div>
+    <div class="w-1 h-1 rounded-full bg-white/70"></div>
   </div>
 
-  <!-- PRO BROADCAST & HARDWARE HUD -->
-  <div id="hudRoot" class="fixed inset-0 pointer-events-none flex flex-col justify-between p-4 sm:p-5 z-10 transition-opacity duration-200">
+  <!-- MINIMALIST IN-GAME HUD (96%+ Clean Viewport) -->
+  <div id="hudRoot" class="hidden fixed inset-0 pointer-events-none flex flex-col justify-between p-5 sm:p-6 z-10 transition-opacity duration-200">
 
-    <!-- TOP EDGE TELEMETRY -->
-    <div class="flex items-start justify-between gap-4">
-
-      <!-- Top-Left: Minimalist Broadcast Strip -->
-      <div class="pointer-events-auto flex items-center gap-0 hw-strip">
-        <div class="px-3 py-1.5 border-l-2 border-amber-500 flex items-center gap-2.5">
-          <span class="font-display text-sm tracking-[0.14em] text-white uppercase">SAHNE YILDIZI</span>
-          <span id="ampBadgeText" class="font-mono-tech text-[10px] tracking-wider text-amber-400 uppercase">CRUNCH</span>
-        </div>
-
-        <div class="h-5 w-px bg-white/10"></div>
-
-        <div class="flex items-center">
-          <button id="btnModeFreeplay" class="hw-tab active">SERBEST</button>
-          <button id="btnModeRhythm" class="hw-tab">RİTİM</button>
-        </div>
-
-        <div class="h-5 w-px bg-white/10"></div>
-
-        <button id="btnPovTps" class="hw-action" title="Kamera Bakışını Değiştir [V]">
-          <span id="povTpsLabel">TPS</span>
-          <span class="text-white/40 ml-1">[V]</span>
-        </button>
-
-        <div class="h-5 w-px bg-white/10"></div>
-
-        <button id="btnToggleDrawer" class="hw-action text-amber-300" title="Amfi, Kamera ve Ayarlar [O]">
-          RİG &amp; AYARLAR <span class="text-white/40 ml-1">[O]</span>
-        </button>
+    <!-- Top Corner Quiet Typography -->
+    <div class="flex items-start justify-between">
+      <div class="text-shadow-clean">
+        <div id="hudChord" class="text-xl font-medium tracking-tight text-white/95 leading-none">Em</div>
+        <div id="hudRigSub" class="text-xs text-zinc-400 mt-1">Les Paul Sunburst · Crunch</div>
       </div>
 
-      <!-- Top-Right: Clean Corner Score & Crowd Meter (No Heavy Card Box) -->
-      <div class="pointer-events-none flex flex-col items-end gap-1.5 text-right drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
-        <div class="flex items-baseline gap-5">
-          <div>
-            <div class="text-[9px] font-mono-tech tracking-[0.2em] text-slate-400 uppercase">AKOR</div>
-            <div id="hudReadout" class="font-mono-tech text-base font-bold text-slate-100 leading-none mt-0.5">Em</div>
-          </div>
-          <div>
-            <div class="text-[9px] font-mono-tech tracking-[0.2em] text-slate-400 uppercase">KOMBO</div>
-            <div id="hudCombo" class="font-mono-tech text-xl font-bold text-amber-400 leading-none mt-0.5">0x</div>
-          </div>
-          <div>
-            <div class="text-[9px] font-mono-tech tracking-[0.2em] text-slate-400 uppercase">SKOR</div>
-            <div id="hudScore" class="font-display text-2xl font-bold text-white tracking-wider leading-none mt-0.5">0</div>
-          </div>
+      <div class="pointer-events-auto flex items-center gap-4 text-xs text-zinc-400 text-shadow-clean">
+        <div id="hudRhythmStats" class="hidden font-medium text-zinc-200 mr-2 tabular-nums">
+          <span id="hudRhythmScore">0</span>
+          <span class="text-zinc-500 mx-1.5">·</span>
+          <span id="hudRhythmCombo">0x</span>
         </div>
-
-        <!-- Thin 2px Crowd Hype Telemetry Line -->
-        <div class="w-48 flex flex-col gap-1">
-          <div class="flex items-center justify-between font-mono-tech text-[9px] tracking-widest text-slate-300 uppercase">
-            <span id="hudHypeLabel">SAHNE HAZIR</span>
-            <span id="hudHypePct" class="text-amber-400">%30</span>
-          </div>
-          <div class="w-full h-[3px] bg-white/15 overflow-hidden">
-            <div id="hudHypeBar" class="h-full bg-amber-400 transition-all duration-150" style="width: 30%;"></div>
-          </div>
-        </div>
-
-        <!-- Subtle Context Badges -->
-        <div class="flex items-center gap-2 font-mono-tech text-[10px] tracking-wider uppercase">
-          <span id="badgeHotspot" class="hidden text-amber-300">★ YILDIZ ALANI x2</span>
-          <span id="badgeFans" class="hidden text-sky-300">ÖN SAHNE +COŞKU</span>
-          <span id="badgeZoneHint" class="text-slate-400/80">TIKLA: FARE BAKIŞI • H: GİZLE</span>
-        </div>
+        <button id="btnHudMode" class="hover:text-white transition">Serbest</button>
+        <button id="btnHudView" class="hover:text-white transition">POV</button>
+        <button id="btnHudMenu" class="hover:text-white transition">Ayarlar</button>
       </div>
-
     </div>
 
-    <!-- COLLAPSIBLE BACKSTAGE RIG & SETLIST DRAWER -->
-    <aside id="rigDrawer" class="hidden pointer-events-auto fixed top-16 left-4 sm:left-5 w-72 hw-drawer z-30 flex flex-col gap-3 p-3.5">
-      <div class="flex items-center justify-between border-b border-white/10 pb-2">
-        <span class="font-display text-xs tracking-[0.18em] text-amber-400 uppercase">SAHNE RİGİ &amp; AMFİ</span>
-        <button id="btnCloseDrawer" class="font-mono-tech text-[10px] text-slate-400 hover:text-white uppercase">KAPAT [O]</button>
+    <!-- Subtle Transient Notice -->
+    <div id="toastContainer" class="fixed top-6 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex flex-col items-center"></div>
+
+    <!-- Bottom Area: Quiet Hint Line in Freeplay / Slim Highway in Rhythm -->
+    <div class="flex flex-col items-center w-full">
+      <div id="freeplayHint" class="text-[11px] text-zinc-400/75 tracking-wide text-shadow-clean text-center">
+        Ok Tuşları Yürü · Q–G Akor · 1–6 Tel · Space Vuruş · V Kamera · Esc Ayarlar · H Gizle
       </div>
 
-      <!-- Amp Tone Faceplate -->
-      <div class="flex flex-col gap-1.5">
-        <span class="font-mono-tech text-[9px] tracking-[0.18em] text-slate-400 uppercase">AMFİ KANALI</span>
-        <div class="grid grid-cols-3 gap-1">
-          <button data-preset="clean" class="hw-switch">CLEAN</button>
-          <button data-preset="acoustic" class="hw-switch">AKUSTİK</button>
-          <button data-preset="crunch" class="hw-switch">CRUNCH</button>
-          <button data-preset="metal" class="hw-switch">METAL</button>
-          <button data-preset="lead" class="hw-switch">LEAD</button>
-          <button id="btnPalmMute" class="hw-switch">MUTE [M]</button>
+      <div id="rhythmPanel" class="hidden pointer-events-auto flex flex-col items-center gap-2 w-full max-w-[520px]">
+        <div class="flex items-center justify-between gap-2 w-full bg-zinc-950/85 border border-white/10 px-3 py-1.5 rounded-sm">
+          <select id="songSelect" class="bg-transparent text-xs text-zinc-200 outline-none flex-1"></select>
+          <button id="btnStartSong" class="px-3 py-1 bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium rounded-sm transition">
+            Başlat
+          </button>
+          <button id="btnStopSong" class="px-2.5 py-1 text-zinc-400 hover:text-white text-xs transition">
+            Dur
+          </button>
+        </div>
+        <div class="w-full h-[2px] bg-white/10">
+          <div id="songProgressBar" class="h-full bg-zinc-200 transition-all duration-100" style="width: 0%;"></div>
+        </div>
+        <canvas id="rhythmCanvas" width="520" height="210" class="w-full max-w-[520px] h-[185px] sm:h-[210px]"></canvas>
+        <div class="grid grid-cols-4 gap-2 w-full max-w-[420px] text-center text-xs text-zinc-400">
+          <button data-lane="0" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm"><span class="lane-key">A</span></button>
+          <button data-lane="1" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm"><span class="lane-key">S</span></button>
+          <button data-lane="2" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm"><span class="lane-key">D</span></button>
+          <button data-lane="3" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm"><span class="lane-key">F</span></button>
         </div>
       </div>
-
-      <!-- Band & Guitar Voicing -->
-      <div class="grid grid-cols-2 gap-1.5">
-        <button id="btnBackingBand" class="hw-switch active">DAVUL &amp; BAS [B]</button>
-        <button id="btnChordBank" class="hw-switch">AÇIK / POWER [Z]</button>
-      </div>
-
-      <!-- Camera Presets -->
-      <div class="flex flex-col gap-1.5 border-t border-white/10 pt-2.5">
-        <div class="flex items-center justify-between">
-          <span class="font-mono-tech text-[9px] tracking-[0.18em] text-slate-400 uppercase">KAMERA AÇISI [C]</span>
-          <span id="cameraLabelText" class="font-mono-tech text-[10px] text-slate-200">TPS Omuz Üstü</span>
-        </div>
-        <button id="btnCamera" class="hw-switch w-full">AÇIYI DEĞİŞTİR [C]</button>
-      </div>
-
-      <!-- Controls Scheme -->
-      <div class="flex flex-col gap-1.5 border-t border-white/10 pt-2.5">
-        <div class="flex items-center justify-between">
-          <span class="font-mono-tech text-[9px] tracking-[0.18em] text-slate-400 uppercase">YÜRÜME TUŞLARI</span>
-          <span id="moveSchemeText" class="font-mono-tech text-[10px] text-amber-300">Ok Tuşları</span>
-        </div>
-        <button id="btnMoveScheme" class="hw-switch w-full">OKLAR ↔ WASD [TAB]</button>
-      </div>
-
-      <!-- Quick Action Row -->
-      <div class="grid grid-cols-2 gap-1.5 border-t border-white/10 pt-2.5">
-        <button id="btnMinimalHud" class="hw-switch">HUD GİZLE [H]</button>
-        <button id="btnHelp" class="hw-switch">KONTROLLER</button>
-      </div>
-    </aside>
-
-    <!-- SUBTLE CENTER NOTIFICATION -->
-    <div id="toastContainer" class="fixed top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex flex-col items-center gap-1"></div>
-
-    <!-- BOTTOM MINIMAL HARDWARE PEDALBOARD / RHYTHM HIGHWAY -->
-    <div class="flex flex-col items-center gap-1.5 w-full">
-
-      <!-- RHYTHM MODE PANEL -->
-      <div id="rhythmPanel" class="hidden pointer-events-auto flex flex-col items-center gap-1.5 w-full max-w-[540px]">
-        <div class="hw-strip px-2.5 py-1.5 w-full flex flex-wrap items-center justify-between gap-2">
-          <select id="songSelect" class="bg-[#080a10] border border-white/15 px-2 py-1 text-[11px] font-mono-tech text-slate-100 outline-none"></select>
-          <div class="flex items-center gap-1.5">
-            <button id="btnStartSong" class="px-3 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 font-mono-tech text-[11px] font-bold uppercase tracking-wider transition">
-              BAŞLAT
-            </button>
-            <button id="btnStopSong" class="px-2.5 py-1 bg-white/5 hover:bg-white/10 border border-white/15 font-mono-tech text-[11px] text-slate-200 uppercase transition">
-              DUR
-            </button>
-          </div>
-          <div class="w-full h-[2px] bg-white/10">
-            <div id="songProgressBar" class="h-full bg-amber-400 transition-all duration-100" style="width: 0%;"></div>
-          </div>
-        </div>
-
-        <canvas id="rhythmCanvas" width="540" height="225" class="w-full max-w-[540px] h-[195px] sm:h-[225px]"></canvas>
-
-        <div class="grid grid-cols-4 gap-1.5 w-full max-w-[440px]">
-          <button data-lane="0" class="hw-lane border-sky-400/50 text-sky-200"><span class="lane-key">A</span> / 1</button>
-          <button data-lane="1" class="hw-lane border-emerald-400/50 text-emerald-200"><span class="lane-key">S</span> / 2</button>
-          <button data-lane="2" class="hw-lane border-amber-400/50 text-amber-200"><span class="lane-key">D</span> / 3</button>
-          <button data-lane="3" class="hw-lane border-rose-400/50 text-rose-200"><span class="lane-key">F</span> / 4</button>
-        </div>
-      </div>
-
-      <!-- FREEPLAY COMPACT HARDWARE STOMP STRIP -->
-      <div id="freeplayPanel" class="pointer-events-auto hw-strip px-2 py-1.5 flex items-center gap-1.5 max-w-full overflow-x-auto">
-        <div id="chordGrid" class="flex items-center gap-1"></div>
-        <div class="h-7 w-px bg-white/10 mx-0.5 shrink-0"></div>
-        <button id="btnStrumAction" class="hw-stomp shrink-0 px-2.5 text-amber-300 border-amber-500/40">
-          <span class="text-[10px] font-bold tracking-wider">VURUŞ</span>
-          <span class="text-[9px] text-slate-400 font-mono-tech">SPACE</span>
-        </button>
-        <button id="btnRockJump" class="hw-stomp shrink-0 px-2.5 text-slate-200">
-          <span class="text-[10px] font-bold tracking-wider">ŞOV</span>
-          <span class="text-[9px] text-slate-400 font-mono-tech">ENTER</span>
-        </button>
-      </div>
-
     </div>
   </div>
 
-  <!-- LOADING SCREEN -->
-  <div id="loadingOverlay" class="fixed inset-0 z-50 bg-[#04060d] flex flex-col items-center justify-center gap-3 p-4">
-    <div class="w-8 h-8 border-2 border-amber-500 border-t-transparent rounded-full animate-spin"></div>
-    <p id="loadingStatus" class="font-mono-tech text-xs tracking-widest text-slate-300 uppercase">3D Motor ve PBR Modeller Yükleniyor...</p>
+  <!-- MINIMAL SETTINGS & RIG OVERLAY (Esc / O) -->
+  <div id="rigDrawer" class="hidden fixed inset-0 z-30 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#111113] border border-white/10 w-full max-w-md p-6 rounded-sm flex flex-col gap-5 text-sm">
+      <div class="flex items-center justify-between border-b border-white/10 pb-3">
+        <span class="font-medium text-white">Sahne &amp; Enstrüman Ayarları</span>
+        <button id="btnCloseDrawer" class="text-xs text-zinc-400 hover:text-white">Kapat [Esc]</button>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs text-zinc-400">Gitar Seçimi</span>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button data-stage-guitar="sunburst" class="clean-opt">Les Paul Sunburst</button>
+          <button data-stage-guitar="strat" class="clean-opt">Stratocaster Red</button>
+          <button data-stage-guitar="ibanez" class="clean-opt">Ibanez RG</button>
+          <button data-stage-guitar="acoustic" class="clean-opt">Akustik Folk</button>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs text-zinc-400">Amfi Tonu</span>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button data-preset="clean" class="clean-opt">Clean</button>
+          <button data-preset="acoustic" class="clean-opt">Akustik</button>
+          <button data-preset="crunch" class="clean-opt">Crunch</button>
+          <button data-preset="metal" class="clean-opt">Metal</button>
+          <button data-preset="lead" class="clean-opt">Lead</button>
+          <button id="btnPalmMute" class="clean-opt">Palm Mute [M]</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div class="flex flex-col gap-1.5">
+          <span class="text-xs text-zinc-400">Mod</span>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btnModeFreeplay" class="clean-opt">Serbest</button>
+            <button id="btnModeRhythm" class="clean-opt">Ritim</button>
+          </div>
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <span class="text-xs text-zinc-400">Kamera [C]</span>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button data-cam="1" class="clean-opt">POV</button>
+            <button data-cam="0" class="clean-opt">TPS</button>
+            <button data-cam="2" class="clean-opt">Ön Sahne</button>
+            <button data-cam="3" class="clean-opt">Salon</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/10">
+        <button id="btnBackingBand" class="clean-opt">Davul &amp; Bas [B]</button>
+        <button id="btnChordBank" class="clean-opt">Açık Akor [Z]</button>
+        <button id="btnMoveScheme" class="clean-opt"><span id="moveSchemeText">Ok Tuşları</span></button>
+      </div>
+    </div>
   </div>
 
-  <!-- EDITORIAL START BRIEFING OVERLAY -->
-  <div id="welcomeModal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="hw-drawer max-w-md w-full p-6 border-t-2 border-t-amber-500 flex flex-col gap-5">
-      <div>
-        <div class="font-mono-tech text-[10px] tracking-[0.22em] text-amber-400 uppercase">Canlı Konser Simülasyonu</div>
-        <h2 class="font-display text-3xl font-bold tracking-wide text-white uppercase mt-1">SAHNE YILDIZI</h2>
-        <p class="text-xs text-slate-400 mt-1 leading-relaxed">
-          Omuz üstü (TPS) ve birinci şahıs (POV) kameralarıyla sahnede yürü, gerçek gitarını çal ve stadyumu yönet.
-        </p>
+  <!-- LAUNCH & INTERACTIVE 3D GUITAR SELECTION SCREEN -->
+  <div id="launchScreen" class="fixed inset-0 z-50 bg-[#0a0a0b] flex flex-col items-center justify-between px-6 py-8 sm:py-10">
+    <div class="text-center">
+      <h1 class="text-2xl sm:text-3xl font-medium tracking-tight text-white">Sahne Yıldızı</h1>
+      <p class="text-sm text-zinc-400 mt-1.5">Çalacağın gitarı seç, sahne arkada hazırlanırken incele</p>
+    </div>
+
+    <div class="w-full max-w-3xl flex flex-col items-center gap-5 my-auto">
+      <div class="relative w-full h-56 sm:h-72 flex items-center justify-center">
+        <canvas id="guitarPreviewCanvas" class="w-full h-full cursor-grab active:cursor-grabbing"></canvas>
       </div>
 
-      <div class="border-y border-white/10 py-3 font-mono-tech text-[11px] flex flex-col gap-2 text-slate-300">
-        <div class="flex justify-between"><span class="text-slate-400">YÜRÜME / KOŞU</span><span>↑ ↓ ← → (TAB: WASD) + SHIFT</span></div>
-        <div class="flex justify-between"><span class="text-slate-400">FARE BAKIŞI</span><span>SAHNEYE TIKLA / SÜRÜKLE</span></div>
-        <div class="flex justify-between"><span class="text-slate-400">POV ↔ TPS</span><span>V TUŞU / C TÜM AÇILAR</span></div>
-        <div class="flex justify-between"><span class="text-slate-400">AKOR &amp; VURUŞ</span><span>Q-T / A-G • 1-6 TEL • SPACE</span></div>
-        <div class="flex justify-between"><span class="text-slate-400">RİTİM MODU</span><span>A S D F VEYA 1-4</span></div>
-        <div class="flex justify-between"><span class="text-slate-400">RİG &amp; AMFİ MENÜSÜ</span><span>O TUŞU</span></div>
+      <div id="guitarChoiceRow" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full">
+        <button data-guitar="sunburst" class="guitar-pick active">
+          <span class="block text-sm font-medium text-white">Les Paul Sunburst</span>
+          <span class="block text-[11px] text-zinc-400 mt-0.5">Sıcak Rock · Crunch</span>
+        </button>
+        <button data-guitar="strat" class="guitar-pick">
+          <span class="block text-sm font-medium text-white">Stratocaster Red</span>
+          <span class="block text-[11px] text-zinc-400 mt-0.5">Temiz &amp; Blues · Clean</span>
+        </button>
+        <button data-guitar="ibanez" class="guitar-pick">
+          <span class="block text-sm font-medium text-white">Ibanez RG</span>
+          <span class="block text-[11px] text-zinc-400 mt-0.5">Yüksek Gain · Metal</span>
+        </button>
+        <button data-guitar="acoustic" class="guitar-pick">
+          <span class="block text-sm font-medium text-white">Akustik Folk</span>
+          <span class="block text-[11px] text-zinc-400 mt-0.5">Doğal Rezonans</span>
+        </button>
       </div>
+    </div>
 
-      <button id="btnEnterStage" class="w-full py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-display text-sm tracking-[0.18em] uppercase font-bold transition">
-        SAHNEYE ÇIK &amp; SESİ AÇ
+    <div class="w-full max-w-sm flex flex-col items-center gap-3">
+      <div class="w-full h-[2px] bg-zinc-800 overflow-hidden">
+        <div id="launchProgressBar" class="h-full bg-zinc-200 transition-all duration-200" style="width: 6%;"></div>
+      </div>
+      <div class="flex items-center justify-between w-full text-xs text-zinc-400">
+        <span id="launchStatus">Modeller hazırlanıyor...</span>
+        <span id="launchPct" class="tabular-nums">%6</span>
+      </div>
+      <button id="btnEnterStage" disabled class="w-full py-2.5 rounded-sm bg-zinc-100 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 text-sm font-medium transition">
+        Sahne Yükleniyor...
       </button>
     </div>
   </div>
 
-  <!-- SONG RECAP -->
-  <div id="recapModal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="hw-drawer max-w-sm w-full p-6 border-t-2 border-t-amber-500 flex flex-col gap-4 text-center">
-      <div class="font-mono-tech text-[10px] tracking-[0.2em] text-amber-400 uppercase">Performans Raporu</div>
-      <h2 id="recapSongTitle" class="font-display text-2xl font-bold text-white uppercase">Gece Işıkları</h2>
-      <div id="recapStars" class="text-2xl tracking-widest text-amber-400">★★★★★</div>
-      <div class="grid grid-cols-2 gap-3 border-y border-white/10 py-3 text-left font-mono-tech text-xs">
-        <div><span class="text-[10px] text-slate-400 block">SKOR</span><strong id="recapScore" class="text-white text-base">0</strong></div>
-        <div><span class="text-[10px] text-slate-400 block">MAKS KOMBO</span><strong id="recapCombo" class="text-amber-400 text-base">0x</strong></div>
-        <div><span class="text-[10px] text-slate-400 block">İSABET</span><strong id="recapAccuracy" class="text-slate-100 text-base">%0</strong></div>
-        <div><span class="text-[10px] text-slate-400 block">SEYİRCİ</span><strong id="recapHype" class="text-slate-100 text-base">%0</strong></div>
+  <!-- SONG RECAP MODAL -->
+  <div id="recapModal" class="hidden fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#111113] border border-white/10 max-w-sm w-full p-6 rounded-sm flex flex-col gap-4 text-center">
+      <h2 id="recapSongTitle" class="text-lg font-medium text-white">Gece Işıkları</h2>
+      <div id="recapStars" class="text-xl tracking-widest text-zinc-200">★★★★★</div>
+      <div class="grid grid-cols-2 gap-3 border-y border-white/10 py-3 text-left text-xs">
+        <div><span class="text-zinc-400 block">Skor</span><strong id="recapScore" class="text-white text-base tabular-nums">0</strong></div>
+        <div><span class="text-zinc-400 block">Maks Kombo</span><strong id="recapCombo" class="text-white text-base tabular-nums">0x</strong></div>
+        <div><span class="text-zinc-400 block">İsabet</span><strong id="recapAccuracy" class="text-white text-base tabular-nums">%0</strong></div>
+        <div><span class="text-zinc-400 block">Seyirci</span><strong id="recapHype" class="text-white text-base tabular-nums">%0</strong></div>
       </div>
       <div class="flex gap-2">
-        <button id="btnRecapRetry" class="flex-1 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-mono-tech text-xs font-bold uppercase transition">TEKRAR</button>
-        <button id="btnRecapFreeplay" class="flex-1 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-white font-mono-tech text-xs uppercase transition">SERBEST</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- HELP MODAL -->
-  <div id="helpModal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="hw-drawer max-w-lg w-full p-5 border-t-2 border-t-amber-500 flex flex-col gap-3">
-      <div class="flex items-center justify-between border-b border-white/10 pb-2">
-        <h2 class="font-display text-base tracking-wider text-white uppercase">KONTROL REHBERİ</h2>
-        <button id="btnCloseHelp" class="font-mono-tech text-xs text-slate-400 hover:text-white uppercase">KAPAT</button>
-      </div>
-      <div class="font-mono-tech text-[11px] text-slate-300 flex flex-col gap-1.5 leading-relaxed">
-        <p><strong class="text-amber-400">V:</strong> TPS Omuz Üstü ↔ POV Birinci Şahıs arası anında geçiş.</p>
-        <p><strong class="text-amber-400">C:</strong> Tüm kamera açılarını döngüye al (TPS, POV, Ön Sahne, Geniş).</p>
-        <p><strong class="text-amber-400">Fare:</strong> Sahneye tıklayarak FPS/TPS bakışı kilitle (Esc ile çık) veya sürükle.</p>
-        <p><strong class="text-amber-400">Yürüme:</strong> ↑↓←→ (Tab ile WASD), Shift hızlı koşu, Enter sahne zıplaması + pyro.</p>
-        <p><strong class="text-amber-400">Gitar (Serbest):</strong> Q-T / A-G (WASD'de U-P / H-N) akor, 1-6 tek tel, Space vuruş, Z açık/power chord.</p>
-        <p><strong class="text-amber-400">Pedalboard:</strong> Sahnedeki metal amfi pedallarının üzerine yürüyerek ton değiştir.</p>
+        <button id="btnRecapRetry" class="flex-1 py-2 bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium rounded-sm transition">Tekrar Çal</button>
+        <button id="btnRecapFreeplay" class="flex-1 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs rounded-sm transition">Serbest</button>
       </div>
     </div>
   </div>

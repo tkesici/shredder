@@ -14,6 +14,7 @@ export interface HudSnapshot {
   mode: GameMode;
   moveScheme: MoveScheme;
   preset: PresetKey;
+  guitarId: string;
   chordBank: ChordBankKey;
   palmMute: boolean;
   backingBandOn: boolean;
@@ -23,15 +24,9 @@ export interface HudSnapshot {
   combo: number;
   maxCombo: number;
   hypePct: number;
-  hypeLabel: string;
-  inHotspot: boolean;
-  nearFans: boolean;
-  hotspotName: string;
   selectedSongId: string;
   rhythmPlaying: boolean;
   songProgressPct: number;
-  hitsCount: number;
-  missesCount: number;
   cameraLabel: string;
 }
 
@@ -73,23 +68,22 @@ export class GameController {
   private mode: GameMode = 'freeplay';
   private moveScheme: MoveScheme = 'arrows';
   private preset: PresetKey = 'crunch';
+  private guitarId = 'sunburst';
   private chordBank: ChordBankKey = 'open';
   private palmMute = false;
   private backingBandOn = true;
 
   private activeChord: ChordDefinition = CHORD_BANKS.open[1]; // Em default
+  private activeChordIdx = 1;
   private lastReadout = 'Em';
 
   private score = 0;
   private combo = 0;
   private maxCombo = 0;
-  private hype = 0.3; // 0..1
+  private hype = 0.3;
   private hitsCount = 0;
   private missesCount = 0;
-
-  private inHotspot = false;
-  private nearFans = false;
-  private hotspotName = 'Ön Orta Mikrofon';
+  private nearCrowd = false;
 
   // Rhythm mode state
   private selectedSongIdx = 0;
@@ -126,7 +120,6 @@ export class GameController {
     this.callbacks = callbacks;
 
     this.applyPreset(this.preset, false);
-    this.updateStageDisplay();
   }
 
   public start(): void {
@@ -153,10 +146,8 @@ export class GameController {
     this.combo = 0;
     if (mode === 'rhythm') {
       this.selectSong(this.songs[this.selectedSongIdx].id);
-      this.callbacks.onToast('Ritim Modu: Şarkıyı başlat ve notaları yakala!', '#38bdf8');
     } else {
-      this.updateStageDisplay();
-      this.callbacks.onToast('Serbest Konser: Sahnede gez ve istediğin gibi çal!', '#f59e0b');
+      this.emitHud();
     }
     this.emitHud();
   }
@@ -197,10 +188,8 @@ export class GameController {
   public applyPreset(preset: PresetKey, notify = true): void {
     this.preset = preset;
     this.audio.applyPreset(preset);
-    this.updateStageDisplay();
     if (notify) {
-      const p = AMP_PRESETS[preset];
-      this.callbacks.onToast(`Amfi Tonu: ${p.label}`, p.color);
+      this.callbacks.onToast(`${AMP_PRESETS[preset].label}`, '#e4e4e7');
     }
     this.emitHud();
   }
@@ -231,7 +220,6 @@ export class GameController {
     this.songElapsed = 0;
     this.activeNotes = song.notes.map((n) => ({ ...n, hit: false, missed: false }));
     this.nextBackingIdx = 0;
-    this.updateStageDisplay();
     this.emitHud();
   }
 
@@ -253,8 +241,6 @@ export class GameController {
     this.songStartAudioTime = this.audio.getCurrentTime() + 0.08;
     this.songElapsed = -0.08;
     this.rhythmPlaying = true;
-    this.updateStageDisplay();
-    this.callbacks.onToast(`Konser Başladı: ${song.title}!`, '#facc15');
     this.emitHud();
   }
 
@@ -264,14 +250,18 @@ export class GameController {
     this.emitHud();
   }
 
-  public triggerHotspotChange(inHotspot: boolean, nearFans: boolean, hotspotName: string): void {
-    if (inHotspot && !this.inHotspot) {
-      this.callbacks.onToast(`Yıldız Alanındasın! (x2 Puan & Coşku)`, '#facc15');
-    }
-    this.inHotspot = inHotspot;
-    this.nearFans = nearFans;
-    this.hotspotName = hotspotName;
+  public setGuitarId(id: string): void {
+    this.guitarId = id;
     this.emitHud();
+  }
+
+  public setCameraMode(mode: 0 | 1 | 2 | 3): void {
+    this.stage.setCameraMode(mode);
+    this.emitHud();
+  }
+
+  public triggerZoneChange(nearCrowd: boolean): void {
+    this.nearCrowd = nearCrowd;
   }
 
   public strumActiveChord(direction: 'down' | 'up' = 'down'): void {
@@ -281,12 +271,13 @@ export class GameController {
   public selectAndStrumChord(chord: ChordDefinition, direction: 'down' | 'up' = 'down'): void {
     this.audio.init();
     this.activeChord = chord;
+    const bankIdx = CHORD_BANKS[this.chordBank].findIndex((c) => c.name === chord.name);
+    this.activeChordIdx = bankIdx >= 0 ? bankIdx : 0;
     this.lastReadout = chord.name;
     this.audio.strum(chord.frets, direction);
     const firstFret = chord.frets.find((f) => f > 0) ?? 2;
-    this.stage.triggerGuitarHit(direction, undefined, Math.min(1, firstFret / 10));
+    this.stage.triggerGuitarHit(direction, undefined, Math.min(1, firstFret / 10), this.activeChordIdx);
 
-    // Update freeplay bass root from lowest played string
     for (let s = 5; s >= 0; s--) {
       if (chord.frets[s] >= 0) {
         this.lastFreeplayRootMidi = TUNINGS.standard[s] + chord.frets[s];
@@ -297,7 +288,6 @@ export class GameController {
     if (this.mode === 'freeplay') {
       this.rewardFreeplayHit(16, 0.032);
     }
-    this.updateStageDisplay();
     this.emitHud();
   }
 
@@ -306,25 +296,20 @@ export class GameController {
     const fret = Math.max(0, this.activeChord.frets[stringIdx]);
     this.audio.pluckString(stringIdx, fret);
     const midi = TUNINGS.standard[stringIdx] + fret;
-    this.lastReadout = `${midiToNoteName(midi)} (${this.activeChord.name})`;
-    this.stage.triggerGuitarHit('down', stringIdx, Math.min(1, fret / 10));
+    this.lastReadout = `${midiToNoteName(midi)} · ${this.activeChord.name}`;
+    this.stage.triggerGuitarHit('down', stringIdx, Math.min(1, fret / 10), this.activeChordIdx);
 
     if (this.mode === 'freeplay') {
       this.rewardFreeplayHit(8, 0.018);
     }
-    this.updateStageDisplay();
     this.emitHud();
   }
 
   public triggerRockShowJump(): void {
     this.audio.init();
     if (this.stage.triggerRockJump()) {
-      this.bandAudio.playPyroBoom();
-      this.bandAudio.playCrowdCheer(Math.max(0.65, this.hype));
       this.audio.strum(this.activeChord.frets, 'down', 1.1);
-      this.hype = Math.min(1, this.hype + 0.08);
-      this.score += this.inHotspot ? 120 : 60;
-      this.callbacks.onToast('SAHNE ŞOVU! Hayranlar Çıldırdı!', '#facc15');
+      this.hype = Math.min(1, this.hype + 0.05);
       this.emitHud();
     }
   }
@@ -357,7 +342,6 @@ export class GameController {
       this.hype = Math.max(0.08, this.hype - 0.025);
       this.audio.playMissScratch();
       this.highway.showMissFeedback('BOŞ VURUŞ');
-      this.updateStageDisplay();
       this.emitHud();
       return;
     }
@@ -368,47 +352,36 @@ export class GameController {
     this.maxCombo = Math.max(this.maxCombo, this.combo);
     this.hitsCount++;
 
-    // Real guitar audio playback for the hit note!
     this.lastReadout = candidate.label;
     this.audio.strum(candidate.frets, 'down', isPerfect ? 1.05 : 0.88);
     const firstFret = candidate.frets.find((f) => f > 0) ?? 2;
-    this.stage.triggerGuitarHit('down', undefined, Math.min(1, firstFret / 10));
+    this.stage.triggerGuitarHit('down', undefined, Math.min(1, firstFret / 10), lane);
 
     const comboMul = Math.min(4, 1 + Math.floor(this.combo / 8));
-    const stageMul = this.inHotspot ? 2 : 1;
     const basePts = isPerfect ? 150 : 90;
     const starBonus = candidate.isStar ? 100 : 0;
-    this.score += (basePts + starBonus) * comboMul * stageMul;
+    this.score += (basePts + starBonus) * comboMul;
 
-    const hypeGain = (isPerfect ? 0.045 : 0.026) * (this.inHotspot ? 1.5 : 1) * (this.nearFans ? 1.25 : 1);
+    const hypeGain = (isPerfect ? 0.045 : 0.026) * (this.nearCrowd ? 1.25 : 1);
     this.hype = Math.min(1, this.hype + hypeGain);
 
     if (candidate.isStar || this.combo % 12 === 0) {
-      this.stage.triggerPyroBurst(candidate.isStar ? 1.2 : 0.85);
-      this.bandAudio.playPyroBoom();
       this.triggerMilestoneCheer();
     }
 
-    const label = candidate.isStar
-      ? `★ YILDIZ! +${(basePts + starBonus) * comboMul * stageMul}`
-      : isPerfect
-        ? `MÜKEMMEL! +${basePts * comboMul * stageMul}`
-        : `İYİ! +${basePts * comboMul * stageMul}`;
-    this.highway.triggerLaneFlash(lane, label, isPerfect ? '#facc15' : '#38bdf8');
-    this.updateStageDisplay();
+    const label = isPerfect ? `MÜKEMMEL +${(basePts + starBonus) * comboMul}` : `İYİ +${(basePts + starBonus) * comboMul}`;
+    this.highway.triggerLaneFlash(lane, label, isPerfect ? '#fbbf24' : '#e4e4e7');
     this.emitHud();
   }
 
   private rewardFreeplayHit(basePoints: number, hypeGain: number): void {
     this.combo++;
     this.maxCombo = Math.max(this.maxCombo, this.combo);
-    const stageMul = this.inHotspot ? 2 : 1;
-    const fanMul = this.nearFans ? 1.25 : 1;
-    this.score += Math.round(basePoints * stageMul * fanMul);
-    this.hype = Math.min(1, this.hype + hypeGain * stageMul * fanMul);
+    const fanMul = this.nearCrowd ? 1.25 : 1;
+    this.score += Math.round(basePoints * fanMul);
+    this.hype = Math.min(1, this.hype + hypeGain * fanMul);
 
-    if (this.combo % 10 === 0) {
-      this.stage.triggerPyroBurst(0.8);
+    if (this.combo % 12 === 0) {
       this.triggerMilestoneCheer();
     }
   }
@@ -457,14 +430,13 @@ export class GameController {
           this.missesCount++;
           this.hype = Math.max(0.08, this.hype - 0.03);
           this.highway.showMissFeedback('KAÇTI');
-          this.updateStageDisplay();
         }
       }
 
       // Render highway
       const keyLabels =
         this.moveScheme === 'arrows' ? (['A', 'S', 'D', 'F'] as const) : (['J', 'K', 'L', 'U'] as const);
-      this.highway.render(dt, this.songElapsed, this.activeNotes, keyLabels, this.inHotspot);
+      this.highway.render(dt, this.songElapsed, this.activeNotes, keyLabels, false);
 
       // End of song check
       if (this.songElapsed >= song.durationSec) {
@@ -473,7 +445,7 @@ export class GameController {
     } else if (this.mode === 'rhythm') {
       const keyLabels =
         this.moveScheme === 'arrows' ? (['A', 'S', 'D', 'F'] as const) : (['J', 'K', 'L', 'U'] as const);
-      this.highway.render(dt, 0, this.activeNotes, keyLabels, this.inHotspot);
+      this.highway.render(dt, 0, this.activeNotes, keyLabels, false);
     } else {
       // Freeplay mode: optional live drum & bass groove
       if (this.backingBandOn && this.audio.isReady) {
@@ -511,8 +483,7 @@ export class GameController {
 
   private finishSong(song: ConcertSong): void {
     this.rhythmPlaying = false;
-    this.bandAudio.playCrowdCheer(1.0);
-    this.stage.triggerPyroBurst(1.4);
+    this.bandAudio.playCrowdCheer(0.95);
 
     const total = Math.max(1, this.hitsCount + this.missesCount);
     const accuracyPct = Math.round((this.hitsCount / total) * 100);
@@ -592,6 +563,12 @@ export class GameController {
       }
       if (key === 'h') {
         this.callbacks.onToggleMinimalHud?.();
+        return;
+      }
+      if (e.code === 'Escape') {
+        if (!document.pointerLockElement) {
+          this.callbacks.onToggleRigDrawer?.();
+        }
         return;
       }
       if (key === 'o') {
@@ -676,20 +653,6 @@ export class GameController {
     });
   }
 
-  private getHypeLabel(): string {
-    if (this.hype >= 0.85) return 'STADYUM ÇILDIRDI!';
-    if (this.hype >= 0.62) return 'HAYRANLAR COŞUYOR!';
-    if (this.hype >= 0.38) return 'SAHNE ISINIYOR';
-    return 'KONSER BAŞLIYOR';
-  }
-
-  private updateStageDisplay(): void {
-    const p = AMP_PRESETS[this.preset];
-    const song = this.songs[this.selectedSongIdx];
-    const title = this.mode === 'rhythm' ? song.title : 'SAHNE YILDIZI 3D';
-    this.stage.setThemeAndDisplay(title, this.lastReadout, p.color, this.combo);
-  }
-
   private emitHud(): void {
     const song = this.songs[this.selectedSongIdx];
     const progressPct =
@@ -701,6 +664,7 @@ export class GameController {
       mode: this.mode,
       moveScheme: this.moveScheme,
       preset: this.preset,
+      guitarId: this.guitarId,
       chordBank: this.chordBank,
       palmMute: this.palmMute,
       backingBandOn: this.backingBandOn,
@@ -710,15 +674,9 @@ export class GameController {
       combo: this.combo,
       maxCombo: this.maxCombo,
       hypePct: Math.round(this.hype * 100),
-      hypeLabel: this.getHypeLabel(),
-      inHotspot: this.inHotspot,
-      nearFans: this.nearFans,
-      hotspotName: this.hotspotName,
       selectedSongId: song.id,
       rhythmPlaying: this.rhythmPlaying,
       songProgressPct: progressPct,
-      hitsCount: this.hitsCount,
-      missesCount: this.missesCount,
       cameraLabel: CAMERA_MODE_LABELS[this.stage.getCameraMode()],
     });
   }

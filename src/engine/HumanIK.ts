@@ -51,8 +51,8 @@ const tmpBasisZ = new THREE.Vector3();
 const tmpMat4 = new THREE.Matrix4();
 
 /**
- * Orients a bone whose segment points along local +Y and inner/palm face points along local +Z
- * with zero twist mismatch against parent forearm/wrist segments.
+ * Orients a bone whose segment extends along local +Y and inner/palm face points along local +Z
+ * without candy-wrapper forearm twist.
  */
 export function alignBoneBasisYZ(
   bone: THREE.Object3D | undefined,
@@ -109,7 +109,7 @@ export function solveTwoBoneArmIK(
   if (l1 < 0.01 || l2 < 0.01) return;
 
   tmpDir.copy(targetWorldPos).sub(tmpP0);
-  const dMax = (l1 + l2) * 0.994;
+  const dMax = (l1 + l2) * 0.992;
   const dMin = Math.abs(l1 - l2) + 0.025;
   const d = THREE.MathUtils.clamp(tmpDir.length(), dMin, dMax);
   tmpDir.normalize();
@@ -128,29 +128,102 @@ export function solveTwoBoneArmIK(
   aimBoneWorldDirection(foreBone, handBone, targetWorldPos.clone().sub(tmpP1));
 }
 
-const FINGER_GROUPS = ['Index', 'Middle', 'Ring', 'Pinky'] as const;
+export interface FingerChordProfile {
+  /** Curl intensity per finger (0=relaxed open, 1=fretted tip) [Index, Middle, Ring, Pinky] */
+  curls: [number, number, number, number];
+  /** Slight z-splay spread across frets [-0.15 .. +0.15] */
+  splays: [number, number, number, number];
+}
+
+const CHORD_FINGER_PROFILES: readonly FingerChordProfile[] = [
+  { curls: [0.92, 1.05, 1.02, 0.45], splays: [0.06, 0.02, -0.02, -0.07] }, // E / Em shape
+  { curls: [0.85, 1.0, 1.08, 0.4], splays: [0.08, 0.01, -0.05, -0.08] }, // C shape
+  { curls: [0.98, 1.08, 0.92, 0.96], splays: [0.07, 0.02, -0.04, -0.09] }, // G shape
+  { curls: [0.95, 0.92, 1.05, 0.35], splays: [0.05, -0.01, -0.04, -0.07] }, // D / Dm shape
+  { curls: [1.05, 0.88, 1.0, 0.98], splays: [0.04, 0.0, -0.04, -0.08] }, // Power chord / Barre
+];
+
+const FINGERS = ['Index', 'Middle', 'Ring', 'Pinky'] as const;
+
+export function resetFingerRotations(model: THREE.Object3D): void {
+  model.traverse((obj) => {
+    if (/(Index|Middle|Ring|Pinky|Thumb)(1|2|3)$/.test(obj.name)) {
+      obj.rotation.set(0, 0, 0);
+    }
+  });
+}
 
 /**
- * Curls articulated Rocketbox hand finger joints into a realistic guitar fretting or picking grip.
+ * Curls articulated left hand fingers onto the fretboard strings while seating the thumb
+ * cleanly behind the back of the neck (never jutting underneath or forward).
  */
-export function applyGuitarFingerCurl(
+export function applyLeftFretHandPose(
   model: THREE.Object3D,
-  side: 'Left' | 'Right',
-  curlAmount: number,
-  spreadJitter = 0
+  shapeIndex: number,
+  pressStrength = 1.0
 ): void {
-  for (let f = 0; f < FINGER_GROUPS.length; f++) {
-    const fg = FINGER_GROUPS[f];
-    const phase = spreadJitter * (f - 1.5);
-    for (let j = 1; j <= 3; j++) {
-      const bone = model.getObjectByName(`${side}Hand${fg}${j}`);
-      if (!bone) continue;
-      const amt = curlAmount * (j === 1 ? 0.55 : j === 2 ? 0.78 : 0.45) + (j === 1 ? phase : 0);
-      bone.rotation.x += amt;
+  const prof = CHORD_FINGER_PROFILES[Math.abs(shapeIndex) % CHORD_FINGER_PROFILES.length];
+
+  for (let f = 0; f < FINGERS.length; f++) {
+    const fg = FINGERS[f];
+    const curl = prof.curls[f] * (0.86 + 0.14 * pressStrength);
+    const j1 = model.getObjectByName(`LeftHand${fg}1`);
+    const j2 = model.getObjectByName(`LeftHand${fg}2`);
+    const j3 = model.getObjectByName(`LeftHand${fg}3`);
+
+    // Arch knuckle outward slightly then curve mid+tip sharply down onto strings (+X rotates +Y -> +Z palm)
+    if (j1) {
+      j1.rotation.x = curl * 0.62;
+      j1.rotation.z = prof.splays[f];
     }
+    if (j2) j2.rotation.x = curl * 1.12;
+    if (j3) j3.rotation.x = curl * 0.74;
   }
-  const thumb1 = model.getObjectByName(`${side}HandThumb1`);
-  const thumb2 = model.getObjectByName(`${side}HandThumb2`);
-  if (thumb1) thumb1.rotation.z += side === 'Left' ? -0.35 : 0.35;
-  if (thumb2) thumb2.rotation.x += 0.38;
+
+  // Tuck left thumb neatly upward/behind the back of the neck rather than downward outward
+  const t1 = model.getObjectByName('LeftHandThumb1');
+  const t2 = model.getObjectByName('LeftHandThumb2');
+  const t3 = model.getObjectByName('LeftHandThumb3');
+  if (t1) {
+    t1.rotation.x = -0.18;
+    t1.rotation.y = 0.22;
+    t1.rotation.z = 0.36;
+  }
+  if (t2) t2.rotation.x = 0.22;
+  if (t3) t3.rotation.x = 0.14;
+}
+
+/**
+ * Curls right hand into a natural guitar-picking pinch holding a plectrum between
+ * Thumb and Index, while Middle/Ring/Pinky relax inward smoothly.
+ */
+export function applyRightPickHandPose(model: THREE.Object3D, strumEnergy = 0): void {
+  const openBoost = strumEnergy * 0.08;
+
+  const idx1 = model.getObjectByName('RightHandIndex1');
+  const idx2 = model.getObjectByName('RightHandIndex2');
+  const idx3 = model.getObjectByName('RightHandIndex3');
+  if (idx1) idx1.rotation.set(0.68 - openBoost, 0, -0.08);
+  if (idx2) idx2.rotation.set(0.92, 0, 0);
+  if (idx3) idx3.rotation.set(0.52, 0, 0);
+
+  const midCurls = [0.58, 0.68, 0.78] as const;
+  for (let i = 1; i < FINGERS.length; i++) {
+    const fg = FINGERS[i];
+    const base = midCurls[i - 1] - openBoost;
+    const j1 = model.getObjectByName(`RightHand${fg}1`);
+    const j2 = model.getObjectByName(`RightHand${fg}2`);
+    const j3 = model.getObjectByName(`RightHand${fg}3`);
+    if (j1) j1.rotation.set(base * 0.55, 0, (i - 1) * 0.04);
+    if (j2) j2.rotation.set(base * 0.75, 0, 0);
+    if (j3) j3.rotation.set(base * 0.48, 0, 0);
+  }
+
+  // Bring right thumb cleanly across to pinch against Index2 holding the guitar pick
+  const t1 = model.getObjectByName('RightHandThumb1');
+  const t2 = model.getObjectByName('RightHandThumb2');
+  const t3 = model.getObjectByName('RightHandThumb3');
+  if (t1) t1.rotation.set(0.52, -0.35, -0.25);
+  if (t2) t2.rotation.set(0.42, 0, 0);
+  if (t3) t3.rotation.set(0.28, 0, 0);
 }

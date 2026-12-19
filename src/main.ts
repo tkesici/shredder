@@ -1,32 +1,178 @@
 import './style.css';
-import { AMP_PRESETS, type PresetKey } from './audio/AmpPresets';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { AudioEngine } from './audio/AudioEngine';
 import { BandAndCrowdAudio } from './audio/BandAndCrowdAudio';
-import { loadConcertAssets } from './game/AssetLoader';
+import { AMP_PRESETS, type PresetKey } from './audio/AmpPresets';
+import {
+  GUITAR_CATALOG,
+  loadPrimaryStageAssets,
+  loadSecondaryStageAssets,
+  type GuitarId,
+} from './game/AssetLoader';
 import { GameController, type HudSnapshot, type SongFinishStats } from './game/GameController';
 import type { LaneIndex } from './game/Songs';
 import { StageScene } from './game/StageScene';
-import { CHORD_BANKS } from './theory/chords';
 import { RhythmHighway } from './ui/RhythmHighway';
 
-function getRequiredEl<T extends HTMLElement>(id: string): T {
+function getEl<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
-  if (!el) throw new Error(`Missing required element #${id}`);
+  if (!el) throw new Error(`Missing #${id}`);
   return el as T;
 }
 
-async function bootstrap(): Promise<void> {
-  const stageContainer = getRequiredEl<HTMLDivElement>('stage-canvas');
-  const rhythmCanvas = getRequiredEl<HTMLCanvasElement>('rhythmCanvas');
-  const loadingOverlay = getRequiredEl<HTMLDivElement>('loadingOverlay');
-  const loadingStatus = getRequiredEl<HTMLParagraphElement>('loadingStatus');
-  const welcomeModal = getRequiredEl<HTMLDivElement>('welcomeModal');
-  const hudRoot = getRequiredEl<HTMLDivElement>('hudRoot');
-  const reticleDot = getRequiredEl<HTMLDivElement>('reticleDot');
+/**
+ * Lightweight spinning 3D Guitar Preview embedded inside the Launch/Loading Screen
+ * so users inspect & pick their guitar immediately at t=0 before entering the concert stage.
+ */
+class LaunchGuitarPreview {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly pivot = new THREE.Group();
+  private readonly loader = new GLTFLoader();
+  private readonly cache = new Map<GuitarId, THREE.Group>();
+  private spinYaw = 0.25;
+  private dragging = false;
+  private lastX = 0;
+  private rafId = 0;
+  private disposed = false;
 
-  const assets = await loadConcertAssets((msg) => {
-    loadingStatus.textContent = msg;
+  constructor(canvas: HTMLCanvasElement) {
+    this.loader.setMeshoptDecoder(MeshoptDecoder);
+    const w = canvas.clientWidth || 680;
+    const h = canvas.clientHeight || 260;
+
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    this.renderer.setSize(w, h, false);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
+
+    this.camera = new THREE.PerspectiveCamera(34, w / h, 0.05, 20);
+    this.camera.position.set(0, 0.04, 2.25);
+
+    const key = new THREE.DirectionalLight(0xfff0db, 2.6);
+    key.position.set(2.2, 2.8, 4.5);
+    const fill = new THREE.DirectionalLight(0xfef3c7, 1.1);
+    fill.position.set(-2.5, -1.0, 3.0);
+    const rim = new THREE.DirectionalLight(0xdbeafe, 0.85);
+    rim.position.set(-3, 2, -2);
+    this.scene.add(key, fill, rim, new THREE.AmbientLight(0xffffff, 0.72), this.pivot);
+
+    canvas.addEventListener('pointerdown', (e) => {
+      this.dragging = true;
+      this.lastX = e.clientX;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!this.dragging || this.disposed) return;
+      this.spinYaw += (e.clientX - this.lastX) * 0.012;
+      this.lastX = e.clientX;
+    });
+    window.addEventListener('pointerup', () => {
+      this.dragging = false;
+    });
+
+    let elapsed = 0;
+    const tick = (): void => {
+      if (this.disposed) return;
+      elapsed += 0.016;
+      if (!this.dragging) {
+        this.spinYaw = -0.18 + Math.sin(elapsed * 0.7) * 0.42;
+      }
+      this.pivot.rotation.y = this.spinYaw;
+      this.renderer.render(this.scene, this.camera);
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  public async showGuitar(id: GuitarId): Promise<void> {
+    let model = this.cache.get(id);
+    if (!model) {
+      const entry = GUITAR_CATALOG.find((g) => g.id === id) ?? GUITAR_CATALOG[0];
+      const url = `${import.meta.env.BASE_URL}models/${entry.modelFile}`;
+      const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) =>
+        this.loader.load(url, resolve, undefined, reject)
+      );
+      if (this.disposed) return;
+
+      const raw = gltf.scene;
+      raw.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(raw);
+      const sz = new THREE.Vector3();
+      const ct = new THREE.Vector3();
+      box.getSize(sz);
+      box.getCenter(ct);
+      raw.position.sub(ct);
+
+      const grp = new THREE.Group();
+      const orient = new THREE.Group();
+      orient.add(raw);
+      if (id === 'ibanez') {
+        orient.rotation.set(Math.PI / 2, 0, Math.PI);
+      } else {
+        orient.rotation.set(0, 0, -Math.PI / 2);
+      }
+      const s = 1.35 / Math.max(sz.x, sz.y, sz.z, 0.01);
+      orient.scale.setScalar(s);
+      grp.add(orient);
+      grp.rotation.z = 0.24;
+      model = grp;
+      this.cache.set(id, model);
+    }
+
+    this.pivot.clear();
+    this.pivot.add(model);
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.rafId);
+    this.renderer.dispose();
+  }
+}
+
+async function bootstrap(): Promise<void> {
+  const stageContainer = getEl<HTMLDivElement>('stage-canvas');
+  const rhythmCanvas = getEl<HTMLCanvasElement>('rhythmCanvas');
+  const reticleDot = getEl<HTMLDivElement>('reticleDot');
+  const hudRoot = getEl<HTMLDivElement>('hudRoot');
+
+  const launchScreen = getEl<HTMLDivElement>('launchScreen');
+  const guitarPreviewCanvas = getEl<HTMLCanvasElement>('guitarPreviewCanvas');
+  const launchStatus = getEl<HTMLSpanElement>('launchStatus');
+  const launchPct = getEl<HTMLSpanElement>('launchPct');
+  const launchProgressBar = getEl<HTMLDivElement>('launchProgressBar');
+  const btnEnterStage = getEl<HTMLButtonElement>('btnEnterStage');
+
+  let selectedGuitarId: GuitarId = 'sunburst';
+  const guitarPickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-guitar]'));
+  const preview = new LaunchGuitarPreview(guitarPreviewCanvas);
+  void preview.showGuitar(selectedGuitarId);
+
+  for (const btn of guitarPickButtons) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.guitar as GuitarId | undefined;
+      if (!id) return;
+      selectedGuitarId = id;
+      for (const b of guitarPickButtons) {
+        b.classList.toggle('active', b.dataset.guitar === id);
+      }
+      void preview.showGuitar(id);
+    });
+  }
+
+  // Load critical Tier-1 stage assets fast while user selects guitar
+  const assets = await loadPrimaryStageAssets(selectedGuitarId, (pct, msg) => {
+    launchProgressBar.style.width = `${pct}%`;
+    launchPct.textContent = `%${pct}`;
+    launchStatus.textContent = msg;
   });
+
+  btnEnterStage.disabled = false;
+  btnEnterStage.textContent = 'Sahneye Çık';
 
   const audioEngine = new AudioEngine();
   const bandAndCrowdAudio = new BandAndCrowdAudio(audioEngine);
@@ -36,159 +182,127 @@ async function bootstrap(): Promise<void> {
   let hudHidden = false;
 
   const stageScene = new StageScene(stageContainer, assets, {
-    onPadPreset: (preset) => {
-      controller.applyPreset(preset, true);
-    },
-    onHotspotChange: (inHotspot, nearFans, hotspotName) => {
-      controller.triggerHotspotChange(inHotspot, nearFans, hotspotName);
-    },
-    onPointerLockChange: (locked) => {
-      reticleDot.classList.toggle('hidden', !locked);
-    },
+    onPadPreset: (preset) => controller.applyPreset(preset, true),
+    onZoneChange: (nearCrowd) => controller.triggerZoneChange(nearCrowd),
+    onPointerLockChange: (locked) => reticleDot.classList.toggle('hidden', !locked),
   });
 
-  const btnModeFreeplay = getRequiredEl<HTMLButtonElement>('btnModeFreeplay');
-  const btnModeRhythm = getRequiredEl<HTMLButtonElement>('btnModeRhythm');
-  const btnPovTps = getRequiredEl<HTMLButtonElement>('btnPovTps');
-  const povTpsLabel = getRequiredEl<HTMLSpanElement>('povTpsLabel');
-  const ampBadgeText = getRequiredEl<HTMLSpanElement>('ampBadgeText');
-  const btnToggleDrawer = getRequiredEl<HTMLButtonElement>('btnToggleDrawer');
-  const btnCloseDrawer = getRequiredEl<HTMLButtonElement>('btnCloseDrawer');
-  const rigDrawer = getRequiredEl<HTMLElement>('rigDrawer');
+  const hudChord = getEl<HTMLDivElement>('hudChord');
+  const hudRigSub = getEl<HTMLDivElement>('hudRigSub');
+  const hudRhythmStats = getEl<HTMLDivElement>('hudRhythmStats');
+  const hudRhythmScore = getEl<HTMLSpanElement>('hudRhythmScore');
+  const hudRhythmCombo = getEl<HTMLSpanElement>('hudRhythmCombo');
+  const btnHudMode = getEl<HTMLButtonElement>('btnHudMode');
+  const btnHudView = getEl<HTMLButtonElement>('btnHudView');
+  const btnHudMenu = getEl<HTMLButtonElement>('btnHudMenu');
 
-  const btnMoveScheme = getRequiredEl<HTMLButtonElement>('btnMoveScheme');
-  const moveSchemeText = getRequiredEl<HTMLSpanElement>('moveSchemeText');
-  const btnCamera = getRequiredEl<HTMLButtonElement>('btnCamera');
-  const cameraLabelText = getRequiredEl<HTMLSpanElement>('cameraLabelText');
-  const btnMinimalHud = getRequiredEl<HTMLButtonElement>('btnMinimalHud');
-  const btnHelp = getRequiredEl<HTMLButtonElement>('btnHelp');
-  const btnPalmMute = getRequiredEl<HTMLButtonElement>('btnPalmMute');
-  const btnBackingBand = getRequiredEl<HTMLButtonElement>('btnBackingBand');
+  const freeplayHint = getEl<HTMLDivElement>('freeplayHint');
+  const rhythmPanel = getEl<HTMLDivElement>('rhythmPanel');
+  const rigDrawer = getEl<HTMLDivElement>('rigDrawer');
+  const btnCloseDrawer = getEl<HTMLButtonElement>('btnCloseDrawer');
 
-  const hudScore = getRequiredEl<HTMLDivElement>('hudScore');
-  const hudCombo = getRequiredEl<HTMLDivElement>('hudCombo');
-  const hudReadout = getRequiredEl<HTMLDivElement>('hudReadout');
-  const hudHypeLabel = getRequiredEl<HTMLSpanElement>('hudHypeLabel');
-  const hudHypePct = getRequiredEl<HTMLSpanElement>('hudHypePct');
-  const hudHypeBar = getRequiredEl<HTMLDivElement>('hudHypeBar');
-  const badgeHotspot = getRequiredEl<HTMLSpanElement>('badgeHotspot');
-  const badgeFans = getRequiredEl<HTMLSpanElement>('badgeFans');
-  const badgeZoneHint = getRequiredEl<HTMLSpanElement>('badgeZoneHint');
+  const btnModeFreeplay = getEl<HTMLButtonElement>('btnModeFreeplay');
+  const btnModeRhythm = getEl<HTMLButtonElement>('btnModeRhythm');
+  const btnMoveScheme = getEl<HTMLButtonElement>('btnMoveScheme');
+  const moveSchemeText = getEl<HTMLSpanElement>('moveSchemeText');
+  const btnPalmMute = getEl<HTMLButtonElement>('btnPalmMute');
+  const btnBackingBand = getEl<HTMLButtonElement>('btnBackingBand');
+  const btnChordBank = getEl<HTMLButtonElement>('btnChordBank');
 
-  const freeplayPanel = getRequiredEl<HTMLDivElement>('freeplayPanel');
-  const rhythmPanel = getRequiredEl<HTMLDivElement>('rhythmPanel');
-  const chordGrid = getRequiredEl<HTMLDivElement>('chordGrid');
-  const btnChordBank = getRequiredEl<HTMLButtonElement>('btnChordBank');
-  const btnStrumAction = getRequiredEl<HTMLButtonElement>('btnStrumAction');
-  const btnRockJump = getRequiredEl<HTMLButtonElement>('btnRockJump');
+  const songSelect = getEl<HTMLSelectElement>('songSelect');
+  const btnStartSong = getEl<HTMLButtonElement>('btnStartSong');
+  const btnStopSong = getEl<HTMLButtonElement>('btnStopSong');
+  const songProgressBar = getEl<HTMLDivElement>('songProgressBar');
 
-  const songSelect = getRequiredEl<HTMLSelectElement>('songSelect');
-  const btnStartSong = getRequiredEl<HTMLButtonElement>('btnStartSong');
-  const btnStopSong = getRequiredEl<HTMLButtonElement>('btnStopSong');
-  const songProgressBar = getRequiredEl<HTMLDivElement>('songProgressBar');
+  const toastContainer = getEl<HTMLDivElement>('toastContainer');
+  const recapModal = getEl<HTMLDivElement>('recapModal');
+  const recapSongTitle = getEl<HTMLHeadingElement>('recapSongTitle');
+  const recapStars = getEl<HTMLDivElement>('recapStars');
+  const recapScore = getEl<HTMLElement>('recapScore');
+  const recapCombo = getEl<HTMLElement>('recapCombo');
+  const recapAccuracy = getEl<HTMLElement>('recapAccuracy');
+  const recapHype = getEl<HTMLElement>('recapHype');
+  const btnRecapRetry = getEl<HTMLButtonElement>('btnRecapRetry');
+  const btnRecapFreeplay = getEl<HTMLButtonElement>('btnRecapFreeplay');
 
-  const toastContainer = getRequiredEl<HTMLDivElement>('toastContainer');
-  const btnEnterStage = getRequiredEl<HTMLButtonElement>('btnEnterStage');
-
-  const recapModal = getRequiredEl<HTMLDivElement>('recapModal');
-  const recapSongTitle = getRequiredEl<HTMLHeadingElement>('recapSongTitle');
-  const recapStars = getRequiredEl<HTMLDivElement>('recapStars');
-  const recapScore = getRequiredEl<HTMLElement>('recapScore');
-  const recapCombo = getRequiredEl<HTMLElement>('recapCombo');
-  const recapAccuracy = getRequiredEl<HTMLElement>('recapAccuracy');
-  const recapHype = getRequiredEl<HTMLElement>('recapHype');
-  const btnRecapRetry = getRequiredEl<HTMLButtonElement>('btnRecapRetry');
-  const btnRecapFreeplay = getRequiredEl<HTMLButtonElement>('btnRecapFreeplay');
-
-  const helpModal = getRequiredEl<HTMLDivElement>('helpModal');
-  const btnCloseHelp = getRequiredEl<HTMLButtonElement>('btnCloseHelp');
-
-  const presetButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-preset]'));
+  const stageGuitarBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-stage-guitar]'));
+  const presetBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-preset]'));
+  const camBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-cam]'));
   const laneButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-lane]'));
 
-  const showToast = (msg: string, accent = '#f59e0b'): void => {
+  const showToast = (msg: string): void => {
+    toastContainer.innerHTML = '';
     const el = document.createElement('div');
-    el.className = 'px-3 py-1 hw-strip font-mono-tech text-[11px] uppercase tracking-wider transition-all duration-300';
-    el.style.borderLeftColor = accent;
-    el.style.borderLeftWidth = '2px';
-    el.style.color = '#f8fafc';
+    el.className = 'text-xs text-zinc-200/90 text-shadow-clean transition-opacity duration-300';
     el.textContent = msg;
     toastContainer.appendChild(el);
     setTimeout(() => {
       el.style.opacity = '0';
-      el.style.transform = 'translateY(-6px)';
-      setTimeout(() => el.remove(), 260);
-    }, 1800);
+      setTimeout(() => el.remove(), 300);
+    }, 1500);
   };
 
-  let lastChordRenderSig = '';
-
-  const renderChordsBar = (snap: HudSnapshot): void => {
-    const sig = `${snap.chordBank}_${snap.moveScheme}_${snap.activeChordName}`;
-    if (sig === lastChordRenderSig) return;
-    lastChordRenderSig = sig;
-
-    chordGrid.innerHTML = '';
-    const list = CHORD_BANKS[snap.chordBank];
-    for (const chord of list) {
-      const btn = document.createElement('button');
-      const isActive = chord.name === snap.activeChordName;
-      btn.className = `hw-stomp ${isActive ? 'active' : ''}`;
-      const keyLabel = snap.moveScheme === 'arrows' ? chord.key : chord.altKey;
-      btn.innerHTML = `
-        <span class="text-[11px] font-bold text-white leading-none">${chord.name}</span>
-        <span class="font-mono-tech text-[9px] text-amber-400/90 mt-0.5">${keyLabel}</span>
-      `;
-      btn.addEventListener('click', () => {
-        controller.selectAndStrumChord(chord);
-      });
-      chordGrid.appendChild(btn);
+  const switchActiveGuitar = async (id: GuitarId, applyTone = true): Promise<void> => {
+    selectedGuitarId = id;
+    const item = GUITAR_CATALOG.find((g) => g.id === id) ?? GUITAR_CATALOG[0];
+    const guitarAsset = await assets.getGuitar(id);
+    stageScene.setGuitar(guitarAsset);
+    controller.setGuitarId(id);
+    if (applyTone) {
+      controller.applyPreset(item.defaultPreset, false);
     }
+    showToast(item.name);
   };
 
   const renderHud = (snap: HudSnapshot): void => {
-    btnModeFreeplay.classList.toggle('active', snap.mode === 'freeplay');
-    btnModeRhythm.classList.toggle('active', snap.mode === 'rhythm');
+    const gEntry = GUITAR_CATALOG.find((g) => g.id === snap.guitarId) ?? GUITAR_CATALOG[0];
+    hudChord.textContent = snap.lastReadout;
+    hudRigSub.textContent = `${gEntry.name} · ${AMP_PRESETS[snap.preset].label}`;
 
-    freeplayPanel.classList.toggle('hidden', snap.mode !== 'freeplay');
+    btnHudMode.textContent = snap.mode === 'freeplay' ? 'Serbest' : 'Ritim';
+    btnHudView.textContent = ['TPS', 'POV', 'Sahne', 'Salon'][stageScene.getCameraMode()] ?? 'POV';
+
+    hudRhythmStats.classList.toggle('hidden', snap.mode !== 'rhythm');
+    hudRhythmScore.textContent = snap.score.toLocaleString('tr-TR');
+    hudRhythmCombo.textContent = `${snap.combo}x`;
+
+    freeplayHint.classList.toggle('hidden', snap.mode !== 'freeplay');
     rhythmPanel.classList.toggle('hidden', snap.mode !== 'rhythm');
 
+    btnModeFreeplay.classList.toggle('active', snap.mode === 'freeplay');
+    btnModeRhythm.classList.toggle('active', snap.mode === 'rhythm');
     moveSchemeText.textContent = snap.moveScheme === 'arrows' ? 'Ok Tuşları' : 'WASD';
-    cameraLabelText.textContent = snap.cameraLabel;
-    povTpsLabel.textContent = stageScene.getCameraMode() === 1 ? 'POV' : 'TPS';
-    ampBadgeText.textContent = AMP_PRESETS[snap.preset].label.toUpperCase();
 
-    for (const btn of presetButtons) {
+    for (const btn of stageGuitarBtns) {
+      btn.classList.toggle('active', btn.dataset.stageGuitar === snap.guitarId);
+    }
+    for (const btn of presetBtns) {
       btn.classList.toggle('active', btn.dataset.preset === snap.preset);
+    }
+    const camMode = String(stageScene.getCameraMode());
+    for (const btn of camBtns) {
+      btn.classList.toggle('active', btn.dataset.cam === camMode);
     }
 
     btnPalmMute.classList.toggle('active', snap.palmMute);
     btnBackingBand.classList.toggle('active', snap.backingBandOn);
     btnChordBank.classList.toggle('active', snap.chordBank === 'power');
-
-    hudScore.textContent = snap.score.toLocaleString('tr-TR');
-    hudCombo.textContent = `${snap.combo}x`;
-    hudReadout.textContent = snap.lastReadout;
-    hudHypeLabel.textContent = snap.hypeLabel;
-    hudHypePct.textContent = `%${snap.hypePct}`;
-    hudHypeBar.style.width = `${snap.hypePct}%`;
-
-    badgeHotspot.classList.toggle('hidden', !snap.inHotspot);
-    badgeFans.classList.toggle('hidden', !snap.nearFans);
-    badgeZoneHint.classList.toggle('hidden', snap.inHotspot || snap.nearFans);
+    btnChordBank.textContent = snap.chordBank === 'open' ? 'Açık Akor [Z]' : 'Power [Z]';
 
     songProgressBar.style.width = `${snap.songProgressPct}%`;
-    btnStartSong.textContent = snap.rhythmPlaying ? 'YENİDEN' : 'BAŞLAT';
+    btnStartSong.textContent = snap.rhythmPlaying ? 'Yeniden' : 'Başlat';
 
     const laneKeys = snap.moveScheme === 'arrows' ? ['A', 'S', 'D', 'F'] : ['J', 'K', 'L', 'U'];
     laneButtons.forEach((btn, idx) => {
       const span = btn.querySelector('.lane-key');
       if (span) span.textContent = laneKeys[idx];
     });
+  };
 
-    btnChordBank.textContent = snap.chordBank === 'open' ? 'AÇIK AKOR [Z]' : 'POWER [Z]';
-
-    renderChordsBar(snap);
+  const toggleDrawer = (): void => {
+    const opening = rigDrawer.classList.contains('hidden');
+    rigDrawer.classList.toggle('hidden', !opening);
+    if (opening) document.exitPointerLock?.();
   };
 
   const showSongRecap = (stats: SongFinishStats): void => {
@@ -202,21 +316,14 @@ async function bootstrap(): Promise<void> {
     recapModal.classList.remove('hidden');
   };
 
-  const toggleDrawer = (): void => {
-    const isHidden = rigDrawer.classList.contains('hidden');
-    rigDrawer.classList.toggle('hidden', !isHidden);
-    if (isHidden) document.exitPointerLock?.();
-  };
-
   controller = new GameController(audioEngine, bandAndCrowdAudio, stageScene, highway, {
     onHudUpdate: renderHud,
     onSongFinished: showSongRecap,
     onToast: showToast,
     onToggleMinimalHud: () => {
       hudHidden = !hudHidden;
-      hudRoot.style.opacity = hudHidden ? '0.04' : '1';
+      hudRoot.style.opacity = hudHidden ? '0' : '1';
       hudRoot.style.pointerEvents = hudHidden ? 'none' : '';
-      showToast(hudHidden ? 'SİNEMATİK MOD (H İLE AÇ)' : 'HUD AÇIK');
     },
     onToggleRigDrawer: toggleDrawer,
   });
@@ -224,58 +331,75 @@ async function bootstrap(): Promise<void> {
   for (const song of controller.songs) {
     const opt = document.createElement('option');
     opt.value = song.id;
-    opt.textContent = `${song.title} — ${song.difficulty} (${song.bpm} BPM)`;
+    opt.textContent = `${song.title} (${song.bpm} BPM)`;
     songSelect.appendChild(opt);
   }
 
-  const dismissWelcome = (): void => {
+  const enterStage = async (): Promise<void> => {
+    preview.dispose();
     audioEngine.init();
-    welcomeModal.classList.add('hidden');
-    showToast('SAHNE SENİN — V: POV/TPS • O: RİG MENÜSÜ');
+    launchScreen.classList.add('hidden');
+    hudRoot.classList.remove('hidden');
+
+    // Sync final chosen guitar if user changed picker while loading
+    if (selectedGuitarId !== assets.initialGuitar.id) {
+      await switchActiveGuitar(selectedGuitarId, true);
+    } else {
+      const item = GUITAR_CATALOG.find((g) => g.id === selectedGuitarId) ?? GUITAR_CATALOG[0];
+      controller.setGuitarId(selectedGuitarId);
+      controller.applyPreset(item.defaultPreset, false);
+    }
+
+    stageScene.start();
+    controller.start();
+
+    // Stream bandmates & realistic crowd smoothly without stalling startup
+    void loadSecondaryStageAssets(assets).then((sec) => {
+      stageScene.attachSecondaryAssets(sec);
+    });
   };
 
-  btnEnterStage.addEventListener('click', dismissWelcome);
-  window.addEventListener(
-    'keydown',
-    () => {
-      if (!welcomeModal.classList.contains('hidden')) {
-        dismissWelcome();
-      }
-    },
-    { once: true }
+  btnEnterStage.addEventListener('click', () => {
+    void enterStage();
+  });
+
+  btnHudMode.addEventListener('click', () =>
+    controller.setMode(btnHudMode.textContent === 'Serbest' ? 'rhythm' : 'freeplay')
   );
+  btnHudView.addEventListener('click', () => controller.togglePovTps());
+  btnHudMenu.addEventListener('click', toggleDrawer);
+  btnCloseDrawer.addEventListener('click', () => rigDrawer.classList.add('hidden'));
+
+  for (const btn of stageGuitarBtns) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.stageGuitar as GuitarId | undefined;
+      if (id) void switchActiveGuitar(id, true);
+    });
+  }
+  for (const btn of presetBtns) {
+    btn.addEventListener('click', () => {
+      const p = btn.dataset.preset as PresetKey | undefined;
+      if (p) controller.applyPreset(p, true);
+    });
+  }
+  for (const btn of camBtns) {
+    btn.addEventListener('click', () => {
+      const m = Number(btn.dataset.cam) as 0 | 1 | 2 | 3;
+      controller.setCameraMode(m);
+    });
+  }
 
   btnModeFreeplay.addEventListener('click', () => controller.setMode('freeplay'));
   btnModeRhythm.addEventListener('click', () => controller.setMode('rhythm'));
-  btnPovTps.addEventListener('click', () => controller.togglePovTps());
-  btnToggleDrawer.addEventListener('click', toggleDrawer);
-  btnCloseDrawer.addEventListener('click', () => rigDrawer.classList.add('hidden'));
-
   btnMoveScheme.addEventListener('click', () => controller.toggleMoveScheme());
-  btnCamera.addEventListener('click', () => controller.cycleCamera());
-  btnMinimalHud.addEventListener('click', () => {
-    hudHidden = !hudHidden;
-    hudRoot.style.opacity = hudHidden ? '0.04' : '1';
-  });
   btnPalmMute.addEventListener('click', () => controller.togglePalmMute());
   btnBackingBand.addEventListener('click', () => controller.toggleBackingBand());
   btnChordBank.addEventListener('click', () => controller.toggleChordBank());
 
-  btnStrumAction.addEventListener('click', () => controller.strumActiveChord());
-  btnRockJump.addEventListener('click', () => controller.triggerRockShowJump());
-
-  for (const btn of presetButtons) {
-    btn.addEventListener('click', () => {
-      const key = btn.dataset.preset as PresetKey | undefined;
-      if (key) controller.applyPreset(key, true);
-    });
-  }
-
   for (const btn of laneButtons) {
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      const lane = Number(btn.dataset.lane) as LaneIndex;
-      controller.hitRhythmLane(lane);
+      controller.hitRhythmLane(Number(btn.dataset.lane) as LaneIndex);
     });
   }
 
@@ -283,37 +407,25 @@ async function bootstrap(): Promise<void> {
     controller.selectSong(songSelect.value);
     songSelect.blur();
   });
-
   btnStartSong.addEventListener('click', () => {
     recapModal.classList.add('hidden');
     controller.startOrRestartSong();
   });
-
   btnStopSong.addEventListener('click', () => controller.stopSong());
 
   btnRecapRetry.addEventListener('click', () => {
     recapModal.classList.add('hidden');
     controller.startOrRestartSong();
   });
-
   btnRecapFreeplay.addEventListener('click', () => {
     recapModal.classList.add('hidden');
     controller.setMode('freeplay');
   });
 
-  btnHelp.addEventListener('click', () => helpModal.classList.remove('hidden'));
-  btnCloseHelp.addEventListener('click', () => helpModal.classList.add('hidden'));
-
   document.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement | null)?.closest('button');
     if (btn) btn.blur();
   });
-
-  loadingOverlay.classList.add('hidden');
-  welcomeModal.classList.remove('hidden');
-
-  stageScene.start();
-  controller.start();
 }
 
 if (document.readyState === 'loading') {

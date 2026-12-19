@@ -2,24 +2,45 @@ import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {
   alignBoneBasisYZ,
-  applyGuitarFingerCurl,
+  applyLeftFretHandPose,
+  applyRightPickHandPose,
+  resetFingerRotations,
   solveTwoBoneArmIK,
 } from '../engine/HumanIK';
-import type { LoadedConcertAssets } from './AssetLoader';
+import type { GuitarGeometrySpec, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
+
+function createGuitarPickMesh(): THREE.Mesh {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -0.015);
+  shape.bezierCurveTo(0.013, -0.004, 0.012, 0.012, 0, 0.013);
+  shape.bezierCurveTo(-0.012, 0.012, -0.013, -0.004, 0, -0.015);
+
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.0012, bevelEnabled: false });
+  geo.center();
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: 0xb45309,
+    roughness: 0.18,
+    metalness: 0.05,
+    clearcoat: 0.9,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'GuitarPick';
+  return mesh;
+}
 
 /**
- * True Full-Body First-Person (POV) Guitar Viewmodel:
- * - Filters SkinnedMesh geometry to keep ONLY real photo-textured Rocketbox arms,
- *   t-shirt sleeves, wrists, and 10 articulated fingers (zero head/collar clipping).
- * - Aligns ForeArm + Hand using shared YZ basis (alignBoneBasisYZ) so wrists have
- *   zero candy-wrapper twist, left palm cups behind/under the neck onto frets, and
- *   right hand rests naturally over the middle/bridge pickups.
+ * First-Person (POV) Guitar & Photorealistic Arm/Hand Viewmodel:
+ * - Uses AvatarSDK stitched shirt cuffs, realistic skin, knuckle detail, and fingernails.
+ * - Dynamically swaps any of the 4 measured guitars, reading exact GuitarGeometrySpec
+ *   so left fingers fret cleanly along the real fretboard and right hand + 3D pick hover
+ *   comfortably over the pickups without clipping any body or pickguard.
  */
 export class PovViewmodel {
   public readonly root = new THREE.Group();
   private readonly swayPivot = new THREE.Group();
   private readonly bodyModel: THREE.Group;
-  private readonly guitarGroup: THREE.Group;
+  private readonly guitarMount = new THREE.Group();
+  private guitarSpec: GuitarGeometrySpec;
 
   private readonly lArm: THREE.Object3D | undefined;
   private readonly lFore: THREE.Object3D | undefined;
@@ -30,9 +51,6 @@ export class PovViewmodel {
 
   private readonly leftGripAnchor = new THREE.Object3D();
   private readonly rightPickAnchor = new THREE.Object3D();
-
-  private readonly stringLines: THREE.Mesh[] = [];
-  private readonly stringTimers = [0, 0, 0, 0, 0, 0];
 
   private readonly tmpTarget = new THREE.Vector3();
   private readonly tmpForePos = new THREE.Vector3();
@@ -46,26 +64,27 @@ export class PovViewmodel {
 
   private strumEnergy = 0;
   private strumDir = 1;
-  private targetFretSlide = 0.35;
-  private currentFretSlide = 0.35;
+  private targetFretSlide = 0.28;
+  private currentFretSlide = 0.28;
+  private chordShapeIdx = 0;
   private walkTime = 0;
   private lookLagX = 0;
   private lookLagY = 0;
 
-  constructor(assets: LoadedConcertAssets) {
+  constructor(assets: StageAssets) {
     this.root.visible = false;
     this.root.add(this.swayPivot);
 
-    this.bodyModel = SkeletonUtils.clone(assets.guitaristTemplate) as THREE.Group;
+    this.bodyModel = SkeletonUtils.clone(assets.leadTemplate) as THREE.Group;
     this.bodyModel.rotation.y = Math.PI;
-    // Position shoulders comfortably behind/below lens so arms arch naturally above guitar body
-    this.bodyModel.position.set(0, -1.52, -0.12);
+    // Adult torso height below eye lens (-1.49m puts shoulders right beneath lower peripheral edge)
+    this.bodyModel.position.set(0, -1.49, -0.04);
 
-    // Keep ONLY real sleeves, forearms, wrists & hands in POV
+    // Filter SkinnedMesh geometry to ONLY sleeves, forearms, wrists, and hands (zero torso/head blocking lens)
     this.bodyModel.traverse((obj) => {
       const m = obj as THREE.Mesh;
       if (!m.isMesh) return;
-      if (/^h_(L|R|Teeth)/i.test(m.name)) {
+      if (/eyelash|eyeball|teeth|head/i.test(m.name)) {
         m.visible = false;
         return;
       }
@@ -87,29 +106,13 @@ export class PovViewmodel {
         const skinWt = geo.attributes.skinWeight;
 
         const isArmVertex = (vIdx: number): boolean => {
-          let armWeight = 0;
+          let w = 0;
           for (let k = 0; k < 4; k++) {
-            const bIdx =
-              k === 0
-                ? skinIdx.getX(vIdx)
-                : k === 1
-                  ? skinIdx.getY(vIdx)
-                  : k === 2
-                    ? skinIdx.getZ(vIdx)
-                    : skinIdx.getW(vIdx);
-            const wt =
-              k === 0
-                ? skinWt.getX(vIdx)
-                : k === 1
-                  ? skinWt.getY(vIdx)
-                  : k === 2
-                    ? skinWt.getZ(vIdx)
-                    : skinWt.getW(vIdx);
-            if (armBoneIndices.has(Math.round(bIdx))) {
-              armWeight += wt;
-            }
+            const bIdx = k === 0 ? skinIdx.getX(vIdx) : k === 1 ? skinIdx.getY(vIdx) : k === 2 ? skinIdx.getZ(vIdx) : skinIdx.getW(vIdx);
+            const wt = k === 0 ? skinWt.getX(vIdx) : k === 1 ? skinWt.getY(vIdx) : k === 2 ? skinWt.getZ(vIdx) : skinWt.getW(vIdx);
+            if (armBoneIndices.has(Math.round(bIdx))) w += wt;
           }
-          return armWeight >= 0.35;
+          return w >= 0.45;
         };
 
         const keptIndices: number[] = [];
@@ -135,31 +138,50 @@ export class PovViewmodel {
     this.rFore = this.bodyModel.getObjectByName('RightForeArm');
     this.rHand = this.bodyModel.getObjectByName('RightHand');
 
-    // Frame full guitar cleanly above bottom stomp strip
-    this.guitarGroup = assets.electricGuitar.clone();
-    this.guitarGroup.rotation.order = 'YXZ';
-    this.guitarGroup.position.set(-0.02, -0.165, -0.58);
-    this.guitarGroup.rotation.set(-0.84, -0.2, -0.18);
-    this.guitarGroup.scale.multiplyScalar(0.73);
-    this.swayPivot.add(this.guitarGroup);
-
-    // Left wrist sits cleanly behind/under neck so thumb & palm never clip into fretboard edge
-    this.leftGripAnchor.position.set(-0.22, -0.065, -0.048);
-    // Right wrist rests high above the lower-rear body (+Z_guitar = +0.122) so picking fingers land over middle/bridge pickups without clipping the pickguard
-    this.rightPickAnchor.position.set(0.45, 0.08, 0.122);
-    this.guitarGroup.add(this.leftGripAnchor, this.rightPickAnchor);
-
-    for (let i = 0; i < 6; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0xe2e8f0,
-        transparent: true,
-        opacity: 0.72,
-      });
-      const str = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.0024, 0.0024), mat);
-      str.position.set(-0.04, -0.017 + i * 0.007, 0.028);
-      this.guitarGroup.add(str);
-      this.stringLines.push(str);
+    // Attach 3D Tortoiseshell Guitar Pick into Right Index finger/thumb pinch
+    const rIdx2 = this.bodyModel.getObjectByName('RightHandIndex2');
+    if (rIdx2) {
+      const pick = createGuitarPickMesh();
+      pick.position.set(0.004, 0.022, 0.014);
+      pick.rotation.set(0.35, 0.25, -0.4);
+      rIdx2.add(pick);
     }
+
+    // Ergonomic lower-third POV slung pose:
+    // rotX(-1.26) tilts fretboard & pickguard ~72 deg upward so front strings & pickups read cleanly
+    // without catching full overhead specular glare; rotZ(+0.28) angles neck comfortably upward-left!
+    this.guitarMount.rotation.order = 'YXZ';
+    this.guitarMount.position.set(0.06, -0.23, -0.58);
+    this.guitarMount.rotation.set(-1.26, Math.PI - 0.3, 0.28);
+    this.guitarMount.scale.setScalar(0.92);
+    this.swayPivot.add(this.guitarMount);
+
+    this.guitarSpec = assets.initialGuitar.spec;
+    this.guitarMount.add(this.leftGripAnchor, this.rightPickAnchor);
+    this.setGuitar(assets.initialGuitar);
+  }
+
+  public setGuitar(guitar: NormalizedGuitarAsset): void {
+    for (let i = this.guitarMount.children.length - 1; i >= 0; i--) {
+      const c = this.guitarMount.children[i];
+      if (c !== this.leftGripAnchor && c !== this.rightPickAnchor) {
+        this.guitarMount.remove(c);
+      }
+    }
+    const clone = guitar.root.clone();
+    this.guitarMount.add(clone);
+    this.guitarSpec = guitar.spec;
+    this.updateAnchorBaseline();
+  }
+
+  private updateAnchorBaseline(): void {
+    const s = this.guitarSpec;
+    // Left palm heel sits tucked tightly under lower neck edge so curled fingertips land onto frets
+    const fretX = THREE.MathUtils.lerp(s.nutX, s.fret12X, this.currentFretSlide);
+    this.leftGripAnchor.position.set(fretX - 0.015, s.neckBottomY - 0.014, s.neckBackZ + 0.002);
+
+    // Right wrist floats cleanly over pickups (+Z = frontZ + 0.072m) with trailing fingers clear of pickguard
+    this.rightPickAnchor.position.set(s.pickupX - 0.035, 0.09, s.frontZ + 0.072);
   }
 
   public setVisible(visible: boolean): void {
@@ -167,34 +189,30 @@ export class PovViewmodel {
   }
 
   public addLookInertia(deltaYaw: number, deltaPitch: number): void {
-    this.lookLagX = THREE.MathUtils.clamp(this.lookLagX + deltaYaw * 0.18, -0.03, 0.03);
-    this.lookLagY = THREE.MathUtils.clamp(this.lookLagY + deltaPitch * 0.18, -0.025, 0.025);
+    this.lookLagX = THREE.MathUtils.clamp(this.lookLagX + deltaYaw * 0.14, -0.025, 0.025);
+    this.lookLagY = THREE.MathUtils.clamp(this.lookLagY + deltaPitch * 0.14, -0.02, 0.02);
   }
 
-  public triggerStrum(direction: 'down' | 'up' = 'down', fretRatio = 0.45): void {
+  public triggerStrum(direction: 'down' | 'up' = 'down', fretRatio = 0.28, chordIdx = 0): void {
     this.strumEnergy = 1.0;
     this.strumDir = direction === 'down' ? 1 : -1;
     this.targetFretSlide = fretRatio;
-    for (let i = 0; i < 6; i++) {
-      this.stringTimers[i] = 0.36;
-    }
+    this.chordShapeIdx = chordIdx;
   }
 
-  public triggerStringPluck(stringIdx: number, fretRatio = 0.5): void {
+  public triggerStringPluck(_stringIdx: number, fretRatio = 0.35, chordIdx = 0): void {
     this.strumEnergy = Math.max(this.strumEnergy, 0.72);
     this.targetFretSlide = fretRatio;
-    if (stringIdx >= 0 && stringIdx < 6) {
-      this.stringTimers[stringIdx] = 0.42;
-    }
+    this.chordShapeIdx = chordIdx;
   }
 
   public update(dt: number, moveSpeedRatio: number, beatPulse: number): void {
     if (!this.root.visible) return;
 
-    this.walkTime += dt * (moveSpeedRatio > 0.05 ? 9.5 : 1.8);
-    const bobAmp = moveSpeedRatio > 0.05 ? 0.014 * moveSpeedRatio : 0.003;
-    const swayX = Math.cos(this.walkTime * 0.5) * bobAmp * 1.2;
-    const swayY = Math.abs(Math.sin(this.walkTime)) * bobAmp + beatPulse * 0.005;
+    this.walkTime += dt * (moveSpeedRatio > 0.05 ? 9.0 : 1.6);
+    const bobAmp = moveSpeedRatio > 0.05 ? 0.012 * moveSpeedRatio : 0.0025;
+    const swayX = Math.cos(this.walkTime * 0.5) * bobAmp * 1.1;
+    const swayY = Math.abs(Math.sin(this.walkTime)) * bobAmp + beatPulse * 0.004;
 
     this.lookLagX = THREE.MathUtils.lerp(this.lookLagX, 0, Math.min(1, dt * 10));
     this.lookLagY = THREE.MathUtils.lerp(this.lookLagY, 0, Math.min(1, dt * 10));
@@ -208,80 +226,58 @@ export class PovViewmodel {
 
     this.swayPivot.position.set(
       swayX - this.lookLagX,
-      -swayY + this.lookLagY - this.strumEnergy * 0.009,
-      this.strumEnergy * 0.01
+      -swayY + this.lookLagY - this.strumEnergy * 0.006,
+      this.strumEnergy * 0.006
     );
-    this.swayPivot.rotation.set(
-      this.strumEnergy * 0.03,
-      this.lookLagX * 0.3,
-      swayX * 0.3
-    );
+    this.swayPivot.rotation.set(this.strumEnergy * 0.02, this.lookLagX * 0.25, swayX * 0.25);
 
-    this.leftGripAnchor.position.x = -0.14 - this.currentFretSlide * 0.2;
+    this.updateAnchorBaseline();
     const strumSweep =
-      Math.sin((1 - this.strumEnergy) * Math.PI * 1.5) * 0.045 * this.strumEnergy * this.strumDir;
-    this.rightPickAnchor.position.y = 0.08 - strumSweep;
+      Math.sin((1 - this.strumEnergy) * Math.PI * 1.45) * 0.036 * this.strumEnergy * this.strumDir;
+    this.rightPickAnchor.position.y -= strumSweep;
 
     this.root.updateMatrixWorld(true);
     this.root.getWorldQuaternion(this.camWorldQ);
-    this.guitarGroup.getWorldQuaternion(this.guitarWorldQ);
+    this.guitarMount.getWorldQuaternion(this.guitarWorldQ);
+    resetFingerRotations(this.bodyModel);
 
-    this.bodyModel.traverse((obj) => {
-      if (obj.name.includes('Hand') && /(Index|Middle|Ring|Pinky|Thumb)(1|2|3)$/.test(obj.name)) {
-        obj.rotation.set(0, 0, 0);
-      }
-    });
-
-    // 1. Left Arm IK + Twist-Free Basis Alignment
+    // 1. Left Arm IK: wrist enters beneath lower neck edge, knuckles arch +0.05m IN FRONT (+Z_G)
+    //    and curled distal fingers press directly ONTO the front fretboard strings!
     this.leftGripAnchor.getWorldPosition(this.tmpTarget);
-    this.tmpPole.set(-0.55, -1.0, 0.1).applyQuaternion(this.camWorldQ);
+    this.tmpPole.set(-0.32, -1.0, 0.25).applyQuaternion(this.camWorldQ);
     solveTwoBoneArmIK(this.lArm, this.lFore, this.lHand, this.tmpTarget, this.tmpPole);
 
     if (this.lFore && this.lHand) {
       this.lFore.getWorldPosition(this.tmpForePos);
       this.lHand.getWorldPosition(this.tmpHandPos);
       this.tmpForeDir.copy(this.tmpHandPos).sub(this.tmpForePos).normalize();
-      this.tmpPalmNorm.set(0, 0.1, 1).normalize().applyQuaternion(this.guitarWorldQ);
+      this.tmpPalmNorm.set(-0.14, 0.74, -0.66).normalize().applyQuaternion(this.guitarWorldQ);
       alignBoneBasisYZ(this.lFore, this.tmpForeDir, this.tmpPalmNorm);
 
-      this.tmpFingerDir.set(0.08, 0.99, 0.1).normalize().applyQuaternion(this.guitarWorldQ);
+      this.tmpFingerDir.set(0.16, 0.62, 0.76).normalize().applyQuaternion(this.guitarWorldQ);
       alignBoneBasisYZ(this.lHand, this.tmpFingerDir, this.tmpPalmNorm);
     }
-    applyGuitarFingerCurl(this.bodyModel, 'Left', 1.72, 0.08);
+    applyLeftFretHandPose(this.bodyModel, this.chordShapeIdx, 0.7 + this.strumEnergy * 0.3);
 
-    // 2. Right Arm IK (elbow elevated onto upper bout so forearm stays above pickguard!)
+    // 2. Right Arm IK: forearm drapes comfortably over upper rear bout, wrist hangs softly over pickups
+    //    with Thumb+Index (+X_hand) on headstock/top side (+X_G) holding the 3D guitar pick!
     this.rightPickAnchor.getWorldPosition(this.tmpTarget);
-    this.tmpPole.set(0.55, 0.65, 0.35).applyQuaternion(this.camWorldQ);
+    this.tmpPole.set(0.75, 0.35, 0.4).applyQuaternion(this.camWorldQ);
     solveTwoBoneArmIK(this.rArm, this.rFore, this.rHand, this.tmpTarget, this.tmpPole);
 
     if (this.rFore && this.rHand) {
       this.rFore.getWorldPosition(this.tmpForePos);
       this.rHand.getWorldPosition(this.tmpHandPos);
       this.tmpForeDir.copy(this.tmpHandPos).sub(this.tmpForePos).normalize();
-      this.tmpPalmNorm.set(0, 0.15, -1).normalize().applyQuaternion(this.guitarWorldQ);
+      this.tmpPalmNorm.set(-0.1, -0.28, -0.95).normalize().applyQuaternion(this.guitarWorldQ);
       alignBoneBasisYZ(this.rFore, this.tmpForeDir, this.tmpPalmNorm);
 
       this.tmpFingerDir
-        .set(-0.72, -0.68 - strumSweep * 2.2, -0.06)
+        .set(0.55, -0.82 - strumSweep * 2.2, -0.14)
         .normalize()
         .applyQuaternion(this.guitarWorldQ);
       alignBoneBasisYZ(this.rHand, this.tmpFingerDir, this.tmpPalmNorm);
     }
-    applyGuitarFingerCurl(this.bodyModel, 'Right', 0.42);
-
-    for (let i = 0; i < 6; i++) {
-      this.stringTimers[i] = Math.max(0, this.stringTimers[i] - dt);
-      const t = this.stringTimers[i];
-      const mat = this.stringLines[i].material as THREE.MeshBasicMaterial;
-      if (t > 0) {
-        mat.color.setHex(0xfef08a);
-        mat.opacity = 0.95;
-        this.stringLines[i].scale.y = 1 + Math.sin(this.walkTime * 22 + i) * t * 2.4;
-      } else {
-        mat.color.setHex(0xe2e8f0);
-        mat.opacity = 0.68;
-        this.stringLines[i].scale.y = 1;
-      }
-    }
+    applyRightPickHandPose(this.bodyModel, this.strumEnergy);
   }
 }
