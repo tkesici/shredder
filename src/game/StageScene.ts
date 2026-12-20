@@ -6,7 +6,7 @@ import { alignBoneBasisYZ, solveTwoBoneArmIK } from '../engine/HumanIK';
 import { buildConcertArena } from './ArenaBuilder';
 import type { LoadedCharacterAsset, NormalizedGuitarAsset, SecondaryStageAssets, StageAssets, VenueId } from './AssetLoader';
 import type { CharacterAppearance } from './CharacterCustomizer';
-import { buildDetailedDrumKit } from './DrumKitBuilder';
+import { buildDetailedDrumKit, type DrumKitTargets } from './DrumKitBuilder';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
 import { PovViewmodel } from './PovViewmodel';
@@ -84,6 +84,8 @@ export class StageScene {
 
   private bassistMixer: THREE.AnimationMixer | null = null;
   private drummerMixer: THREE.AnimationMixer | null = null;
+  private drummerModel: THREE.Group | null = null;
+  private drumTargets: DrumKitTargets | null = null;
   private bassistModel: THREE.Group | null = null;
   private bassistStrap: DynamicGuitarStrap | null = null;
   private bassAnchorL = new THREE.Object3D();
@@ -176,7 +178,7 @@ export class StageScene {
 
   private buildDrumKitRiser(): void {
     this.bandRiserGroup.position.set(0, STAGE_Y, -3.35);
-    buildDetailedDrumKit(this.bandRiserGroup);
+    this.drumTargets = buildDetailedDrumKit(this.bandRiserGroup);
     this.scene.add(this.bandRiserGroup);
   }
 
@@ -263,23 +265,24 @@ export class StageScene {
     this.secondaryAttached = true;
 
     const drummer = SkeletonUtils.clone(secondary.drummerTemplate) as THREE.Group;
-    drummer.position.set(0, 0.22, -0.58);
+    drummer.position.set(0, 0.0, -0.58);
     this.drummerMixer = new THREE.AnimationMixer(drummer);
     const dAct = this.drummerMixer.clipAction(secondary.drummerClip);
-    dAct.timeScale = 1.35;
+    dAct.timeScale = 1.0;
     dAct.play();
 
-    // Give drummer realistic tapered wooden drumsticks in both hands
-    const stickMat = new THREE.MeshStandardMaterial({ color: 0xdfc195, roughness: 0.52, metalness: 0.04 });
-    const stickGeo = new THREE.CylinderGeometry(0.004, 0.007, 0.34, 8);
+    // Mount tapered wooden drumsticks forward along LeftHand / RightHand palm grip (+Y axis)
+    const stickMat = new THREE.MeshStandardMaterial({ color: 0xe3c79b, roughness: 0.48, metalness: 0.04 });
+    const stickGeo = new THREE.CylinderGeometry(0.0042, 0.0072, 0.34, 8);
     for (const hName of ['LeftHand', 'RightHand']) {
       const hand = drummer.getObjectByName(hName);
       if (!hand) continue;
       const stick = new THREE.Mesh(stickGeo, stickMat);
-      stick.position.set(0, 0.12, 0.06);
-      stick.rotation.x = 0.65;
+      stick.position.set(0, 0.145, 0.012);
+      stick.castShadow = true;
       hand.add(stick);
     }
+    this.drummerModel = drummer;
     this.bandRiserGroup.add(drummer);
 
     const bassist = SkeletonUtils.clone(secondary.bassistTemplate) as THREE.Group;
@@ -289,14 +292,14 @@ export class StageScene {
     this.bassistMixer.clipAction(secondary.bassistClip).play();
 
     const bassPivot = new THREE.Group();
-    bassPivot.position.set(0.03, 1.15, 0.2);
-    bassPivot.rotation.set(-0.08, 0.08, 0.38);
+    bassPivot.position.set(0.025, 1.15, 0.19);
+    bassPivot.rotation.set(-0.08, -0.16, 0.34);
     const bassMesh = secondary.bassGuitar.root.clone();
     bassPivot.add(bassMesh);
 
     const bs = secondary.bassGuitar.spec;
-    this.bassAnchorL.position.set(bs.nutX * 0.92, bs.neckBottomY - 0.014, bs.neckBackZ + 0.004);
-    this.bassAnchorR.position.set(bs.pickupX - 0.02, 0.08, bs.frontZ + 0.064);
+    this.bassAnchorL.position.set(bs.nutX * 0.92, bs.neckBottomY - 0.018, bs.neckBackZ + 0.002);
+    this.bassAnchorR.position.set(bs.pickupX - 0.02, 0.068, bs.frontZ + 0.036);
     bassPivot.add(this.bassAnchorL, this.bassAnchorR);
     bassist.add(bassPivot);
 
@@ -567,7 +570,7 @@ export class StageScene {
           alignBoneBasisYZ(lHand, tp2, new THREE.Vector3(-0.1, 0.3, -0.94).applyQuaternion(this.bassistModel.quaternion));
         }
         this.bassAnchorR.getWorldPosition(tp);
-        pole.set(-0.6, 0.2, -0.3).applyQuaternion(this.bassistModel.quaternion);
+        pole.set(-0.76, 0.34, -0.32).applyQuaternion(this.bassistModel.quaternion);
         solveTwoBoneArmIK(rArm, rFore, rHand, tp, pole);
         if (rHand) {
           tp2.set(0.35, -0.9, -0.2).applyQuaternion(this.bassistModel.quaternion);
@@ -576,7 +579,10 @@ export class StageScene {
         this.bassistStrap?.update(this.bassistModel, this.bassistModel);
       }
     }
-    if (this.drummerMixer) this.drummerMixer.update(dt);
+    if (this.drummerMixer && this.drummerModel && this.drumTargets) {
+      this.drummerMixer.update(dt);
+      this.updateDrummerPose();
+    }
 
     // Subtle pedalboard zone check
     let matchedPad: PresetKey | null = null;
@@ -678,5 +684,104 @@ export class StageScene {
       Math.min(1, dt * 5)
     );
     this.camera.lookAt(this.camLookCurrent);
+  }
+
+  /**
+   * Grounds the drummer cleanly onto the drum throne & pedals at yBase while
+   * animating open-handed drumstick strikes across snare, toms, hi-hat, ride, and crash.
+   */
+  private updateDrummerPose(): void {
+    const drummer = this.drummerModel;
+    const targets = this.drumTargets;
+    if (!drummer || !targets) return;
+
+    // Seat hips comfortably on throne cushion (yBase + 0.48) with zero floor sink
+    drummer.position.y = -0.02;
+    const spine = drummer.getObjectByName('Spine');
+    const spine1 = drummer.getObjectByName('Spine1');
+    const head = drummer.getObjectByName('Head');
+    if (spine) spine.rotation.x = 0.09 + this.beatPulse * 0.04;
+    if (spine1) spine1.rotation.x = 0.06;
+    if (head) head.rotation.x = 0.08 + Math.sin(this.elapsed * 6.2) * 0.05;
+
+    drummer.updateMatrixWorld(true);
+
+    // 1. Feet planted flat on Hi-Hat (+X) & Kick (-X) pedals at yBase (throne seated knees)
+    const lUpLeg = drummer.getObjectByName('LeftUpLeg');
+    const lLeg = drummer.getObjectByName('LeftLeg');
+    const lFoot = drummer.getObjectByName('LeftFoot');
+    const rUpLeg = drummer.getObjectByName('RightUpLeg');
+    const rLeg = drummer.getObjectByName('RightLeg');
+    const rFoot = drummer.getObjectByName('RightFoot');
+
+    const ankleYOffset = 0.072;
+    const pedalLeftWorld = targets.hiHatPedalPos.clone().setY(targets.yBase + ankleYOffset);
+    this.bandRiserGroup.localToWorld(pedalLeftWorld);
+    const pedalRightWorld = targets.kickPedalPos.clone().setY(targets.yBase + ankleYOffset);
+    this.bandRiserGroup.localToWorld(pedalRightWorld);
+
+    solveTwoBoneArmIK(lUpLeg, lLeg, lFoot, pedalLeftWorld, new THREE.Vector3(0.45, 0.55, 1.0));
+    solveTwoBoneArmIK(rUpLeg, rLeg, rFoot, pedalRightWorld, new THREE.Vector3(-0.35, 0.55, 1.0));
+
+    // Keep shoes level on pedals
+    for (const foot of [lFoot, rFoot]) {
+      if (foot) alignBoneBasisYZ(foot, new THREE.Vector3(0, -0.35, 0.94), new THREE.Vector3(0, 0.94, 0.35));
+    }
+
+    // 2. Rhythmic alternating drumstick targets in world space
+    const beatPhase = this.elapsed * 3.1;
+    const leftStroke = Math.pow(Math.max(0, Math.sin(beatPhase)), 3);
+    const rightStroke = Math.pow(Math.max(0, Math.sin(beatPhase * 2.0 + 0.6)), 2.5);
+    const useFill = (Math.floor(this.elapsed * 0.45) % 4) === 3;
+
+    const lDrumLocal = (useFill ? targets.crashLPos : targets.snarePos).clone();
+    const rDrumLocal = (useFill ? targets.floorTomPos : targets.ridePos).clone();
+
+    const lHitY = lDrumLocal.y + 0.14 - leftStroke * 0.11;
+    const rHitY = rDrumLocal.y + 0.14 - rightStroke * 0.1;
+
+    const lWristLocal = new THREE.Vector3(lDrumLocal.x - 0.03, lHitY, lDrumLocal.z - 0.24);
+    const rWristLocal = new THREE.Vector3(rDrumLocal.x + 0.03, rHitY, rDrumLocal.z - 0.24);
+
+    const lTargetWorld = lWristLocal.clone();
+    const rTargetWorld = rWristLocal.clone();
+    const lDrumWorld = lDrumLocal.clone();
+    const rDrumWorld = rDrumLocal.clone();
+    this.bandRiserGroup.localToWorld(lTargetWorld);
+    this.bandRiserGroup.localToWorld(rTargetWorld);
+    this.bandRiserGroup.localToWorld(lDrumWorld);
+    this.bandRiserGroup.localToWorld(rDrumWorld);
+
+    const lArm = drummer.getObjectByName('LeftArm');
+    const lFore = drummer.getObjectByName('LeftForeArm');
+    const lHand = drummer.getObjectByName('LeftHand');
+    const rArm = drummer.getObjectByName('RightArm');
+    const rFore = drummer.getObjectByName('RightForeArm');
+    const rHand = drummer.getObjectByName('RightHand');
+
+    solveTwoBoneArmIK(lArm, lFore, lHand, lTargetWorld, new THREE.Vector3(0.7, -0.45, -0.45));
+    solveTwoBoneArmIK(rArm, rFore, rHand, rTargetWorld, new THREE.Vector3(-0.7, -0.45, -0.45));
+
+    // Align hand +Y toward drumhead so mounted sticks point forward onto drums/cymbals
+    if (lHand) {
+      const stickDirL = lDrumWorld.sub(lTargetWorld).normalize();
+      alignBoneBasisYZ(lHand, stickDirL, new THREE.Vector3(0, -1, 0.2));
+    }
+    if (rHand) {
+      const stickDirR = rDrumWorld.sub(rTargetWorld).normalize();
+      alignBoneBasisYZ(rHand, stickDirR, new THREE.Vector3(0, -1, 0.2));
+    }
+
+    // Wrap fingers gently around drumstick shafts
+    for (const side of ['LeftHand', 'RightHand']) {
+      for (const f of ['Index', 'Middle', 'Ring', 'Pinky']) {
+        const j1 = drummer.getObjectByName(`${side}${f}1`);
+        const j2 = drummer.getObjectByName(`${side}${f}2`);
+        if (j1) j1.rotation.set(0.85, 0, 0);
+        if (j2) j2.rotation.set(1.05, 0, 0);
+      }
+      const th1 = drummer.getObjectByName(`${side}Thumb1`);
+      if (th1) th1.rotation.set(0.42, 0, side === 'LeftHand' ? -0.35 : 0.35);
+    }
   }
 }

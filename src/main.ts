@@ -62,6 +62,7 @@ class LaunchDioramaPreview {
 
   private orbitYaw = 0.08;
   private orbitPitch = 0.02;
+  private autoRotateY = 0;
   private dragging = false;
   private lastX = 0;
   private lastY = 0;
@@ -174,8 +175,8 @@ class LaunchDioramaPreview {
     });
     window.addEventListener('pointermove', (e) => {
       if (!this.dragging || this.disposed) return;
-      this.orbitYaw = THREE.MathUtils.clamp(this.orbitYaw + (e.clientX - this.lastX) * 0.008, -1.35, 1.35);
-      this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + (e.clientY - this.lastY) * 0.005, -0.22, 0.35);
+      this.orbitYaw += (e.clientX - this.lastX) * 0.009;
+      this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + (e.clientY - this.lastY) * 0.005, -0.24, 0.38);
       this.lastX = e.clientX;
       this.lastY = e.clientY;
     });
@@ -197,8 +198,9 @@ class LaunchDioramaPreview {
       this.lastMs = now;
 
       if (!this.dragging && this.viewMode === 'guitar') {
-        this.closeUpSlot.rotation.y = Math.sin(now * 0.0008) * 0.45;
+        this.autoRotateY = (this.autoRotateY + dt * 0.7) % (Math.PI * 2);
       }
+      this.closeUpSlot.rotation.y = this.autoRotateY;
 
       this.heroPivot.rotation.y = THREE.MathUtils.lerp(this.heroPivot.rotation.y, this.orbitYaw, Math.min(1, dt * 10));
       this.heroChar?.update(dt, 0, false, 0, 0.25);
@@ -339,6 +341,115 @@ class LaunchDioramaPreview {
   }
 }
 
+/**
+ * Renders real-time rotating 3D GLB guitar previews into each bottom-dock card canvas
+ * using a single shared offscreen WebGLRenderer so zero extra WebGL contexts are spent.
+ */
+class GuitarThumbSpinner {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly pmrem: THREE.PMREMGenerator;
+  private envRt: THREE.WebGLRenderTarget | null = null;
+  private readonly slots: Array<{
+    id: GuitarId;
+    ctx: CanvasRenderingContext2D | null;
+    pivot: THREE.Group;
+    loaded: boolean;
+    phase: number;
+  }> = [];
+  private rafId = 0;
+  private lastDrawMs = 0;
+  private disposed = false;
+
+  constructor(canvases: HTMLCanvasElement[]) {
+    this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setSize(160, 84, false);
+    this.renderer.setPixelRatio(1);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.25;
+
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.camera = new THREE.PerspectiveCamera(32, 160 / 84, 0.05, 10);
+    this.camera.position.set(0, 0.03, 1.48);
+    this.camera.lookAt(0, 0, 0);
+
+    const amb = new THREE.HemisphereLight(0xfff5e8, 0x262934, 1.15);
+    const key = new THREE.DirectionalLight(0xfff3e0, 2.35);
+    key.position.set(1.6, 2.2, 2.8);
+    const rim = new THREE.DirectionalLight(0x9ec5ff, 1.5);
+    rim.position.set(-2.2, 1.2, -1.8);
+    const bot = new THREE.DirectionalLight(0xffb56b, 0.85);
+    bot.position.set(0.5, -1.5, 1.2);
+    this.scene.add(amb, key, rim, bot);
+
+    canvases.forEach((cv, idx) => {
+      const id = cv.dataset.guitarThumb as GuitarId | undefined;
+      if (!id) return;
+      const pivot = new THREE.Group();
+      pivot.rotation.order = 'YXZ';
+      pivot.rotation.x = -0.18;
+      pivot.rotation.z = 0.24;
+      pivot.visible = false;
+      this.scene.add(pivot);
+      this.slots.push({
+        id,
+        ctx: cv.getContext('2d'),
+        pivot,
+        loaded: false,
+        phase: idx * 0.72,
+      });
+    });
+
+    const tick = (now: number): void => {
+      if (this.disposed) return;
+      if (now - this.lastDrawMs >= 33) {
+        this.lastDrawMs = now;
+        const t = now * 0.0009;
+        for (const s of this.slots) {
+          if (!s.loaded || !s.ctx) continue;
+          s.pivot.visible = true;
+          s.pivot.rotation.y = t + s.phase;
+          this.renderer.render(this.scene, this.camera);
+          s.ctx.clearRect(0, 0, 160, 84);
+          s.ctx.drawImage(this.renderer.domElement, 0, 0, 160, 84);
+          s.pivot.visible = false;
+        }
+      }
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  public attachAssets(assets: StageAssets): void {
+    if (this.disposed) return;
+    if (assets.envTexture && !this.envRt) {
+      this.envRt = this.pmrem.fromEquirectangular(assets.envTexture);
+      this.scene.environment = this.envRt.texture;
+    }
+
+    for (const s of this.slots) {
+      void assets.getGuitar(s.id).then((g) => {
+        if (this.disposed) return;
+        s.pivot.clear();
+        const model = g.root.clone();
+        model.scale.setScalar(s.id === 'bass' ? 0.86 : 0.96);
+        s.pivot.add(model);
+        s.loaded = true;
+      });
+    }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.rafId);
+    this.envRt?.dispose();
+    this.pmrem.dispose();
+    this.renderer.dispose();
+  }
+}
+
 async function bootstrap(): Promise<void> {
   const stageContainer = getEl<HTMLDivElement>('stage-canvas');
   const rhythmCanvas = getEl<HTMLCanvasElement>('rhythmCanvas');
@@ -366,8 +477,10 @@ async function bootstrap(): Promise<void> {
   const btnToggleShades = getEl<HTMLButtonElement>('btnToggleShades');
   const hairColorRow = getEl<HTMLDivElement>('hairColorRow');
   const outfitColorRow = getEl<HTMLDivElement>('outfitColorRow');
+  const thumbCanvases = Array.from(document.querySelectorAll<HTMLCanvasElement>('[data-guitar-thumb]'));
 
   const preview = new LaunchDioramaPreview(guitarPreviewCanvas);
+  const thumbSpinner = new GuitarThumbSpinner(thumbCanvases);
 
   const setPreviewTab = (mode: 'look' | 'guitar'): void => {
     btnPreviewLook.classList.toggle('active', mode === 'look');
@@ -496,6 +609,7 @@ async function bootstrap(): Promise<void> {
   );
 
   preview.attachStageAssets(assets, selectedGuitarId, appearance);
+  thumbSpinner.attachAssets(assets);
   launchReadyDot.classList.replace('bg-amber-400', 'bg-emerald-400');
   btnEnterStage.disabled = false;
   btnEnterStage.textContent = 'Enter Stage';
@@ -694,6 +808,7 @@ async function bootstrap(): Promise<void> {
   const enterStage = async (): Promise<void> => {
     btnEnterStage.disabled = true;
     btnEnterStage.textContent = 'Entering Stage...';
+    thumbSpinner.dispose();
     preview.dispose();
     audioEngine.init();
     launchScreen.classList.add('hidden');

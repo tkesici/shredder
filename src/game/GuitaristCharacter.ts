@@ -9,7 +9,7 @@ import {
 } from '../engine/HumanIK';
 import type { GuitarGeometrySpec, LoadedCharacterAsset, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
 import { applyCharacterAppearance, DEFAULT_APPEARANCE, type CharacterAppearance } from './CharacterCustomizer';
-import { DynamicGuitarStrap } from './GuitarStrap';
+import { DynamicGuitarStrap, measureTorsoFit, type TorsoFit } from './GuitarStrap';
 import { createGuitarPickMesh } from './PovViewmodel';
 
 type AnimState = 'idle' | 'walk' | 'run';
@@ -54,6 +54,8 @@ export class GuitaristCharacter {
   private jumpVelocity = 0;
   private rockPoseTimer = 0;
 
+  private torsoFit: TorsoFit | null = null;
+
   private readonly tmpV1 = new THREE.Vector3();
   private readonly tmpForePos = new THREE.Vector3();
   private readonly tmpHandPos = new THREE.Vector3();
@@ -66,7 +68,7 @@ export class GuitaristCharacter {
 
   constructor(assets: StageAssets, appearance: CharacterAppearance = DEFAULT_APPEARANCE) {
     this.guitarMount.rotation.order = 'ZYX';
-    this.guitarMount.rotation.set(-0.08, 0.08, 0.34);
+    this.guitarMount.rotation.set(-0.08, -0.16, 0.34);
     this.guitarPivot.add(this.guitarMount);
 
     this.strapRig = new DynamicGuitarStrap(this.guitarMount);
@@ -115,6 +117,7 @@ export class GuitaristCharacter {
     this.rHand = this.model.getObjectByName('RightHand');
 
     applyCharacterAppearance(this.model, appearance);
+    this.torsoFit = measureTorsoFit(this.model);
   }
 
   public setAppearance(appearance: CharacterAppearance): void {
@@ -206,10 +209,17 @@ export class GuitaristCharacter {
       this.headBone.rotation.x += nod * (0.5 + hype * 0.5);
     }
 
+    const s = this.guitarSpec;
     if (this.spine1) {
       this.spine1.getWorldPosition(this.tmpV1);
       this.root.worldToLocal(this.tmpV1);
-      this.guitarPivot.position.set(this.tmpV1.x + 0.03, this.tmpV1.y - 0.05, this.tmpV1.z + 0.175);
+      const sp1FrontOff = this.torsoFit ? this.torsoFit.sp1FrontOffset : 0.115;
+      const bodyBackClearance = Math.max(0.052, s.frontZ + 0.015);
+      this.guitarPivot.position.set(
+        this.tmpV1.x + 0.025,
+        this.tmpV1.y - 0.075,
+        this.tmpV1.z + sp1FrontOff + bodyBackClearance
+      );
       this.guitarPivot.rotation.set(
         -0.06 + this.strumEnergy * 0.03,
         0,
@@ -217,20 +227,19 @@ export class GuitaristCharacter {
       );
     }
 
-    const s = this.guitarSpec;
     const fretX = THREE.MathUtils.lerp(s.nutX, s.fret12X, this.fretSlide);
-    this.leftGripAnchor.position.set(fretX - 0.015, s.neckBottomY - 0.048, s.neckBackZ + 0.004);
+    this.leftGripAnchor.position.set(fretX - 0.015, s.neckBottomY - 0.044, s.neckBackZ + 0.002);
 
     const strumSweep =
-      Math.sin((1 - this.strumEnergy) * Math.PI * 1.45) * 0.04 * this.strumEnergy * this.strumDir;
-    this.rightPickAnchor.position.set(s.pickupX - 0.035, 0.095 - strumSweep, s.frontZ + 0.08);
+      Math.sin((1 - this.strumEnergy) * Math.PI * 1.45) * 0.038 * this.strumEnergy * this.strumDir;
+    this.rightPickAnchor.position.set(s.pickupX - 0.025, 0.072 - strumSweep, s.frontZ + 0.036);
 
     this.guitarMount.updateMatrixWorld(true);
     this.guitarMount.getWorldQuaternion(this.guitarWorldQ);
 
     // Left Arm IK + Analytical Fretboard Touch
     this.leftGripAnchor.getWorldPosition(this.tmpV1);
-    this.tmpPole.set(0.42, -1.0, -0.2).applyQuaternion(this.root.quaternion);
+    this.tmpPole.set(0.45, -0.95, -0.18).applyQuaternion(this.root.quaternion);
     solveTwoBoneArmIK(this.lArm, this.lFore, this.lHand, this.tmpV1, this.tmpPole);
 
     if (this.lFore && this.lHand) {
@@ -253,9 +262,9 @@ export class GuitaristCharacter {
       this.tmpThumbBack
     );
 
-    // Right Arm IK + Locked Pinch
+    // Right Arm IK + Locked Pinch (clears upper body bevel without jutting forward)
     this.rightPickAnchor.getWorldPosition(this.tmpV1);
-    this.tmpPole.set(-0.68, 0.25, -0.35).applyQuaternion(this.root.quaternion);
+    this.tmpPole.set(-0.78, 0.36, -0.34).applyQuaternion(this.root.quaternion);
     solveTwoBoneArmIK(this.rArm, this.rFore, this.rHand, this.tmpV1, this.tmpPole);
 
     if (this.rFore && this.rHand) {

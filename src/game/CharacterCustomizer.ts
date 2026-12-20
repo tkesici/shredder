@@ -101,20 +101,124 @@ function getNormalizedAlbedoTexture(sourceMap: THREE.Texture, tintHex: number): 
   return tex;
 }
 
-function getEyeMidLocal(headBone: THREE.Object3D): THREE.Vector3 {
-  const lEye = headBone.getObjectByName('LeftEye');
-  const rEye = headBone.getObjectByName('RightEye');
-  if (lEye && rEye) {
-    return new THREE.Vector3(
-      (lEye.position.x + rEye.position.x) * 0.5,
-      (lEye.position.y + rEye.position.y) * 0.5,
-      Math.max(lEye.position.z, rEye.position.z)
-    );
-  }
-  return new THREE.Vector3(0, 0.068, 0.088);
+interface HeadFit {
+  eyeY: number;
+  eyeFrontZ: number;
+  cuffY: number;
+  crownCenterZ: number;
+  rx: number;
+  rz: number;
+  domeH: number;
 }
 
-function createRockerHairMesh(colorHex: number): THREE.Group {
+function analyzeHeadFit(root: THREE.Object3D, headBone: THREE.Object3D): HeadFit {
+  if (headBone.userData.__headFit) {
+    return headBone.userData.__headFit as HeadFit;
+  }
+
+  root.updateMatrixWorld(true);
+  const headPos = new THREE.Vector3();
+  headBone.getWorldPosition(headPos);
+  const invHead = new THREE.Matrix4().copy(headBone.matrixWorld).invert();
+
+  const lEye = headBone.getObjectByName('LeftEye');
+  const rEye = headBone.getObjectByName('RightEye');
+  let eyeY = 0.072;
+  let eyeBoneZ: number | null = null;
+  if (lEye && rEye) {
+    const le = new THREE.Vector3();
+    const re = new THREE.Vector3();
+    lEye.getWorldPosition(le).applyMatrix4(invHead);
+    rEye.getWorldPosition(re).applyMatrix4(invHead);
+    eyeY = (le.y + re.y) * 0.5;
+    eyeBoneZ = Math.max(le.z, re.z);
+  }
+
+  let crownMaxY = eyeY + 0.125;
+  let crownFrontZ = 0.13;
+  let crownBackZ = -0.10;
+  let skullHalfW = 0.092;
+  let eyelidZ = eyeBoneZ !== null ? eyeBoneZ + 0.022 : 0.11;
+
+  const v = new THREE.Vector3();
+  const toHead = new THREE.Matrix4();
+  const upperVerts: THREE.Vector3[] = [];
+
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const tag = `${mesh.name} ${(mesh.material as THREE.Material)?.name || ''}`;
+    if (/(hair|ponytail|teeth|tongue|eyeball|eyelash)/i.test(tag)) return;
+    const posAttr = mesh.geometry?.attributes?.position;
+    if (!posAttr) return;
+
+    toHead.multiplyMatrices(invHead, mesh.matrixWorld);
+    const skinned = mesh as THREE.SkinnedMesh;
+    const step = Math.max(1, Math.floor(posAttr.count / 1200));
+
+    for (let i = 0; i < posAttr.count; i += step) {
+      if (skinned.isSkinnedMesh) {
+        skinned.getVertexPosition(i, v).applyMatrix4(toHead);
+      } else {
+        v.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld).applyMatrix4(invHead);
+      }
+      if (v.y < -0.02) continue;
+
+      // Measure over orbital eye socket (|x| in 0.022..0.046) so nose tip never skews shades forward
+      if (eyeBoneZ === null && Math.abs(v.y - eyeY) < 0.015 && Math.abs(v.x) > 0.022 && Math.abs(v.x) < 0.046) {
+        eyelidZ = Math.max(eyelidZ, v.z);
+      }
+      if (v.y >= eyeY + 0.015) {
+        crownMaxY = Math.max(crownMaxY, v.y);
+        crownFrontZ = Math.max(crownFrontZ, v.z);
+        crownBackZ = Math.min(crownBackZ, v.z);
+        skullHalfW = Math.max(skullHalfW, Math.abs(v.x));
+        if (v.y >= eyeY + 0.032) {
+          upperVerts.push(v.clone());
+        }
+      }
+    }
+  });
+
+  const cuffY = eyeY + 0.022;
+  const crownCenterZ = (crownFrontZ + crownBackZ) * 0.5;
+  const halfDepthZ = (crownFrontZ - crownBackZ) * 0.5;
+
+  let rx = Math.max(0.104, skullHalfW + 0.014);
+  let rz = Math.max(0.122, halfDepthZ + 0.016);
+  let domeH = Math.max(0.118, crownMaxY - cuffY + 0.02);
+
+  // Guarantee zero skull/scalp protrusion anywhere around the tilted (-0.14 rad) knit/cap shell
+  const qTilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.14);
+  const localP = new THREE.Vector3();
+  let worstNorm = 0.91;
+  for (const p of upperVerts) {
+    localP.set(p.x, p.y - cuffY, p.z - crownCenterZ).applyQuaternion(qTilt);
+    if (localP.y < 0.015) continue;
+    const n = Math.hypot(localP.x / rx, localP.y / domeH, localP.z / rz);
+    if (n > worstNorm) worstNorm = n;
+  }
+  if (worstNorm > 0.91) {
+    const k = worstNorm / 0.91;
+    rx *= k;
+    rz *= k;
+    domeH *= k;
+  }
+
+  const fit: HeadFit = {
+    eyeY,
+    eyeFrontZ: eyelidZ,
+    cuffY,
+    crownCenterZ,
+    rx,
+    rz,
+    domeH,
+  };
+  headBone.userData.__headFit = fit;
+  return fit;
+}
+
+function createRockerHairMesh(colorHex: number, fit: HeadFit): THREE.Group {
   const grp = new THREE.Group();
   grp.name = 'CustomHairAttachment';
 
@@ -124,57 +228,59 @@ function createRockerHairMesh(colorHex: number): THREE.Group {
     metalness: 0.04,
   });
 
-  // Layered contoured rock strands across crown, temples, and swept front lock
-  const crown = new THREE.Mesh(new THREE.SphereGeometry(0.098, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
-  crown.scale.set(0.92, 0.85, 1.06);
-  crown.position.set(0, 0.028, -0.014);
+  const crown = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
+  crown.scale.set(fit.rx * 0.96, fit.domeH * 0.92, fit.rz * 0.96);
   crown.castShadow = true;
   grp.add(crown);
 
   for (let i = -3; i <= 3; i++) {
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.095, 7), hairMat);
-    spike.position.set(i * 0.022, 0.096 - Math.abs(i) * 0.006, 0.036 - Math.abs(i) * 0.007);
-    spike.rotation.x = 0.55 - Math.abs(i) * 0.06;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.095, 7), hairMat);
+    spike.position.set(
+      i * 0.022,
+      fit.domeH * 0.72 - Math.abs(i) * 0.008,
+      fit.rz * 0.45 - Math.abs(i) * 0.008
+    );
+    spike.rotation.x = 0.58 - Math.abs(i) * 0.06;
     spike.rotation.z = -i * 0.22;
     grp.add(spike);
   }
 
   for (let i = -2; i <= 2; i++) {
     const backLock = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.13, 7), hairMat);
-    backLock.position.set(i * 0.026, -0.005, -0.092);
-    backLock.rotation.x = -2.45;
+    backLock.position.set(i * 0.026, -0.025, -fit.rz * 0.88);
+    backLock.rotation.x = -2.42;
     backLock.rotation.z = -i * 0.12;
     grp.add(backLock);
   }
   return grp;
 }
 
-function createBeanieMesh(accentHex: number): THREE.Group {
+function createBeanieMesh(accentHex: number, fit: HeadFit): THREE.Group {
   const grp = new THREE.Group();
   grp.name = 'CustomBeanieAttachment';
 
   const knitMat = new THREE.MeshStandardMaterial({
-    color: accentHex === 0x16161a || accentHex === 0x3f2d21 ? 0x1e2024 : accentHex,
+    color: accentHex === 0x16161a || accentHex === 0x3f2d21 ? 0x1d1f24 : accentHex,
     roughness: 0.92,
     metalness: 0.02,
   });
 
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.104, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56), knitMat);
-  dome.scale.set(0.95, 1.05, 1.08);
-  dome.position.set(0, 0.034, -0.014);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.58), knitMat);
+  dome.scale.set(fit.rx, fit.domeH, fit.rz);
+  dome.rotation.x = -0.14;
   dome.castShadow = true;
 
-  const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.096, 0.021, 10, 22), knitMat);
-  cuff.rotation.x = Math.PI / 2 - 0.15;
-  cuff.scale.set(0.94, 1.08, 1.1);
-  cuff.position.set(0, 0.036, -0.01);
+  const cuff = new THREE.Mesh(new THREE.TorusGeometry(1, 0.18, 10, 26), knitMat);
+  cuff.rotation.x = Math.PI / 2 - 0.14;
+  cuff.scale.set(fit.rx * 0.99, fit.rz * 0.99, 0.115);
+  cuff.position.set(0, 0.004, 0);
   cuff.castShadow = true;
 
   grp.add(dome, cuff);
   return grp;
 }
 
-function createCapMesh(accentHex: number): THREE.Group {
+function createCapMesh(accentHex: number, fit: HeadFit): THREE.Group {
   const grp = new THREE.Group();
   grp.name = 'CustomCapAttachment';
 
@@ -184,23 +290,26 @@ function createCapMesh(accentHex: number): THREE.Group {
     metalness: 0.03,
   });
 
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.103, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), fabricMat);
-  shell.scale.set(0.95, 0.92, 1.08);
-  shell.position.set(0, 0.032, -0.014);
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.54), fabricMat);
+  shell.scale.set(fit.rx, fit.domeH * 0.92, fit.rz);
+  shell.rotation.x = -0.1;
   shell.castShadow = true;
 
-  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.096, 0.1, 0.01, 16, 1, false, -0.95, 1.9), fabricMat);
-  brim.position.set(0, 0.032, 0.054);
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(fit.rx * 0.95, fit.rx * 1.0, 0.009, 18, 1, false, -0.92, 1.84), fabricMat);
+  brim.position.set(0, 0.006, fit.rz * 0.68);
   brim.rotation.x = 0.08;
-  brim.scale.set(0.98, 1, 1.22);
+  brim.scale.set(1.0, 1.0, 1.18);
+  brim.castShadow = true;
 
   grp.add(shell, brim);
   return grp;
 }
 
-function createShadesMesh(): THREE.Group {
+function createShadesMesh(fit: HeadFit): THREE.Group {
   const grp = new THREE.Group();
   grp.name = 'CustomShadesAttachment';
+  const widthScale = THREE.MathUtils.clamp((fit.rx - 0.013) / 0.092, 0.96, 1.14);
+  grp.scale.set(widthScale, 1, 1);
 
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.24, metalness: 0.6 });
   const lensMat = new THREE.MeshPhysicalMaterial({
@@ -230,7 +339,8 @@ function createShadesMesh(): THREE.Group {
 
 /**
  * Applies hair dye, outfit fabric recolor, headwear, and rock sunglasses cleanly
- * across both TPS character rigs and POV arm sleeves without corrupting skin tones.
+ * across both TPS character rigs and POV arm sleeves without corrupting skin tones
+ * or clipping through hairstyles.
  */
 export function applyCharacterAppearance(
   root: THREE.Object3D,
@@ -247,6 +357,12 @@ export function applyCharacterAppearance(
     if (!mat) return;
 
     const tag = `${mat.name} ${mesh.name}`.toLowerCase();
+
+    // Hide standalone separate hair/ponytail meshes whenever covered by beanie/cap/spiky
+    if (!options.skipHeadAccessories && /(hair|ponytail)/i.test(tag) && !/(eyebrow|eyelash|head|body)/i.test(tag)) {
+      mesh.visible = style.headwear === 'none';
+    }
+
     const isHair = /(hair|ponytail|eyebrow)/i.test(tag);
     const isOutfit = /(outfit_top|look_0|casualsuit|outfit_bottom|top)/i.test(tag);
     const isPants = /outfit_bottom/i.test(tag);
@@ -290,7 +406,6 @@ export function applyCharacterAppearance(
   const headBone = root.getObjectByName('Head');
   if (!headBone) return;
 
-  // Remove prior custom attachments safely
   for (let i = headBone.children.length - 1; i >= 0; i--) {
     const ch = headBone.children[i];
     if (ch.name.startsWith('Custom')) {
@@ -298,25 +413,24 @@ export function applyCharacterAppearance(
     }
   }
 
-  const eyeMid = getEyeMidLocal(headBone);
+  const fit = analyzeHeadFit(root, headBone);
 
   if (style.headwear !== 'none') {
     let headObj: THREE.Group;
     if (style.headwear === 'swept') {
-      headObj = createRockerHairMesh(hairEntry.hex);
+      headObj = createRockerHairMesh(hairEntry.hex, fit);
     } else if (style.headwear === 'beanie') {
-      headObj = createBeanieMesh(outfitEntry.hex);
+      headObj = createBeanieMesh(outfitEntry.hex, fit);
     } else {
-      headObj = createCapMesh(outfitEntry.hex);
+      headObj = createCapMesh(outfitEntry.hex, fit);
     }
-    // Anchor headwear crown snugly above eyes
-    headObj.position.set(0, eyeMid.y + 0.012, eyeMid.z - 0.088);
+    headObj.position.set(0, fit.cuffY, fit.crownCenterZ);
     headBone.add(headObj);
   }
 
   if (style.eyewear === 'shades') {
-    const shades = createShadesMesh();
-    shades.position.set(eyeMid.x, eyeMid.y + 0.002, eyeMid.z + 0.014);
+    const shades = createShadesMesh(fit);
+    shades.position.set(0, fit.eyeY + 0.002, fit.eyeFrontZ + 0.015);
     headBone.add(shades);
   }
 }

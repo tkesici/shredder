@@ -183,34 +183,34 @@
       <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 w-full">
         <div class="pointer-events-auto flex flex-col gap-2.5 max-w-full lg:max-w-[76%]">
 
-          <!-- Guitar Silhouette Strip -->
-          <div id="guitarChoiceRow" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl bg-zinc-950/70 backdrop-blur-md border border-white/15 p-1.5">
+          <!-- Real-Time Spinning 3D Guitar Selector Strip -->
+          <div id="guitarChoiceRow" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl bg-zinc-950/75 backdrop-blur-md border border-white/15 p-1.5">
             <button data-guitar="strat" class="guitar-thumb active" title="Stratocaster Red · Clean">
-              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M4 13c0-4 4-6 8-5 2 .5 3 2 5 2h4c1-1 3-1 5-1v3h30c2 0 4 1 4 2s-2 2-4 2H26c-2 0-4 0-5-1h-4c-2 0-3 2-6 3-4 1-7-1-7-5z" fill="#dc2626"/><rect x="10" y="9" width="9" height="6" rx="2" fill="#f4f4f5"/></svg>
+              <canvas data-guitar-thumb="strat" width="160" height="84" class="guitar-thumb-canvas"></canvas>
               <span class="truncate">Strat Red</span>
             </button>
             <button data-guitar="sunburst" class="guitar-thumb" title="Les Paul Standard · Crunch">
-              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M4 12c0-5 5-7 9-6 3 .6 4 2 7 2 2 0 3-2 6-1v4h30c2 0 4 1 4 2s-2 2-4 2H26c-2 0-4 0-6-1-3 0-4 3-8 4-5 1-8-1-8-6z" fill="#27272a" stroke="#d4af6a" stroke-width="0.9"/><rect x="16" y="10" width="7" height="4" rx="1" fill="#d4af6a"/></svg>
+              <canvas data-guitar-thumb="sunburst" width="160" height="84" class="guitar-thumb-canvas"></canvas>
               <span class="truncate">Les Paul</span>
             </button>
             <button data-guitar="ibanez" class="guitar-thumb" title="Ibanez RG · Metal">
-              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M3 12l5-5 6 2 5-3 6 4h31l4-2v8l-4-2H25l-6 4-5-3-6 2-5-5z" fill="#1e293b" stroke="#94a3b8" stroke-width="0.8"/><rect x="14" y="10" width="8" height="4" fill="#cbd5e1"/></svg>
+              <canvas data-guitar-thumb="ibanez" width="160" height="84" class="guitar-thumb-canvas"></canvas>
               <span class="truncate">Ibanez RG</span>
             </button>
             <button data-guitar="acoustic" class="guitar-thumb" title="Acoustic Folk · Acoustic">
-              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M3 12c0-5 4-7 9-6 3 1 5 2 8 1 3-1 5 0 6 3h30c2 0 3 1 3 2s-1 2-3 2H26c-1 3-3 4-6 3-3-1-5 0-8 1-5 1-9-1-9-6z" fill="#b45309"/><circle cx="19" cy="12" r="2.6" fill="#291608"/></svg>
+              <canvas data-guitar-thumb="acoustic" width="160" height="84" class="guitar-thumb-canvas"></canvas>
               <span class="truncate">Acoustic</span>
             </button>
             <button data-guitar="12string" class="guitar-thumb" title="12-String Acoustic">
-              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M3 12c0-5 4-7 9-6 3 1 5 2 8 1 3-1 5 0 6 3h30c3 0 5 1 5 2s-2 2-5 2H26c-1 3-3 4-6 3-3-1-5 0-8 1-5 1-9-1-9-6z" fill="#d97706"/><circle cx="19" cy="12" r="2.6" fill="#291608"/></svg>
+              <canvas data-guitar-thumb="12string" width="160" height="84" class="guitar-thumb-canvas"></canvas>
               <span class="truncate">12-String</span>
             </button>
             <button data-guitar="classical" class="guitar-thumb" title="Classical Nylon">
-              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M4 12c0-5 4-7 8-6 3 1 5 2 8 1 2 0 4 1 5 3h30c2 0 4 1 4 2s-2 2-4 2H25c-1 2-3 3-5 3-3-1-5 0-8 1-4 1-8-1-8-6z" fill="#a16207"/><circle cx="19" cy="12" r="2.8" fill="#1c1208"/></svg>
+              <canvas data-guitar-thumb="classical" width="160" height="84" class="guitar-thumb-canvas"></canvas>
               <span class="truncate">Classical</span>
             </button>
             <button data-guitar="bass" class="guitar-thumb" title="Jazz Bass · Clean">
-              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M2 13c0-4 4-6 8-5 2 .5 4 2 6 2h5c1-1 3-1 4-1v3h33c2 0 4 1 4 2s-2 2-4 2H25c-1 0-3 0-4-1h-5c-2 0-4 2-7 3-4 1-7-1-7-5z" fill="#7c2d12"/><rect x="12" y="10" width="7" height="4" rx="1" fill="#e4e4e7"/></svg>
+              <canvas data-guitar-thumb="bass" width="160" height="84" class="guitar-thumb-canvas"></canvas>
               <span class="truncate">Jazz Bass</span>
             </button>
           </div>

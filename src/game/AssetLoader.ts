@@ -333,6 +333,17 @@ function configureHumanMaterials(root: THREE.Group, isHero: boolean): void {
       mat.roughness = Math.max(0.78, mat.roughness || 0.85);
       mat.metalness = Math.min(0.1, mat.metalness || 0.0);
       mat.envMapIntensity = 0.55;
+      // Inflate layered MakeHuman clothing shell outward along skinned normal so body skin never clips through sleeves
+      if (/casualsuit/i.test(lower) && !mat.userData.__suitLoftApplied) {
+        mat.userData.__suitLoftApplied = true;
+        mat.customProgramCacheKey = () => 'suit-loft-v1';
+        mat.onBeforeCompile = (shader) => {
+          shader.vertexShader = shader.vertexShader.replace(
+            'mvPosition = modelViewMatrix * mvPosition;',
+            'mvPosition = modelViewMatrix * mvPosition;\nmvPosition.xyz += normalize(transformedNormal) * 0.0085;'
+          );
+        };
+      }
     }
     mat.needsUpdate = true;
   });
@@ -572,7 +583,7 @@ export async function loadSecondaryStageAssets(primary: StageAssets): Promise<Se
   configureHumanMaterials(crowdCasualGltf.scene, false);
 
   const bassistClip = primary.buildCrowdClips(bassistGltf.scene, 'idle', 8);
-  const drummerClip = primary.buildCrowdClips(drummerGltf.scene, 'agree', 8);
+  const drummerClip = primary.buildCrowdClips(drummerGltf.scene, 'idle', 8);
 
   const crowdTemplates = [
     { template: crowdLeadGltf.scene, clip: primary.buildCrowdClips(crowdLeadGltf.scene, 'idle', 8) },

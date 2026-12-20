@@ -60,12 +60,38 @@ function buildTripodStand(
   group.add(stand);
 }
 
+export interface DrumKitTargets {
+  yBase: number;
+  thronePos: THREE.Vector3;
+  snarePos: THREE.Vector3;
+  hiHatPos: THREE.Vector3;
+  tom1Pos: THREE.Vector3;
+  tom2Pos: THREE.Vector3;
+  floorTomPos: THREE.Vector3;
+  crashLPos: THREE.Vector3;
+  ridePos: THREE.Vector3;
+  kickPedalPos: THREE.Vector3;
+  hiHatPedalPos: THREE.Vector3;
+}
+
+function buildDrumThrone(group: THREE.Group, x: number, z: number, yBase: number, chromeMat: THREE.Material, rubberMat: THREE.Material): void {
+  buildTripodStand(group, x, z, yBase, 0.42, chromeMat, rubberMat);
+  const cushion = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.165, 0.165, 0.09, 24),
+    new THREE.MeshStandardMaterial({ color: 0x16161a, roughness: 0.72, metalness: 0.06 })
+  );
+  cushion.position.set(x, yBase + 0.445, z);
+  cushion.castShadow = true;
+  cushion.receiveShadow = true;
+  group.add(cushion);
+}
+
 /**
  * Builds an authentic multi-piece acoustic drum kit on `riserGroup` featuring
- * lathe-profiled lathed B20 bronze cymbals, tripod boom stands, tension lugs,
- * hoops, kick drum spurs, and a Shredder resonant kick head.
+ * lathe-profiled lathed B20 bronze cymbals, tripod boom stands, drum throne,
+ * pedals, tension lugs, hoops, kick drum spurs, and a Shredder resonant kick head.
  */
-export function buildDetailedDrumKit(riserGroup: THREE.Group): void {
+export function buildDetailedDrumKit(riserGroup: THREE.Group): DrumKitTargets {
   const riser = new THREE.Mesh(
     new THREE.BoxGeometry(3.8, 0.36, 2.3),
     new THREE.MeshStandardMaterial({ color: 0x151414, roughness: 0.82, metalness: 0.12 })
@@ -87,6 +113,20 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): void {
   const hoopWoodMat = new THREE.MeshStandardMaterial({ color: 0x241712, roughness: 0.42, metalness: 0.1 });
   const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd8dce3, metalness: 0.94, roughness: 0.14 });
   const rubberMat = new THREE.MeshStandardMaterial({ color: 0x121215, roughness: 0.88, metalness: 0.05 });
+
+  // Drum Throne & Floor Pedals (Kick & Hi-Hat)
+  buildDrumThrone(riserGroup, 0, -0.58, yBase, chromeMat, rubberMat);
+
+  for (const [px, pz, rotY] of [
+    [-0.08, -0.06, -0.08],
+    [0.42, -0.14, 0.22],
+  ] as const) {
+    const pedal = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.032, 0.24), chromeMat);
+    pedal.position.set(px, yBase + 0.025, pz);
+    pedal.rotation.set(-0.22, rotY, 0);
+    pedal.castShadow = true;
+    riserGroup.add(pedal);
+  }
 
   const cymMaps = getCymbalTextures();
   const cymbalMat = new THREE.MeshStandardMaterial({
@@ -115,11 +155,11 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): void {
     metalness: 0.05,
   });
 
-  // 1. Kick Drum (22") with maple wood hoops, 10 chrome tension lugs, & angled spurs
+  // 1. Kick Drum (22") with maple wood hoops, tension lugs, & angled spurs
   const kickR = 0.38;
   const kickLen = 0.52;
   const kickGroup = new THREE.Group();
-  kickGroup.position.set(0, yBase + kickR + 0.02, 0.32);
+  kickGroup.position.set(0, yBase + kickR + 0.02, 0.26);
 
   const kickShell = new THREE.Mesh(new THREE.CylinderGeometry(kickR, kickR, kickLen, 32), shellMat);
   kickShell.rotation.x = Math.PI / 2;
@@ -145,7 +185,6 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): void {
       kickGroup.add(lug);
     }
 
-    // Angled Kick Spurs grounded to riser deck
     const spur = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.48, 8), chromeMat);
     spur.position.set(side * (kickR + 0.06), -kickR * 0.52, 0.14);
     spur.rotation.z = side * -0.52;
@@ -154,7 +193,6 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): void {
   }
   riserGroup.add(kickGroup);
 
-  // Helper for snare / rack toms / floor tom with chrome rims + lugs
   const addDrum = (
     x: number,
     y: number,
@@ -190,26 +228,25 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): void {
     riserGroup.add(dg);
   };
 
-  // Snare (chrome beaded shell + stand), Tom 1, Tom 2, Floor Tom
-  addDrum(-0.42, 0.68, 0.06, 0.19, 0.14, 0.08, chromeMat);
-  buildTripodStand(riserGroup, -0.42, 0.06, yBase, 0.58, chromeMat, rubberMat);
+  // Ergonomically spaced around seated drummer at (0, -0.58) facing +Z (+X=Left, -X=Right)
+  addDrum(0.22, 0.65, -0.10, 0.185, 0.14, -0.06, chromeMat);
+  buildTripodStand(riserGroup, 0.22, -0.10, yBase, 0.56, chromeMat, rubberMat);
 
-  addDrum(-0.19, 0.92, 0.24, 0.16, 0.19, 0.28, shellMat);
-  addDrum(0.19, 0.91, 0.24, 0.175, 0.21, 0.28, shellMat);
-  // Dual rack tom chrome mounting tree post
+  addDrum(0.18, 0.88, 0.16, 0.155, 0.19, -0.24, shellMat);
+  addDrum(-0.18, 0.87, 0.16, 0.17, 0.20, -0.24, shellMat);
   const tomPost = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.34, 8), chromeMat);
-  tomPost.position.set(0, yBase + kickR * 2 + 0.14, 0.28);
+  tomPost.position.set(0, yBase + kickR * 2 + 0.14, 0.22);
   riserGroup.add(tomPost);
 
-  addDrum(0.54, 0.5, 0.02, 0.24, 0.38, 0.04, shellMat);
+  addDrum(-0.46, 0.52, -0.10, 0.23, 0.38, -0.04, shellMat);
   for (let l = 0; l < 3; l++) {
     const a = (l / 3) * Math.PI * 2 + 0.4;
     const fLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.54, 8), chromeMat);
-    fLeg.position.set(0.54 + Math.cos(a) * 0.255, yBase + 0.27, 0.02 + Math.sin(a) * 0.255);
+    fLeg.position.set(-0.46 + Math.cos(a) * 0.245, yBase + 0.27, -0.10 + Math.sin(a) * 0.245);
     riserGroup.add(fLeg);
   }
 
-  // 2. Lathe-Profiled Cymbals (Hi-Hat pair, Left Crash, Right Crash, Ride) on Tripod Stands
+  // 2. Lathe-Profiled Cymbals on Tripod Stands within realistic drummer reach
   const addCymbalRig = (
     standX: number,
     standZ: number,
@@ -224,7 +261,6 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): void {
   ): void => {
     buildTripodStand(riserGroup, standX, standZ, yBase, standH, chromeMat, rubberMat);
 
-    // Boom arm when offset from stand center
     if (Math.hypot(cymX - standX, cymZ - standZ) > 0.04) {
       const boomLen = Math.hypot(cymX - standX, cymZ - standZ) + 0.12;
       const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, boomLen, 8), chromeMat);
@@ -259,9 +295,23 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): void {
     riserGroup.add(cymPivot);
   };
 
-  // Hi-Hat (player right / stage left), Left Crash, Right Crash, Low Ride
-  addCymbalRig(-0.74, 0.16, 0.96, -0.74, 0.16, 0.21, 0.055, 0.02, 0.02, true);
-  addCymbalRig(-0.92, 0.42, 1.3, -0.78, 0.32, 0.32, 0.075, 0.24, 0.18, false);
-  addCymbalRig(0.92, 0.38, 1.34, 0.78, 0.28, 0.34, 0.08, 0.22, -0.18, false);
-  addCymbalRig(0.84, -0.02, 1.02, 0.68, 0.06, 0.37, 0.088, 0.16, -0.12, false);
+  // Hi-Hat (drummer left), Left Crash, Right Crash, Low Ride
+  addCymbalRig(0.56, -0.02, 0.85, 0.54, -0.02, 0.2, 0.052, 0.02, -0.03, true);
+  addCymbalRig(0.72, 0.28, 1.15, 0.56, 0.18, 0.31, 0.072, -0.22, -0.18, false);
+  addCymbalRig(-0.74, 0.28, 1.18, -0.58, 0.20, 0.33, 0.078, -0.20, 0.18, false);
+  addCymbalRig(-0.68, -0.08, 0.92, -0.52, -0.02, 0.35, 0.084, -0.16, 0.14, false);
+
+  return {
+    yBase,
+    thronePos: new THREE.Vector3(0, yBase + 0.48, -0.58),
+    snarePos: new THREE.Vector3(0.22, yBase + 0.72, -0.10),
+    hiHatPos: new THREE.Vector3(0.52, yBase + 0.89, -0.02),
+    tom1Pos: new THREE.Vector3(0.18, yBase + 0.96, 0.14),
+    tom2Pos: new THREE.Vector3(-0.18, yBase + 0.95, 0.14),
+    floorTomPos: new THREE.Vector3(-0.46, yBase + 0.72, -0.10),
+    crashLPos: new THREE.Vector3(0.54, yBase + 1.20, 0.16),
+    ridePos: new THREE.Vector3(-0.50, yBase + 0.98, -0.02),
+    kickPedalPos: new THREE.Vector3(-0.08, yBase + 0.05, -0.08),
+    hiHatPedalPos: new THREE.Vector3(0.42, yBase + 0.05, -0.14),
+  };
 }
