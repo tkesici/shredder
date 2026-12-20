@@ -3,19 +3,19 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {
   alignBoneBasisYZ,
   applyLeftFretHandPose,
-  applyRightPickHandPose,
+  applyRightPickPinchPose,
   resetFingerRotations,
   solveTwoBoneArmIK,
 } from '../engine/HumanIK';
 import type { GuitarGeometrySpec, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
+import { createGuitarPickMesh } from './PovViewmodel';
 
 type AnimState = 'idle' | 'walk' | 'run';
 
 /**
  * Full-Body Photorealistic Lead Guitarist (TPS & Cinematic views):
- * - Driven by Mixamo idle/walk/run locomotion + real-time 2-bone analytical arm IK
- * - Snug dark leather guitar strap + dynamic swapping across 4 calibrated guitars
- * - Zero fake blob shadow disks or box overlay strings
+ * - Shares exact analytical Left fretboard finger contact & Right Thumb-Index pick pinch with POV
+ * - Flush leather strap connecting upper horn button over left shoulder around waist to tail pin
  */
 export class GuitaristCharacter {
   public readonly root = new THREE.Group();
@@ -26,6 +26,7 @@ export class GuitaristCharacter {
 
   private readonly guitarPivot = new THREE.Group();
   private readonly guitarMount = new THREE.Group();
+  private readonly pickMesh: THREE.Mesh;
   private guitarSpec: GuitarGeometrySpec;
 
   private readonly leftGripAnchor = new THREE.Object3D();
@@ -56,6 +57,7 @@ export class GuitaristCharacter {
   private readonly tmpPalmNorm = new THREE.Vector3();
   private readonly tmpFingerDir = new THREE.Vector3();
   private readonly tmpPole = new THREE.Vector3();
+  private readonly tmpThumbBack = new THREE.Vector3();
   private readonly guitarWorldQ = new THREE.Quaternion();
 
   constructor(assets: StageAssets) {
@@ -79,13 +81,11 @@ export class GuitaristCharacter {
     this.rFore = this.model.getObjectByName('RightForeArm');
     this.rHand = this.model.getObjectByName('RightHand');
 
-    // Canonical Guitar Frame already has Head=+X (Guitarist Left), UpperHorn=+Y, Front=+Z!
-    // Tilt headstock comfortably up (~19 deg) & wrap snugly against chest.
     this.guitarMount.rotation.order = 'ZYX';
     this.guitarMount.rotation.set(-0.08, 0.08, 0.34);
     this.guitarPivot.add(this.guitarMount);
 
-    // Flush contoured leather guitar strap connecting upper horn pin -> over left shoulder -> behind waist -> rear tail pin
+    // Contoured leather guitar strap hugging chest/shoulder cleanly
     const strapMat = new THREE.MeshStandardMaterial({ color: 0x171412, roughness: 0.8, metalness: 0.06 });
     const strapCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0.06, 0.14, -0.015),
@@ -98,6 +98,9 @@ export class GuitaristCharacter {
     const strap = new THREE.Mesh(new THREE.TubeGeometry(strapCurve, 28, 0.011, 6, false), strapMat);
     strap.castShadow = true;
     this.guitarPivot.add(strap);
+
+    this.pickMesh = createGuitarPickMesh();
+    this.guitarPivot.add(this.pickMesh);
 
     this.guitarSpec = assets.initialGuitar.spec;
     this.guitarMount.add(this.leftGripAnchor, this.rightPickAnchor);
@@ -203,11 +206,11 @@ export class GuitaristCharacter {
 
     const s = this.guitarSpec;
     const fretX = THREE.MathUtils.lerp(s.nutX, s.fret12X, this.fretSlide);
-    this.leftGripAnchor.position.set(fretX - 0.015, s.neckBottomY - 0.015, s.neckBackZ + 0.008);
+    this.leftGripAnchor.position.set(fretX - 0.015, s.neckBottomY - 0.048, s.neckBackZ + 0.004);
 
     const strumSweep =
       Math.sin((1 - this.strumEnergy) * Math.PI * 1.45) * 0.04 * this.strumEnergy * this.strumDir;
-    this.rightPickAnchor.position.set(s.pickupX - 0.025, 0.075 - strumSweep, s.frontZ + 0.062);
+    this.rightPickAnchor.position.set(s.pickupX - 0.035, 0.095 - strumSweep, s.frontZ + 0.08);
 
     this.guitarMount.updateMatrixWorld(true);
     this.guitarMount.getWorldQuaternion(this.guitarWorldQ);
@@ -221,15 +224,23 @@ export class GuitaristCharacter {
       this.lFore.getWorldPosition(this.tmpForePos);
       this.lHand.getWorldPosition(this.tmpHandPos);
       this.tmpForeDir.copy(this.tmpHandPos).sub(this.tmpForePos).normalize();
-      this.tmpPalmNorm.set(-0.14, 0.74, -0.66).normalize().applyQuaternion(this.guitarWorldQ);
+      this.tmpPalmNorm.set(-0.08, 0.24, -0.97).normalize().applyQuaternion(this.guitarWorldQ);
       alignBoneBasisYZ(this.lFore, this.tmpForeDir, this.tmpPalmNorm);
 
-      this.tmpFingerDir.set(0.16, 0.62, 0.76).normalize().applyQuaternion(this.guitarWorldQ);
+      this.tmpFingerDir.set(-0.04, 0.32, 0.94).normalize().applyQuaternion(this.guitarWorldQ);
       alignBoneBasisYZ(this.lHand, this.tmpFingerDir, this.tmpPalmNorm);
     }
-    applyLeftFretHandPose(this.model, this.chordShapeIdx, 0.7 + this.strumEnergy * 0.3);
 
-    // Right Arm IK
+    this.tmpThumbBack.set(fretX + 0.01, 0.004, s.neckBackZ - 0.008);
+    applyLeftFretHandPose(
+      this.model,
+      this.chordShapeIdx,
+      0.7 + this.strumEnergy * 0.3,
+      this.guitarMount.matrixWorld,
+      this.tmpThumbBack
+    );
+
+    // Right Arm IK + Locked Pinch
     this.rightPickAnchor.getWorldPosition(this.tmpV1);
     this.tmpPole.set(-0.68, 0.25, -0.35).applyQuaternion(this.root.quaternion);
     solveTwoBoneArmIK(this.rArm, this.rFore, this.rHand, this.tmpV1, this.tmpPole);
@@ -238,15 +249,15 @@ export class GuitaristCharacter {
       this.rFore.getWorldPosition(this.tmpForePos);
       this.rHand.getWorldPosition(this.tmpHandPos);
       this.tmpForeDir.copy(this.tmpHandPos).sub(this.tmpForePos).normalize();
-      this.tmpPalmNorm.set(-0.1, -0.28, -0.95).normalize().applyQuaternion(this.guitarWorldQ);
+      this.tmpPalmNorm.set(-0.1, -0.25, -0.96).normalize().applyQuaternion(this.guitarWorldQ);
       alignBoneBasisYZ(this.rFore, this.tmpForeDir, this.tmpPalmNorm);
 
       this.tmpFingerDir
-        .set(0.38, -0.9 - strumSweep * 2.2, -0.22)
+        .set(0.55, -0.82 - strumSweep * 2.2, -0.14)
         .normalize()
         .applyQuaternion(this.guitarWorldQ);
       alignBoneBasisYZ(this.rHand, this.tmpFingerDir, this.tmpPalmNorm);
     }
-    applyRightPickHandPose(this.model, this.strumEnergy);
+    applyRightPickPinchPose(this.model, this.pickMesh, this.strumEnergy, this.guitarWorldQ);
   }
 }

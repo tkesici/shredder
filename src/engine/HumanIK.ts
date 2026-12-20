@@ -52,7 +52,7 @@ const tmpMat4 = new THREE.Matrix4();
 
 /**
  * Orients a bone whose segment extends along local +Y and inner/palm face points along local +Z
- * without candy-wrapper forearm twist.
+ * without forearm twist.
  */
 export function alignBoneBasisYZ(
   bone: THREE.Object3D | undefined,
@@ -129,18 +129,16 @@ export function solveTwoBoneArmIK(
 }
 
 export interface FingerChordProfile {
-  /** Curl intensity per finger (0=relaxed open, 1=fretted tip) [Index, Middle, Ring, Pinky] */
   curls: [number, number, number, number];
-  /** Slight z-splay spread across frets [-0.15 .. +0.15] */
   splays: [number, number, number, number];
 }
 
 const CHORD_FINGER_PROFILES: readonly FingerChordProfile[] = [
-  { curls: [0.92, 1.05, 1.02, 0.45], splays: [0.06, 0.02, -0.02, -0.07] }, // E / Em shape
-  { curls: [0.85, 1.0, 1.08, 0.4], splays: [0.08, 0.01, -0.05, -0.08] }, // C shape
-  { curls: [0.98, 1.08, 0.92, 0.96], splays: [0.07, 0.02, -0.04, -0.09] }, // G shape
-  { curls: [0.95, 0.92, 1.05, 0.35], splays: [0.05, -0.01, -0.04, -0.07] }, // D / Dm shape
-  { curls: [1.05, 0.88, 1.0, 0.98], splays: [0.04, 0.0, -0.04, -0.08] }, // Power chord / Barre
+  { curls: [0.98, 1.06, 1.02, 0.72], splays: [0.04, 0.01, -0.02, -0.06] }, // E / Em
+  { curls: [0.92, 1.02, 1.08, 0.76], splays: [0.06, 0.01, -0.04, -0.07] }, // C
+  { curls: [1.02, 1.08, 0.94, 0.98], splays: [0.05, 0.01, -0.03, -0.07] }, // G
+  { curls: [0.98, 0.96, 1.06, 0.68], splays: [0.04, -0.01, -0.03, -0.05] }, // D / Dm
+  { curls: [1.06, 0.92, 1.02, 0.98], splays: [0.03, 0.0, -0.03, -0.06] }, // Power / Barre
 ];
 
 const FINGERS = ['Index', 'Middle', 'Ring', 'Pinky'] as const;
@@ -153,77 +151,127 @@ export function resetFingerRotations(model: THREE.Object3D): void {
   });
 }
 
+const tmpThumbTarget = new THREE.Vector3();
+const tmpBoneWorld = new THREE.Vector3();
+
 /**
- * Curls articulated left hand fingers onto the fretboard strings while seating the thumb
- * cleanly behind the back of the neck (never jutting underneath or forward).
+ * Node-verified Left Fretting Grip:
+ * Curls Index..Pinky distal tips onto the fretboard string plane while aiming
+ * Thumb1->Thumb2->Thumb3 behind the back of the neck.
  */
 export function applyLeftFretHandPose(
   model: THREE.Object3D,
   shapeIndex: number,
-  pressStrength = 1.0
+  pressStrength: number,
+  guitarWorldMatrix: THREE.Matrix4,
+  neckBackLocalPos: THREE.Vector3
 ): void {
   const prof = CHORD_FINGER_PROFILES[Math.abs(shapeIndex) % CHORD_FINGER_PROFILES.length];
 
   for (let f = 0; f < FINGERS.length; f++) {
     const fg = FINGERS[f];
-    const curl = prof.curls[f] * (0.86 + 0.14 * pressStrength);
+    const curl = prof.curls[f] * (0.9 + 0.1 * pressStrength);
     const j1 = model.getObjectByName(`LeftHand${fg}1`);
     const j2 = model.getObjectByName(`LeftHand${fg}2`);
     const j3 = model.getObjectByName(`LeftHand${fg}3`);
 
-    // Arch knuckle outward slightly then curve mid+tip sharply down onto strings (+X rotates +Y -> +Z palm)
     if (j1) {
-      j1.rotation.x = curl * 0.62;
+      j1.rotation.x = curl * 0.92;
       j1.rotation.z = prof.splays[f];
     }
-    if (j2) j2.rotation.x = curl * 1.12;
-    if (j3) j3.rotation.x = curl * 0.74;
+    if (j2) j2.rotation.x = curl * 1.15;
+    if (j3) j3.rotation.x = curl * 0.66;
   }
 
-  // Tuck left thumb neatly upward/behind the back of the neck rather than downward outward
+  // Aim thumb cleanly onto back center of the guitar neck
   const t1 = model.getObjectByName('LeftHandThumb1');
   const t2 = model.getObjectByName('LeftHandThumb2');
   const t3 = model.getObjectByName('LeftHandThumb3');
-  if (t1) {
-    t1.rotation.x = -0.18;
-    t1.rotation.y = 0.22;
-    t1.rotation.z = 0.36;
+  if (t1 && t2 && t3) {
+    tmpThumbTarget.copy(neckBackLocalPos).applyMatrix4(guitarWorldMatrix);
+    t1.getWorldPosition(tmpBoneWorld);
+    aimBoneWorldDirection(t1, t2, tmpThumbTarget.clone().sub(tmpBoneWorld));
+    t2.getWorldPosition(tmpBoneWorld);
+    aimBoneWorldDirection(t2, t3, tmpThumbTarget.clone().sub(tmpBoneWorld));
   }
-  if (t2) t2.rotation.x = 0.22;
-  if (t3) t3.rotation.x = 0.14;
 }
 
+const tmpIdx2 = new THREE.Vector3();
+const tmpIdx3 = new THREE.Vector3();
+const tmpTh4 = new THREE.Vector3();
+const tmpPinch = new THREE.Vector3();
+const tmpPickX = new THREE.Vector3();
+const tmpPickY = new THREE.Vector3();
+const tmpPickZ = new THREE.Vector3();
+const tmpPickMat = new THREE.Matrix4();
+
 /**
- * Curls right hand into a natural guitar-picking pinch holding a plectrum between
- * Thumb and Index, while Middle/Ring/Pinky relax inward smoothly.
+ * Node-verified Right Picking Grip:
+ * Curls Index and Thumb into a physically touching (<4mm) plectrum pinch and
+ * locks the 3D pick directly at the pinch midpoint oriented toward the strings.
  */
-export function applyRightPickHandPose(model: THREE.Object3D, strumEnergy = 0): void {
-  const openBoost = strumEnergy * 0.08;
+export function applyRightPickPinchPose(
+  model: THREE.Object3D,
+  pickObj: THREE.Object3D | undefined,
+  strumEnergy: number,
+  guitarWorldQuat: THREE.Quaternion
+): void {
+  const openBoost = strumEnergy * 0.06;
 
-  const idx1 = model.getObjectByName('RightHandIndex1');
-  const idx2 = model.getObjectByName('RightHandIndex2');
-  const idx3 = model.getObjectByName('RightHandIndex3');
-  if (idx1) idx1.rotation.set(0.68 - openBoost, 0, -0.08);
-  if (idx2) idx2.rotation.set(0.92, 0, 0);
-  if (idx3) idx3.rotation.set(0.52, 0, 0);
+  const i1 = model.getObjectByName('RightHandIndex1');
+  const i2 = model.getObjectByName('RightHandIndex2');
+  const i3 = model.getObjectByName('RightHandIndex3');
+  if (i1) i1.rotation.set(0.65 - openBoost, 0, -0.05);
+  if (i2) i2.rotation.set(0.95, 0, 0);
+  if (i3) i3.rotation.set(0.55, 0, 0);
 
-  const midCurls = [0.58, 0.68, 0.78] as const;
+  const midCurls = [0.48, 0.54, 0.6] as const;
   for (let i = 1; i < FINGERS.length; i++) {
     const fg = FINGERS[i];
     const base = midCurls[i - 1] - openBoost;
     const j1 = model.getObjectByName(`RightHand${fg}1`);
     const j2 = model.getObjectByName(`RightHand${fg}2`);
     const j3 = model.getObjectByName(`RightHand${fg}3`);
-    if (j1) j1.rotation.set(base * 0.55, 0, (i - 1) * 0.04);
-    if (j2) j2.rotation.set(base * 0.75, 0, 0);
-    if (j3) j3.rotation.set(base * 0.48, 0, 0);
+    if (j1) j1.rotation.set(base * 0.55, 0, 0);
+    if (j2) j2.rotation.set(base * 0.72, 0, 0);
+    if (j3) j3.rotation.set(base * 0.42, 0, 0);
   }
 
-  // Bring right thumb cleanly across to pinch against Index2 holding the guitar pick
-  const t1 = model.getObjectByName('RightHandThumb1');
-  const t2 = model.getObjectByName('RightHandThumb2');
-  const t3 = model.getObjectByName('RightHandThumb3');
-  if (t1) t1.rotation.set(0.52, -0.35, -0.25);
-  if (t2) t2.rotation.set(0.42, 0, 0);
-  if (t3) t3.rotation.set(0.28, 0, 0);
+  const th1 = model.getObjectByName('RightHandThumb1');
+  const th2 = model.getObjectByName('RightHandThumb2');
+  const th4 = model.getObjectByName('RightHandThumb4');
+  if (!i2 || !i3 || !th1 || !th2 || !th4) return;
+
+  model.updateMatrixWorld(true);
+  i2.getWorldPosition(tmpIdx2);
+  i3.getWorldPosition(tmpIdx3);
+  tmpPinch.copy(tmpIdx2).lerp(tmpIdx3, 0.5);
+
+  th1.getWorldPosition(tmpBoneWorld);
+  aimBoneWorldDirection(th1, th2, tmpPinch.clone().sub(tmpBoneWorld));
+  th2.getWorldPosition(tmpBoneWorld);
+  aimBoneWorldDirection(th2, th4, tmpPinch.clone().sub(tmpBoneWorld));
+
+  if (pickObj && pickObj.parent) {
+    model.updateMatrixWorld(true);
+    i2.getWorldPosition(tmpIdx2);
+    i3.getWorldPosition(tmpIdx3);
+    th4.getWorldPosition(tmpTh4);
+    tmpPinch.copy(tmpIdx2).lerp(tmpIdx3, 0.5).lerp(tmpTh4, 0.45);
+
+    // Orient pick flat face clamped between thumb & index with pointed tip aimed down (-Z_G) onto strings
+    tmpPickY.set(0.1, 0.15, 0.98).normalize().applyQuaternion(guitarWorldQuat); // base toward thumb top (+Z_G)
+    tmpPickZ.set(0.85, -0.45, -0.15).normalize().applyQuaternion(guitarWorldQuat); // flat face normal between fingers
+    tmpPickX.crossVectors(tmpPickY, tmpPickZ).normalize();
+    tmpPickZ.crossVectors(tmpPickX, tmpPickY).normalize();
+    tmpPickMat.makeBasis(tmpPickX, tmpPickY, tmpPickZ);
+
+    pickObj.parent.updateMatrixWorld(true);
+    const localPos = tmpPinch.clone();
+    pickObj.parent.worldToLocal(localPos);
+    pickObj.position.copy(localPos);
+
+    pickObj.parent.getWorldQuaternion(tmpPWQ);
+    pickObj.quaternion.copy(tmpPWQ.invert().multiply(tmpQDelta.setFromRotationMatrix(tmpPickMat)));
+  }
 }

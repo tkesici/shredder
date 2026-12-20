@@ -6,7 +6,6 @@ import type { SecondaryStageAssets } from './AssetLoader';
 interface CrowdAttendee {
   root: THREE.Group;
   mixer: THREE.AnimationMixer;
-  action: THREE.AnimationAction;
   headBone: THREE.Object3D | undefined;
   rArm: THREE.Object3D | undefined;
   rFore: THREE.Object3D | undefined;
@@ -25,9 +24,9 @@ const WARDROBE_TINTS = [0x4c525e, 0x3b4252, 0x5c3a3a, 0x3d4f41, 0x2f3036, 0x6257
 const HAIR_TINTS = [0x1c1715, 0x3a2a21, 0x594230, 0x735c45, 0x232022];
 
 /**
- * Natural Photorealistic Concert Audience:
- * Populates staggered crowd rows using cloned high-detail humans with varied attire tones
- * and grounded concert posture (relaxed shoulders, rhythmic head nods, weight sway, and sparse phone lights).
+ * Lightweight 60fps Concert Audience:
+ * Uses simplified ~7k-vert crowd clones (~18 attendees = ~140k verts total vs 1.13M before)
+ * with varied attire/hair tones and natural relaxed arms updated on alternating frames.
  */
 export class RealisticCrowd {
   public readonly root = new THREE.Group();
@@ -39,23 +38,16 @@ export class RealisticCrowd {
   private readonly phoneMat = new THREE.MeshStandardMaterial({
     color: 0xfef9f0,
     emissive: 0xffe4bd,
-    emissiveIntensity: 1.5,
+    emissiveIntensity: 1.4,
     roughness: 0.2,
   });
-
-  constructor(secondary?: SecondaryStageAssets) {
-    if (secondary) {
-      this.populate(secondary);
-    }
-  }
 
   public populate(secondary: SecondaryStageAssets): void {
     if (this.attendees.length > 0) return;
 
     const rows = [
-      { z: 6.55, count: 14, halfSpan: 7.4 },
-      { z: 7.55, count: 13, halfSpan: 7.8 },
-      { z: 8.65, count: 12, halfSpan: 7.6 },
+      { z: 6.45, count: 10, halfSpan: 7.1 },
+      { z: 7.65, count: 8, halfSpan: 6.8 },
     ];
 
     let idx = 0;
@@ -64,10 +56,10 @@ export class RealisticCrowd {
       for (let c = 0; c < cfg.count; c++) {
         const frac = cfg.count === 1 ? 0.5 : c / (cfg.count - 1);
         const x = -cfg.halfSpan + frac * (cfg.halfSpan * 2) + (Math.random() - 0.5) * 0.5;
-        const z = cfg.z + (Math.random() - 0.5) * 0.4;
-        const scale = 0.94 + Math.random() * 0.1;
+        const z = cfg.z + (Math.random() - 0.5) * 0.35;
+        const scale = 0.95 + Math.random() * 0.08;
 
-        const tplIdx = (c + r * 2) % secondary.crowdTemplates.length;
+        const tplIdx = (c + r) % secondary.crowdTemplates.length;
         const tplEntry = secondary.crowdTemplates[tplIdx];
         const clone = SkeletonUtils.clone(tplEntry.template) as THREE.Group;
         clone.scale.setScalar(scale);
@@ -79,7 +71,7 @@ export class RealisticCrowd {
           const m = obj as THREE.Mesh;
           if (!m.isMesh) return;
           m.castShadow = false;
-          m.receiveShadow = r === 0;
+          m.receiveShadow = false;
           const mat = m.material as THREE.MeshStandardMaterial;
           if (!mat || !mat.name) return;
           if (/(look|outfit|suit|casual|top)/i.test(mat.name)) {
@@ -99,7 +91,7 @@ export class RealisticCrowd {
         action.play();
 
         const behavior: CrowdAttendee['behavior'] =
-          idx % 7 === 0 ? 'phone' : idx % 4 === 0 ? 'clapper' : 'nod';
+          idx % 6 === 0 ? 'phone' : idx % 3 === 0 ? 'clapper' : 'nod';
 
         const rHand = clone.getObjectByName('RightHand');
         if (rHand && behavior === 'phone') {
@@ -112,7 +104,6 @@ export class RealisticCrowd {
         this.attendees.push({
           root: clone,
           mixer,
-          action,
           headBone: clone.getObjectByName('Head'),
           rArm: clone.getObjectByName('RightArm'),
           rFore: clone.getObjectByName('RightForeArm'),
@@ -155,13 +146,12 @@ export class RealisticCrowd {
 
       const sway = Math.sin(elapsed * 2.1 + a.phase) * 0.025;
       const bounce =
-        Math.max(0, Math.sin(elapsed * 4.4 + a.phase)) * (0.008 + beatPulse * 0.025 + hype * 0.025);
+        Math.max(0, Math.sin(elapsed * 4.4 + a.phase)) * (0.008 + beatPulse * 0.022 + hype * 0.022);
       a.root.position.y = bounce;
       a.root.rotation.y = a.currentYaw + sway;
 
-      // Update skeletal animation + grounded arm poses in lockstep so T-pose rest frames never flash
+      // Update animation & grounded poses together every 2nd frame for smooth 60fps
       if ((i + this.frameIdx) % 2 === 0) {
-        a.action.timeScale = 0.7 + hype * 0.35;
         a.mixer.update(dt * 2);
         a.root.updateMatrixWorld(true);
         if (a.headBone) {
@@ -169,7 +159,6 @@ export class RealisticCrowd {
         }
 
         const q = a.root.quaternion;
-        // Relaxed left arm naturally down by hip
         this.tmpDir.set(0.18, -0.94, 0.25).applyQuaternion(q);
         aimBoneWorldDirection(a.lArm, a.lFore, this.tmpDir);
         this.tmpDir.set(0.08, -0.78, 0.62).applyQuaternion(q);

@@ -4,7 +4,7 @@ import type { PresetKey } from '../audio/AmpPresets';
 import { ConcertRenderer } from '../engine/ConcertRenderer';
 import { alignBoneBasisYZ, solveTwoBoneArmIK } from '../engine/HumanIK';
 import { buildConcertArena } from './ArenaBuilder';
-import type { NormalizedGuitarAsset, SecondaryStageAssets, StageAssets } from './AssetLoader';
+import type { NormalizedGuitarAsset, SecondaryStageAssets, StageAssets, VenueId } from './AssetLoader';
 import { GuitaristCharacter } from './GuitaristCharacter';
 import { PovViewmodel } from './PovViewmodel';
 import { RealisticCrowd } from './RealisticCrowd';
@@ -45,6 +45,8 @@ export class StageScene {
   private readonly engine: ConcertRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly assets: StageAssets;
+  private readonly venueRoot = new THREE.Group();
 
   public readonly guitarist: GuitaristCharacter;
   public readonly povViewmodel: PovViewmodel;
@@ -70,8 +72,8 @@ export class StageScene {
   private readonly camLookCurrent = new THREE.Vector3(0, STAGE_Y + 1.45, 4);
   private povWalkBob = 0;
 
-  private readonly spotLights: THREE.SpotLight[];
-  private readonly pedalPads: PedalPad[];
+  private spotLights: THREE.SpotLight[] = [];
+  private pedalPads: PedalPad[] = [];
   private activePadPreset: PresetKey | null = null;
 
   private bassistMixer: THREE.AnimationMixer | null = null;
@@ -95,23 +97,25 @@ export class StageScene {
     callbacks: StageSceneCallbacks = {}
   ) {
     this.container = container;
+    this.assets = assets;
     this.callbacks = callbacks;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x090807);
-    this.scene.fog = new THREE.FogExp2(0x090807, 0.017);
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.06, 100);
     this.scene.add(this.camera);
 
-    this.engine = new ConcertRenderer(container, this.scene, this.camera, assets.envTexture);
+    this.engine = new ConcertRenderer(container, this.scene, assets.envTexture);
 
     this.setupLights();
-    const arena = buildConcertArena(this.scene, STAGE_Y, assets);
+    this.scene.add(this.venueRoot);
+    const arena = buildConcertArena(this.venueRoot, STAGE_Y, assets, assets.initialVenueId);
     this.spotLights = arena.spotLights;
     this.pedalPads = arena.pedalPads;
+    this.scene.background = new THREE.Color(arena.backgroundHex);
+    this.scene.fog = new THREE.FogExp2(arena.backgroundHex, arena.fogDensity);
 
     this.buildDrumKitRiser();
     this.buildMicStand();
@@ -253,13 +257,13 @@ export class StageScene {
     // Dark acoustic panel curtain with subtle vertical ribbing & rear stage truss columns behind band
     const panelMat = new THREE.MeshStandardMaterial({ color: 0x131211, roughness: 0.9, metalness: 0.08 });
     const ribMat = new THREE.MeshStandardMaterial({ color: 0x1c1b19, roughness: 0.72, metalness: 0.25 });
-    const curtain = new THREE.Mesh(new THREE.PlaneGeometry(16.0, 7.2), panelMat);
-    curtain.position.set(0, 4.9, -5.2);
+    const curtain = new THREE.Mesh(new THREE.PlaneGeometry(16.0, 5.0), panelMat);
+    curtain.position.set(0, 3.8, -5.2);
     this.scene.add(curtain);
 
     for (let x = -7.2; x <= 7.2; x += 2.4) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.14, 7.0, 0.14), ribMat);
-      rib.position.set(x, 4.9, -5.12);
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.14, 5.0, 0.14), ribMat);
+      rib.position.set(x, 3.8, -5.12);
       this.scene.add(rib);
     }
 
@@ -271,7 +275,7 @@ export class StageScene {
     });
     for (let x = -5.4; x <= 5.4; x += 1.8) {
       const pod = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 10), lampMat);
-      pod.position.set(x, 7.6, -4.45);
+      pod.position.set(x, 6.1, -4.45);
       this.scene.add(pod);
     }
   }
@@ -317,6 +321,16 @@ export class StageScene {
   public setGuitar(guitar: NormalizedGuitarAsset): void {
     this.povViewmodel.setGuitar(guitar);
     this.guitarist.setGuitar(guitar);
+  }
+
+  public setVenue(venueId: VenueId, envTexture: THREE.Texture): void {
+    this.venueRoot.clear();
+    const arena = buildConcertArena(this.venueRoot, STAGE_Y, this.assets, venueId);
+    this.spotLights = arena.spotLights;
+    this.pedalPads = arena.pedalPads;
+    this.scene.background = new THREE.Color(arena.backgroundHex);
+    this.scene.fog = new THREE.FogExp2(arena.backgroundHex, arena.fogDensity);
+    this.engine.setEnvironmentTexture(envTexture);
   }
 
   private bindPointerAndResize(): void {
@@ -463,7 +477,7 @@ export class StageScene {
       const dt = Math.min(0.05, (now - this.lastTimeMs) / 1000);
       this.lastTimeMs = now;
       this.update(dt);
-      this.engine.render();
+      this.engine.render(this.camera);
       this.animFrameId = requestAnimationFrame(loop);
     };
     this.animFrameId = requestAnimationFrame(loop);

@@ -25,7 +25,7 @@
     <div class="flex items-start justify-between">
       <div class="text-shadow-clean">
         <div id="hudChord" class="text-xl font-medium tracking-tight text-white/95 leading-none">Em</div>
-        <div id="hudRigSub" class="text-xs text-zinc-400 mt-1">Les Paul Sunburst · Crunch</div>
+        <div id="hudRigSub" class="text-xs text-zinc-400 mt-1">Stratocaster Red · Clean · Konser Salonu</div>
       </div>
 
       <div class="pointer-events-auto flex items-center gap-4 text-xs text-zinc-400 text-shadow-clean">
@@ -75,7 +75,7 @@
 
   <!-- MINIMAL SETTINGS & RIG OVERLAY (Esc / O) -->
   <div id="rigDrawer" class="hidden fixed inset-0 z-30 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-[#111113] border border-white/10 w-full max-w-md p-6 rounded-sm flex flex-col gap-5 text-sm">
+    <div class="bg-[#111113] border border-white/10 w-full max-w-lg p-6 rounded-sm flex flex-col gap-4 text-sm max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-white/10 pb-3">
         <span class="font-medium text-white">Sahne &amp; Enstrüman Ayarları</span>
         <button id="btnCloseDrawer" class="text-xs text-zinc-400 hover:text-white">Kapat [Esc]</button>
@@ -83,11 +83,23 @@
 
       <div class="flex flex-col gap-2">
         <span class="text-xs text-zinc-400">Gitar Seçimi</span>
-        <div class="grid grid-cols-2 gap-1.5">
-          <button data-stage-guitar="sunburst" class="clean-opt">Les Paul Sunburst</button>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
           <button data-stage-guitar="strat" class="clean-opt">Stratocaster Red</button>
+          <button data-stage-guitar="sunburst" class="clean-opt">Les Paul Sunburst</button>
           <button data-stage-guitar="ibanez" class="clean-opt">Ibanez RG</button>
           <button data-stage-guitar="acoustic" class="clean-opt">Akustik Folk</button>
+          <button data-stage-guitar="12string" class="clean-opt">12-Telli Akustik</button>
+          <button data-stage-guitar="classical" class="clean-opt">Klasik Gitar</button>
+          <button data-stage-guitar="bass" class="clean-opt">Jazz Bass</button>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs text-zinc-400">Sahne Seçimi</span>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button data-stage-venue="hall" class="clean-opt">Konser Salonu</button>
+          <button data-stage-venue="club" class="clean-opt">Rock Kulübü</button>
+          <button data-stage-venue="festival" class="clean-opt">Açık Hava</button>
         </div>
       </div>
 
@@ -130,39 +142,66 @@
     </div>
   </div>
 
-  <!-- LAUNCH & INTERACTIVE 3D GUITAR SELECTION SCREEN -->
-  <div id="launchScreen" class="fixed inset-0 z-50 bg-[#0a0a0b] flex flex-col items-center justify-between px-6 py-8 sm:py-10">
+  <!-- LAUNCH & INTERACTIVE 3D GUITAR & VENUE SELECTION SCREEN -->
+  <div id="launchScreen" class="fixed inset-0 z-50 bg-[#0a0a0b] flex flex-col items-center justify-between px-6 py-5 sm:py-6 overflow-y-auto">
     <div class="text-center">
       <h1 class="text-2xl sm:text-3xl font-medium tracking-tight text-white">Sahne Yıldızı</h1>
-      <p class="text-sm text-zinc-400 mt-1.5">Çalacağın gitarı seç, sahne arkada hazırlanırken incele</p>
+      <p class="text-xs sm:text-sm text-zinc-400 mt-1">Gitarını ve sahneyi seç, konser alanı hazırlanırken incele</p>
     </div>
 
-    <div class="w-full max-w-3xl flex flex-col items-center gap-5 my-auto">
-      <div class="relative w-full h-56 sm:h-72 flex items-center justify-center">
+    <div class="w-full max-w-5xl flex flex-col items-center gap-3.5 my-auto py-2">
+      <div class="relative w-full h-44 sm:h-52 flex items-center justify-center">
         <canvas id="guitarPreviewCanvas" class="w-full h-full cursor-grab active:cursor-grabbing"></canvas>
       </div>
 
-      <div id="guitarChoiceRow" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full">
-        <button data-guitar="sunburst" class="guitar-pick active">
-          <span class="block text-sm font-medium text-white">Les Paul Sunburst</span>
-          <span class="block text-[11px] text-zinc-400 mt-0.5">Sıcak Rock · Crunch</span>
+      <div id="guitarChoiceRow" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 w-full">
+        <button data-guitar="strat" class="guitar-pick active">
+          <span class="block text-xs font-medium text-white truncate">Stratocaster Red</span>
+          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Clean · Blues</span>
         </button>
-        <button data-guitar="strat" class="guitar-pick">
-          <span class="block text-sm font-medium text-white">Stratocaster Red</span>
-          <span class="block text-[11px] text-zinc-400 mt-0.5">Temiz &amp; Blues · Clean</span>
+        <button data-guitar="sunburst" class="guitar-pick">
+          <span class="block text-xs font-medium text-white truncate">Les Paul Sunburst</span>
+          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Rock · Crunch</span>
         </button>
         <button data-guitar="ibanez" class="guitar-pick">
-          <span class="block text-sm font-medium text-white">Ibanez RG</span>
-          <span class="block text-[11px] text-zinc-400 mt-0.5">Yüksek Gain · Metal</span>
+          <span class="block text-xs font-medium text-white truncate">Ibanez RG</span>
+          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Yüksek Gain · Metal</span>
         </button>
         <button data-guitar="acoustic" class="guitar-pick">
-          <span class="block text-sm font-medium text-white">Akustik Folk</span>
-          <span class="block text-[11px] text-zinc-400 mt-0.5">Doğal Rezonans</span>
+          <span class="block text-xs font-medium text-white truncate">Akustik Folk</span>
+          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Doğal Akustik</span>
+        </button>
+        <button data-guitar="12string" class="guitar-pick">
+          <span class="block text-xs font-medium text-white truncate">12-Telli Akustik</span>
+          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Parlak Koro</span>
+        </button>
+        <button data-guitar="classical" class="guitar-pick">
+          <span class="block text-xs font-medium text-white truncate">Klasik Gitar</span>
+          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Sıcak Naylon</span>
+        </button>
+        <button data-guitar="bass" class="guitar-pick">
+          <span class="block text-xs font-medium text-white truncate">Jazz Bass</span>
+          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Derin Bas · Clean</span>
+        </button>
+      </div>
+
+      <div id="venueChoiceRow" class="grid grid-cols-3 gap-2 w-full max-w-2xl">
+        <button data-venue="hall" class="guitar-pick active">
+          <span class="block text-xs font-medium text-white">Konser Salonu</span>
+          <span class="block text-[10px] text-zinc-400 mt-0.5">Büyük Sahne · Tribün</span>
+        </button>
+        <button data-venue="club" class="guitar-pick">
+          <span class="block text-xs font-medium text-white">Rock Kulübü</span>
+          <span class="block text-[10px] text-zinc-400 mt-0.5">Sıcak · Yakın Sahne</span>
+        </button>
+        <button data-venue="festival" class="guitar-pick">
+          <span class="block text-xs font-medium text-white">Açık Hava Gece</span>
+          <span class="block text-[10px] text-zinc-400 mt-0.5">Açık Alan Festival</span>
         </button>
       </div>
     </div>
 
-    <div class="w-full max-w-sm flex flex-col items-center gap-3">
+    <div class="w-full max-w-sm flex flex-col items-center gap-2.5">
       <div class="w-full h-[2px] bg-zinc-800 overflow-hidden">
         <div id="launchProgressBar" class="h-full bg-zinc-200 transition-all duration-200" style="width: 6%;"></div>
       </div>

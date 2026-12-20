@@ -7,9 +7,12 @@ import { BandAndCrowdAudio } from './audio/BandAndCrowdAudio';
 import { AMP_PRESETS, type PresetKey } from './audio/AmpPresets';
 import {
   GUITAR_CATALOG,
+  VENUE_CATALOG,
   loadPrimaryStageAssets,
   loadSecondaryStageAssets,
+  normalizeGuitar,
   type GuitarId,
+  type VenueId,
 } from './game/AssetLoader';
 import { GameController, type HudSnapshot, type SongFinishStats } from './game/GameController';
 import type { LaneIndex } from './game/Songs';
@@ -98,26 +101,9 @@ class LaunchGuitarPreview {
       );
       if (this.disposed) return;
 
-      const raw = gltf.scene;
-      raw.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(raw);
-      const sz = new THREE.Vector3();
-      const ct = new THREE.Vector3();
-      box.getSize(sz);
-      box.getCenter(ct);
-      raw.position.sub(ct);
-
+      const normalized = normalizeGuitar(id, gltf.scene, 1.35);
       const grp = new THREE.Group();
-      const orient = new THREE.Group();
-      orient.add(raw);
-      if (id === 'ibanez') {
-        orient.rotation.set(Math.PI / 2, 0, Math.PI);
-      } else {
-        orient.rotation.set(0, 0, -Math.PI / 2);
-      }
-      const s = 1.35 / Math.max(sz.x, sz.y, sz.z, 0.01);
-      orient.scale.setScalar(s);
-      grp.add(orient);
+      grp.add(normalized.root);
       grp.rotation.z = 0.24;
       model = grp;
       this.cache.set(id, model);
@@ -147,8 +133,10 @@ async function bootstrap(): Promise<void> {
   const launchProgressBar = getEl<HTMLDivElement>('launchProgressBar');
   const btnEnterStage = getEl<HTMLButtonElement>('btnEnterStage');
 
-  let selectedGuitarId: GuitarId = 'sunburst';
+  let selectedGuitarId: GuitarId = 'strat';
+  let selectedVenueId: VenueId = 'hall';
   const guitarPickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-guitar]'));
+  const venuePickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-venue]'));
   const preview = new LaunchGuitarPreview(guitarPreviewCanvas);
   void preview.showGuitar(selectedGuitarId);
 
@@ -164,8 +152,19 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  // Load critical Tier-1 stage assets fast while user selects guitar
-  const assets = await loadPrimaryStageAssets(selectedGuitarId, (pct, msg) => {
+  for (const btn of venuePickButtons) {
+    btn.addEventListener('click', () => {
+      const vid = btn.dataset.venue as VenueId | undefined;
+      if (!vid) return;
+      selectedVenueId = vid;
+      for (const b of venuePickButtons) {
+        b.classList.toggle('active', b.dataset.venue === vid);
+      }
+    });
+  }
+
+  // Load critical Tier-1 stage assets fast while user picks guitar & venue
+  const assets = await loadPrimaryStageAssets(selectedGuitarId, selectedVenueId, (pct, msg) => {
     launchProgressBar.style.width = `${pct}%`;
     launchPct.textContent = `%${pct}`;
     launchStatus.textContent = msg;
@@ -226,6 +225,7 @@ async function bootstrap(): Promise<void> {
   const btnRecapFreeplay = getEl<HTMLButtonElement>('btnRecapFreeplay');
 
   const stageGuitarBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-stage-guitar]'));
+  const stageVenueBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-stage-venue]'));
   const presetBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-preset]'));
   const camBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-cam]'));
   const laneButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-lane]'));
@@ -254,10 +254,20 @@ async function bootstrap(): Promise<void> {
     showToast(item.name);
   };
 
+  const switchActiveVenue = async (id: VenueId, notify = true): Promise<void> => {
+    selectedVenueId = id;
+    const item = VENUE_CATALOG.find((v) => v.id === id) ?? VENUE_CATALOG[0];
+    const envTex = await assets.getVenueEnv(id);
+    stageScene.setVenue(id, envTex);
+    controller.setVenueId(id);
+    if (notify) showToast(item.name);
+  };
+
   const renderHud = (snap: HudSnapshot): void => {
     const gEntry = GUITAR_CATALOG.find((g) => g.id === snap.guitarId) ?? GUITAR_CATALOG[0];
+    const vEntry = VENUE_CATALOG.find((v) => v.id === snap.venueId) ?? VENUE_CATALOG[0];
     hudChord.textContent = snap.lastReadout;
-    hudRigSub.textContent = `${gEntry.name} · ${AMP_PRESETS[snap.preset].label}`;
+    hudRigSub.textContent = `${gEntry.name} · ${AMP_PRESETS[snap.preset].label} · ${vEntry.name}`;
 
     btnHudMode.textContent = snap.mode === 'freeplay' ? 'Serbest' : 'Ritim';
     btnHudView.textContent = ['TPS', 'POV', 'Sahne', 'Salon'][stageScene.getCameraMode()] ?? 'POV';
@@ -275,6 +285,9 @@ async function bootstrap(): Promise<void> {
 
     for (const btn of stageGuitarBtns) {
       btn.classList.toggle('active', btn.dataset.stageGuitar === snap.guitarId);
+    }
+    for (const btn of stageVenueBtns) {
+      btn.classList.toggle('active', btn.dataset.stageVenue === snap.venueId);
     }
     for (const btn of presetBtns) {
       btn.classList.toggle('active', btn.dataset.preset === snap.preset);
@@ -341,13 +354,18 @@ async function bootstrap(): Promise<void> {
     launchScreen.classList.add('hidden');
     hudRoot.classList.remove('hidden');
 
-    // Sync final chosen guitar if user changed picker while loading
+    // Sync final chosen guitar & venue if user changed picker while loading
     if (selectedGuitarId !== assets.initialGuitar.id) {
       await switchActiveGuitar(selectedGuitarId, true);
     } else {
       const item = GUITAR_CATALOG.find((g) => g.id === selectedGuitarId) ?? GUITAR_CATALOG[0];
       controller.setGuitarId(selectedGuitarId);
       controller.applyPreset(item.defaultPreset, false);
+    }
+    if (selectedVenueId !== assets.initialVenueId) {
+      await switchActiveVenue(selectedVenueId, false);
+    } else {
+      controller.setVenueId(selectedVenueId);
     }
 
     stageScene.start();
@@ -374,6 +392,12 @@ async function bootstrap(): Promise<void> {
     btn.addEventListener('click', () => {
       const id = btn.dataset.stageGuitar as GuitarId | undefined;
       if (id) void switchActiveGuitar(id, true);
+    });
+  }
+  for (const btn of stageVenueBtns) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.stageVenue as VenueId | undefined;
+      if (id) void switchActiveVenue(id, true);
     });
   }
   for (const btn of presetBtns) {

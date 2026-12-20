@@ -4,6 +4,7 @@ import type { BandAndCrowdAudio } from '../audio/BandAndCrowdAudio';
 import { CHORD_BANKS, type ChordBankKey, type ChordDefinition } from '../theory/chords';
 import { midiToNoteName, TUNINGS } from '../theory/tunings';
 import type { RhythmHighway } from '../ui/RhythmHighway';
+import { GUITAR_CATALOG, type GuitarId, type VenueId } from './AssetLoader';
 import { createConcertSongs, type ConcertSong, type LaneIndex, type RhythmNote } from './Songs';
 import { CAMERA_MODE_LABELS, type StageScene } from './StageScene';
 
@@ -14,7 +15,8 @@ export interface HudSnapshot {
   mode: GameMode;
   moveScheme: MoveScheme;
   preset: PresetKey;
-  guitarId: string;
+  guitarId: GuitarId;
+  venueId: VenueId;
   chordBank: ChordBankKey;
   palmMute: boolean;
   backingBandOn: boolean;
@@ -67,8 +69,9 @@ export class GameController {
 
   private mode: GameMode = 'freeplay';
   private moveScheme: MoveScheme = 'arrows';
-  private preset: PresetKey = 'crunch';
-  private guitarId = 'sunburst';
+  private preset: PresetKey = 'clean';
+  private guitarId: GuitarId = 'strat';
+  private venueId: VenueId = 'hall';
   private chordBank: ChordBankKey = 'open';
   private palmMute = false;
   private backingBandOn = true;
@@ -250,8 +253,15 @@ export class GameController {
     this.emitHud();
   }
 
-  public setGuitarId(id: string): void {
+  public setGuitarId(id: GuitarId): void {
     this.guitarId = id;
+    const item = GUITAR_CATALOG.find((g) => g.id === id);
+    this.audio.setPitchOffset(item?.pitchOffset ?? 0);
+    this.emitHud();
+  }
+
+  public setVenueId(id: VenueId): void {
+    this.venueId = id;
     this.emitHud();
   }
 
@@ -665,6 +675,7 @@ export class GameController {
       moveScheme: this.moveScheme,
       preset: this.preset,
       guitarId: this.guitarId,
+      venueId: this.venueId,
       chordBank: this.chordBank,
       palmMute: this.palmMute,
       backingBandOn: this.backingBandOn,

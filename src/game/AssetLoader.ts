@@ -5,7 +5,8 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { PresetKey } from '../audio/AmpPresets';
 
-export type GuitarId = 'sunburst' | 'strat' | 'ibanez' | 'acoustic';
+export type GuitarId = 'strat' | 'sunburst' | 'ibanez' | 'acoustic' | '12string' | 'classical' | 'bass';
+export type VenueId = 'hall' | 'club' | 'festival';
 
 export interface GuitarCatalogItem {
   id: GuitarId;
@@ -13,37 +14,30 @@ export interface GuitarCatalogItem {
   subtitle: string;
   defaultPreset: PresetKey;
   modelFile: string;
+  pitchOffset: number;
 }
 
 export const GUITAR_CATALOG: readonly GuitarCatalogItem[] = [
-  {
-    id: 'sunburst',
-    name: 'Les Paul Sunburst',
-    subtitle: 'Sıcak Rock · Crunch',
-    defaultPreset: 'crunch',
-    modelFile: 'guitar_sunburst.glb',
-  },
-  {
-    id: 'strat',
-    name: 'Stratocaster Red',
-    subtitle: 'Temiz & Parlak · Clean',
-    defaultPreset: 'clean',
-    modelFile: 'guitar_strat.glb',
-  },
-  {
-    id: 'ibanez',
-    name: 'Ibanez RG Superstrat',
-    subtitle: 'Yüksek Gain · Metal',
-    defaultPreset: 'metal',
-    modelFile: 'guitar_ibanez.glb',
-  },
-  {
-    id: 'acoustic',
-    name: 'Akustik Folk',
-    subtitle: 'Doğal Rezonans · Akustik',
-    defaultPreset: 'acoustic',
-    modelFile: 'guitar_acoustic.glb',
-  },
+  { id: 'strat', name: 'Stratocaster Red', subtitle: 'Clean · Blues', defaultPreset: 'clean', modelFile: 'guitar_strat.glb', pitchOffset: 0 },
+  { id: 'sunburst', name: 'Les Paul Sunburst', subtitle: 'Sıcak Rock · Crunch', defaultPreset: 'crunch', modelFile: 'guitar_sunburst.glb', pitchOffset: 0 },
+  { id: 'ibanez', name: 'Ibanez RG', subtitle: 'Yüksek Gain · Metal', defaultPreset: 'metal', modelFile: 'guitar_ibanez.glb', pitchOffset: 0 },
+  { id: 'acoustic', name: 'Akustik Folk', subtitle: 'Doğal Tını · Akustik', defaultPreset: 'acoustic', modelFile: 'guitar_acoustic.glb', pitchOffset: 0 },
+  { id: '12string', name: '12-Telli Akustik', subtitle: 'Parlak Koro · Akustik', defaultPreset: 'acoustic', modelFile: 'guitar_12string.glb', pitchOffset: 0 },
+  { id: 'classical', name: 'Klasik Gitar', subtitle: 'Sıcak Naylon · Akustik', defaultPreset: 'acoustic', modelFile: 'guitar_classical.glb', pitchOffset: 0 },
+  { id: 'bass', name: 'Jazz Bass', subtitle: 'Derin Bas · Clean', defaultPreset: 'clean', modelFile: 'guitar_bass.glb', pitchOffset: -12 },
+];
+
+export interface VenueCatalogItem {
+  id: VenueId;
+  name: string;
+  subtitle: string;
+  hdrFile: string;
+}
+
+export const VENUE_CATALOG: readonly VenueCatalogItem[] = [
+  { id: 'hall', name: 'Konser Salonu', subtitle: 'Büyük Sahne · Tribün', hdrFile: 'music_hall_1k.hdr' },
+  { id: 'club', name: 'Rock Kulübü', subtitle: 'Sıcak & Yakın Sahne', hdrFile: 'club_1k.hdr' },
+  { id: 'festival', name: 'Açık Hava Gece', subtitle: 'Dış Mekan Festival', hdrFile: 'festival_1k.hdr' },
 ];
 
 export interface GuitarGeometrySpec {
@@ -81,12 +75,14 @@ export interface StageAssets {
   leadTemplate: THREE.Group;
   leadClips: HumanClips;
   initialGuitar: NormalizedGuitarAsset;
+  initialVenueId: VenueId;
   ampCab: THREE.Group;
-  floodLight: THREE.Group;
+  stageFloodlight: THREE.Group;
   stageWoodPBR: PbrTextureSet;
   arenaConcretePBR: PbrTextureSet;
   envTexture: THREE.Texture;
   getGuitar: (id: GuitarId) => Promise<NormalizedGuitarAsset>;
+  getVenueEnv: (id: VenueId) => Promise<THREE.Texture>;
 }
 
 export interface SecondaryStageAssets {
@@ -125,8 +121,6 @@ const HIDDEN_INNER_MESHES = new Set([
   'AvatarTeethLower',
   'AvatarTeethUpper',
   'Teeth',
-  'h_TeethDown',
-  'h_TeethUp',
 ]);
 
 const BASE = import.meta.env.BASE_URL;
@@ -170,15 +164,14 @@ async function loadPbrSet(prefix: string, rx: number, ry: number): Promise<PbrTe
 }
 
 /**
- * Normalizes every guitar GLB into Canonical Guitarist Frame:
- *   Headstock = +X, Body = -X, Upper Horn/Bass-E6 = +Y, Lower Cutaway/Knobs = -Y, FrontFace = +Z
- * and measures exact fret, pickup, frontZ, and neck thickness geometry from actual vertices.
+ * Shared Canonical Guitar Normalizer used across Launch Preview, POV, and TPS:
+ *   Headstock = +X, Body = -X, Upper Horn/Low-E6 = +Y, Cutaway/Knobs = -Y, FrontFace = +Z
+ * Uses ZYX rotation order so Ibanez X-aligned flat geometry places front pickguard on +Z!
  */
-function normalizeGuitar(
+export function normalizeGuitar(
   id: GuitarId,
   raw: THREE.Group,
-  targetMeters: number,
-  variant: 'upright' | 'ibanezFlat'
+  targetMeters = id === 'bass' ? 1.12 : 1.0
 ): NormalizedGuitarAsset {
   const root = new THREE.Group();
   raw.updateMatrixWorld(true);
@@ -191,12 +184,13 @@ function normalizeGuitar(
   raw.position.sub(preCenter);
 
   const orientPivot = new THREE.Group();
+  orientPivot.rotation.order = 'ZYX';
   orientPivot.add(raw);
-  if (variant === 'ibanezFlat') {
-    // Rotate flat X-aligned model onto +X=Headstock, -X=Body, +Y=UpperHorn, +Z=Pickguard
+
+  if (id === 'ibanez') {
+    // Rotate X-flat body cleanly: rotX(+90) puts Front->+Z, then rotZ(180) puts Head->+X, Body->-X!
     orientPivot.rotation.set(Math.PI / 2, 0, Math.PI);
   } else {
-    // Rotate upright (+Y=Head, -X=UpperHorn, +Z=Front) cleanly to canonical frame
     orientPivot.rotation.set(0, 0, -Math.PI / 2);
   }
 
@@ -206,7 +200,6 @@ function normalizeGuitar(
   root.add(orientPivot);
   root.updateMatrixWorld(true);
 
-  // Measure canonical bounding box & sample vertex slices across neck/body
   const cBox = new THREE.Box3().setFromObject(root);
   const cCenter = new THREE.Vector3();
   cBox.getCenter(cCenter);
@@ -218,9 +211,9 @@ function normalizeGuitar(
   const maxX = finalBox.max.x;
   const len = maxX - minX;
 
-  let neckMinY = -0.024;
-  let neckMaxY = 0.024;
-  let neckMinZ = -0.022;
+  let neckMinY = -0.022;
+  let neckMaxY = 0.022;
+  let neckMinZ = -0.02;
   let bodyFrontZ = finalBox.max.z * 0.65;
   let upperBoutY = finalBox.max.y * 0.65;
 
@@ -238,22 +231,18 @@ function normalizeGuitar(
 
     const mat = mesh.material as THREE.MeshStandardMaterial;
     if (mat && 'envMapIntensity' in mat) {
-      mat.envMapIntensity = 0.6;
-      if (mat.color) {
-        mat.color.multiplyScalar(0.8);
-      }
-      if (typeof mat.roughness === 'number') {
-        mat.roughness = Math.max(0.32, mat.roughness);
-      }
+      mat.envMapIntensity = 0.58;
+      if (mat.color) mat.color.multiplyScalar(0.8);
+      if (typeof mat.roughness === 'number') mat.roughness = Math.max(0.32, mat.roughness);
       mat.needsUpdate = true;
     }
 
     const posAttr = mesh.geometry?.attributes?.position;
     if (!posAttr) return;
-    const step = Math.max(1, Math.floor(posAttr.count / 1200));
+    const step = Math.max(1, Math.floor(posAttr.count / 900));
     for (let i = 0; i < posAttr.count; i += step) {
       v.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
-      const t = (v.x - minX) / len; // 0 = body tail (-X), 1 = headstock tip (+X)
+      const t = (v.x - minX) / len;
       if (t > 0.56 && t < 0.78) {
         neckVertsY.push(v.y);
         neckVertsZ.push(v.z);
@@ -283,7 +272,7 @@ function normalizeGuitar(
     root,
     spec: {
       length: len,
-      nutX: minX + len * 0.80,
+      nutX: minX + len * 0.8,
       fret12X: minX + len * 0.54,
       pickupX: minX + len * 0.28,
       bridgeX: minX + len * 0.16,
@@ -320,9 +309,7 @@ function configureHumanMaterials(root: THREE.Group, isHero: boolean): void {
       mat.roughness = mat.roughnessMap ? 0.9 : 0.56;
       mat.metalness = 0.0;
       mat.envMapIntensity = 0.45;
-      if (mat.normalScale) {
-        mat.normalScale.set(0.75, 0.75);
-      }
+      if (mat.normalScale) mat.normalScale.set(0.75, 0.75);
     } else if (isEye) {
       mat.roughness = 0.12;
       mat.envMapIntensity = 1.1;
@@ -362,14 +349,13 @@ function retargetClipToHuman(
   offsets: Map<string, THREE.Quaternion>,
   sourceRoot: THREE.Object3D,
   srcClip: THREE.AnimationClip,
-  fps = 16
+  fps = 14
 ): THREE.AnimationClip {
   const target = SkeletonUtils.clone(targetTemplate) as THREE.Group;
   const srcMixer = new THREE.AnimationMixer(sourceRoot);
-  const act = srcMixer.clipAction(srcClip);
-  act.play();
+  srcMixer.clipAction(srcClip).play();
 
-  const duration = Math.min(srcClip.duration || 2.0, 2.6);
+  const duration = Math.min(srcClip.duration || 2.0, 2.5);
   const steps = Math.max(8, Math.round(duration * fps));
   const times: number[] = [];
   const quats = new Map<string, number[]>();
@@ -416,37 +402,42 @@ function retargetClipToHuman(
   return new THREE.AnimationClip(srcClip.name, duration, tracks);
 }
 
-/**
- * Loads critical Tier-1 stage assets (~3.9 MB) for instant startup while allowing
- * players to choose their guitar immediately and streaming secondary assets asynchronously.
- */
 export async function loadPrimaryStageAssets(
   initialGuitarId: GuitarId,
+  initialVenueId: VenueId,
   onProgress?: (pct: number, msg: string) => void
 ): Promise<StageAssets> {
   const guitarCache = new Map<GuitarId, Promise<NormalizedGuitarAsset>>();
+  const envCache = new Map<VenueId, Promise<THREE.Texture>>();
 
   const getGuitar = (id: GuitarId): Promise<NormalizedGuitarAsset> => {
     const existing = guitarCache.get(id);
     if (existing) return existing;
     const item = GUITAR_CATALOG.find((g) => g.id === id) ?? GUITAR_CATALOG[0];
-    const prom = loadGltf(`${BASE}models/${item.modelFile}`).then((g) =>
-      normalizeGuitar(item.id, g.scene, 1.0, item.id === 'ibanez' ? 'ibanezFlat' : 'upright')
-    );
+    const prom = loadGltf(`${BASE}models/${item.modelFile}`).then((g) => normalizeGuitar(item.id, g.scene));
     guitarCache.set(id, prom);
     return prom;
   };
 
+  const getVenueEnv = (id: VenueId): Promise<THREE.Texture> => {
+    const existing = envCache.get(id);
+    if (existing) return existing;
+    const item = VENUE_CATALOG.find((v) => v.id === id) ?? VENUE_CATALOG[0];
+    const prom = rgbeLoader.loadAsync(`${BASE}env/${item.hdrFile}`);
+    envCache.set(id, prom);
+    return prom;
+  };
+
   let completed = 0;
-  const totalTasks = 12;
+  const totalTasks = 8;
   const track = <T>(p: Promise<T>, label: string): Promise<T> =>
     p.then((res) => {
       completed++;
-      onProgress?.(Math.min(96, Math.round((completed / totalTasks) * 92)), label);
+      onProgress?.(Math.min(95, Math.round((completed / totalTasks) * 90)), label);
       return res;
     });
 
-  onProgress?.(8, 'Gitar ve karakter modelleri indiriliyor...');
+  onProgress?.(8, 'Sahne ve gitar hazırlanıyor...');
 
   const [
     leadGltf,
@@ -458,36 +449,30 @@ export async function loadPrimaryStageAssets(
     arenaConcretePBR,
     envTexture,
   ] = await Promise.all([
-    track(loadGltf(`${BASE}models/lead_guitarist.glb`), 'Gitarist hazırlanıyor...'),
-    track(loadGltf(`${BASE}models/animations.glb`), 'Hareket verileri hazırlanıyor...'),
-    track(getGuitar(initialGuitarId), 'Seçilen gitar kalibre ediliyor...'),
-    track(loadGltf(`${BASE}models/amp_cab.glb`), 'Tweed amfiler yükleniyor...'),
-    track(loadGltf(`${BASE}models/flood_lights.glb`), 'Sahne aydınlatmaları kuruluyor...'),
-    track(loadPbrSet('stage_wood', 6, 4), 'Ahşap sahne zemini yükleniyor...'),
-    track(loadPbrSet('arena_concrete', 14, 14), 'Beton zemin yükleniyor...'),
-    track(rgbeLoader.loadAsync(`${BASE}env/music_hall_1k.hdr`), 'Konser salonu ışığı işleniyor...'),
+    track(loadGltf(`${BASE}models/lead_guitarist.glb`), 'Gitarist yükleniyor...'),
+    track(loadGltf(`${BASE}models/animations.glb`), 'Hareketler yükleniyor...'),
+    track(getGuitar(initialGuitarId), 'Gitar kalibre ediliyor...'),
+    track(loadGltf(`${BASE}models/amp_cab.glb`), 'Amfiler yükleniyor...'),
+    track(loadGltf(`${BASE}models/stage_floodlight.glb`), 'Işıklar kuruluyor...'),
+    track(loadPbrSet('stage_wood', 6, 4), 'Sahne zemini yükleniyor...'),
+    track(loadPbrSet('arena_concrete', 14, 14), 'Salon zemini yükleniyor...'),
+    track(getVenueEnv(initialVenueId), 'Mekan aydınlatması işleniyor...'),
   ]);
 
-  onProgress?.(94, 'Karakter iskeleti ayarlanıyor...');
+  onProgress?.(95, 'Karakter iskeleti ayarlanıyor...');
   configureHumanMaterials(leadGltf.scene, true);
 
   const findClip = (name: string): THREE.AnimationClip =>
     animGltf.animations.find((c) => c.name === name) ?? animGltf.animations[0];
 
-  const idleSrc = findClip('idle');
-  const walkSrc = findClip('walk');
-  const runSrc = findClip('run');
-  const agreeSrc = findClip('agree');
-
   const leadOffsets = computeRestOffsets(leadGltf.scene, animGltf.scene);
   const leadClips: HumanClips = {
-    idle: retargetClipToHuman(leadGltf.scene, leadOffsets, animGltf.scene, idleSrc, 15),
-    walk: retargetClipToHuman(leadGltf.scene, leadOffsets, animGltf.scene, walkSrc, 18),
-    run: retargetClipToHuman(leadGltf.scene, leadOffsets, animGltf.scene, runSrc, 18),
-    agree: retargetClipToHuman(leadGltf.scene, leadOffsets, animGltf.scene, agreeSrc, 15),
+    idle: retargetClipToHuman(leadGltf.scene, leadOffsets, animGltf.scene, findClip('idle'), 12),
+    walk: retargetClipToHuman(leadGltf.scene, leadOffsets, animGltf.scene, findClip('walk'), 15),
+    run: retargetClipToHuman(leadGltf.scene, leadOffsets, animGltf.scene, findClip('run'), 15),
+    agree: retargetClipToHuman(leadGltf.scene, leadOffsets, animGltf.scene, findClip('agree'), 12),
   };
 
-  // Pre-configure amp_cab & flood_lights shadows cleanly
   for (const propRoot of [ampGltf.scene, floodGltf.scene]) {
     propRoot.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -498,10 +483,8 @@ export async function loadPrimaryStageAssets(
     });
   }
 
-  // Keep anim source cached on userData for Tier-2 retargeting
   animGltf.scene.userData.__animations = animGltf.animations;
   leadGltf.scene.userData.__animSource = animGltf.scene;
-  leadGltf.scene.userData.__leadClips = leadClips;
 
   onProgress?.(100, 'Hazır');
 
@@ -509,18 +492,20 @@ export async function loadPrimaryStageAssets(
     leadTemplate: leadGltf.scene,
     leadClips,
     initialGuitar,
+    initialVenueId,
     ampCab: ampGltf.scene,
-    floodLight: floodGltf.scene,
+    stageFloodlight: floodGltf.scene,
     stageWoodPBR,
     arenaConcretePBR,
     envTexture,
     getGuitar,
+    getVenueEnv,
   };
 }
 
 /**
- * Loads bassist, drummer, bass guitar, and realistic crowd templates asynchronously
- * without blocking initial entry onto the stage.
+ * Streams bassist, drummer, bass guitar, and ultra-fast simplified crowd models (~1.4 MB total)
+ * in the background without slowing down stage entry.
  */
 export async function loadSecondaryStageAssets(primary: StageAssets): Promise<SecondaryStageAssets> {
   const animSource = primary.leadTemplate.userData.__animSource as THREE.Group;
@@ -528,28 +513,40 @@ export async function loadSecondaryStageAssets(primary: StageAssets): Promise<Se
   const findClip = (name: string): THREE.AnimationClip =>
     animList.find((c) => c.name === name) ?? animList[0];
 
-  const [bassistGltf, drummerGltf, bassGltf] = await Promise.all([
-    loadGltf(`${BASE}models/band_bassist.glb`),
-    loadGltf(`${BASE}models/band_drummer.glb`),
-    loadGltf(`${BASE}models/guitar_bass.glb`),
-  ]);
+  const idleSrc = findClip('idle');
+  const agreeSrc = findClip('agree');
+
+  const [bassistGltf, drummerGltf, bassGltf, crowdLeadGltf, crowdWomanGltf, crowdCasualGltf] =
+    await Promise.all([
+      loadGltf(`${BASE}models/band_bassist.glb`),
+      loadGltf(`${BASE}models/band_drummer.glb`),
+      primary.getGuitar('bass'),
+      loadGltf(`${BASE}models/crowd_lead.glb`),
+      loadGltf(`${BASE}models/crowd_woman.glb`),
+      loadGltf(`${BASE}models/crowd_casual.glb`),
+    ]);
 
   configureHumanMaterials(bassistGltf.scene, true);
   configureHumanMaterials(drummerGltf.scene, false);
+  configureHumanMaterials(crowdLeadGltf.scene, false);
+  configureHumanMaterials(crowdWomanGltf.scene, false);
+  configureHumanMaterials(crowdCasualGltf.scene, false);
 
   const bOffsets = computeRestOffsets(bassistGltf.scene, animSource);
-  const bassistClip = retargetClipToHuman(bassistGltf.scene, bOffsets, animSource, findClip('idle'), 14);
+  const bassistClip = retargetClipToHuman(bassistGltf.scene, bOffsets, animSource, idleSrc, 12);
 
   const dOffsets = computeRestOffsets(drummerGltf.scene, animSource);
-  const drummerClip = retargetClipToHuman(drummerGltf.scene, dOffsets, animSource, findClip('agree'), 14);
+  const drummerClip = retargetClipToHuman(drummerGltf.scene, dOffsets, animSource, agreeSrc, 12);
+
+  const cLeadOff = computeRestOffsets(crowdLeadGltf.scene, animSource);
+  const cWomanOff = computeRestOffsets(crowdWomanGltf.scene, animSource);
+  const cCasualOff = computeRestOffsets(crowdCasualGltf.scene, animSource);
 
   const crowdTemplates = [
-    { template: primary.leadTemplate, clip: primary.leadClips.idle },
-    { template: bassistGltf.scene, clip: bassistClip },
-    { template: drummerGltf.scene, clip: retargetClipToHuman(drummerGltf.scene, dOffsets, animSource, findClip('idle'), 14) },
+    { template: crowdLeadGltf.scene, clip: retargetClipToHuman(crowdLeadGltf.scene, cLeadOff, animSource, idleSrc, 10) },
+    { template: crowdWomanGltf.scene, clip: retargetClipToHuman(crowdWomanGltf.scene, cWomanOff, animSource, idleSrc, 10) },
+    { template: crowdCasualGltf.scene, clip: retargetClipToHuman(crowdCasualGltf.scene, cCasualOff, animSource, idleSrc, 10) },
   ];
-
-  const bassGuitar = normalizeGuitar('sunburst', bassGltf.scene, 1.12, 'upright');
 
   return {
     bassistTemplate: bassistGltf.scene,
@@ -557,6 +554,6 @@ export async function loadSecondaryStageAssets(primary: StageAssets): Promise<Se
     drummerTemplate: drummerGltf.scene,
     drummerClip,
     crowdTemplates,
-    bassGuitar,
+    bassGuitar: bassGltf,
   };
 }

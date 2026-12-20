@@ -27,6 +27,7 @@ export class AudioEngine {
 
   private tuning: TuningKey = 'standard';
   private palmMute = false;
+  private pitchOffset = 0;
   private ampParams: AmpParams = {
     gain: AMP_PRESETS.crunch.gain,
     tone: AMP_PRESETS.crunch.tone,
@@ -54,6 +55,10 @@ export class AudioEngine {
 
   public setTuning(tuning: TuningKey): void {
     this.tuning = tuning;
+  }
+
+  public setPitchOffset(semitones: number): void {
+    this.pitchOffset = Math.round(semitones);
   }
 
   public setPalmMute(palmMute: boolean): void {
@@ -180,7 +185,7 @@ export class AudioEngine {
     if (!this.isReady || !this.ctx || !this.effectsRack || fret < 0) return;
 
     const now = scheduleTime !== null ? scheduleTime : this.ctx.currentTime;
-    const midiNote = TUNINGS[this.tuning][stringIdx] + fret;
+    const midiNote = TUNINGS[this.tuning][stringIdx] + fret + this.pitchOffset;
     const pm = customPalmMute !== null ? customPalmMute : this.palmMute;
     const buffer = this.getPluckedBuffer(midiNote, pm, this.ampParams.isAcoustic);
 
