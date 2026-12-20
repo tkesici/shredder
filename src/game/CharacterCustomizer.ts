@@ -180,26 +180,24 @@ function analyzeHeadFit(root: THREE.Object3D, headBone: THREE.Object3D): HeadFit
     }
   });
 
-  const cuffY = eyeY + 0.022;
+  const cuffY = eyeY + 0.036;
   const crownCenterZ = (crownFrontZ + crownBackZ) * 0.5;
-  const halfDepthZ = (crownFrontZ - crownBackZ) * 0.5;
+  let rx = Math.max(0.098, skullHalfW + 0.008);
+  let rz = Math.max(0.114, (crownFrontZ - crownBackZ) * 0.5 + 0.01);
+  let domeH = Math.max(0.102, crownMaxY - cuffY + 0.012);
 
-  let rx = Math.max(0.104, skullHalfW + 0.014);
-  let rz = Math.max(0.122, halfDepthZ + 0.016);
-  let domeH = Math.max(0.118, crownMaxY - cuffY + 0.02);
-
-  // Guarantee zero skull/scalp protrusion anywhere around the tilted (-0.14 rad) knit/cap shell
-  const qTilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.14);
+  // Fit sleek knit beanie / cap snugly over upper skull without ballooning into a giant helmet
+  const qTilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.16);
   const localP = new THREE.Vector3();
-  let worstNorm = 0.91;
+  let worstNorm = 0.96;
   for (const p of upperVerts) {
     localP.set(p.x, p.y - cuffY, p.z - crownCenterZ).applyQuaternion(qTilt);
-    if (localP.y < 0.015) continue;
+    if (localP.y < 0.02) continue;
     const n = Math.hypot(localP.x / rx, localP.y / domeH, localP.z / rz);
     if (n > worstNorm) worstNorm = n;
   }
-  if (worstNorm > 0.91) {
-    const k = worstNorm / 0.91;
+  if (worstNorm > 0.96) {
+    const k = Math.min(1.12, worstNorm / 0.96);
     rx *= k;
     rz *= k;
     domeH *= k;
@@ -265,18 +263,19 @@ function createBeanieMesh(accentHex: number, fit: HeadFit): THREE.Group {
     metalness: 0.02,
   });
 
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.58), knitMat);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), knitMat);
   dome.scale.set(fit.rx, fit.domeH, fit.rz);
-  dome.rotation.x = -0.14;
+  dome.rotation.x = -0.16;
   dome.castShadow = true;
 
-  const cuff = new THREE.Mesh(new THREE.TorusGeometry(1, 0.18, 10, 26), knitMat);
-  cuff.rotation.x = Math.PI / 2 - 0.14;
-  cuff.scale.set(fit.rx * 0.99, fit.rz * 0.99, 0.115);
-  cuff.position.set(0, 0.004, 0);
-  cuff.castShadow = true;
+  // Slim flat ribbed knit fold hugging brow cleanly without colliding into shades
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(1.01, 1.03, 0.028, 28, 1, false), knitMat);
+  band.scale.set(fit.rx, 1, fit.rz);
+  band.rotation.x = -0.16;
+  band.position.set(0, 0.008, 0);
+  band.castShadow = true;
 
-  grp.add(dome, cuff);
+  grp.add(dome, band);
   return grp;
 }
 
@@ -290,14 +289,14 @@ function createCapMesh(accentHex: number, fit: HeadFit): THREE.Group {
     metalness: 0.03,
   });
 
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.54), fabricMat);
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), fabricMat);
   shell.scale.set(fit.rx, fit.domeH * 0.92, fit.rz);
-  shell.rotation.x = -0.1;
+  shell.rotation.x = -0.12;
   shell.castShadow = true;
 
-  const brim = new THREE.Mesh(new THREE.CylinderGeometry(fit.rx * 0.95, fit.rx * 1.0, 0.009, 18, 1, false, -0.92, 1.84), fabricMat);
-  brim.position.set(0, 0.006, fit.rz * 0.68);
-  brim.rotation.x = 0.08;
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(fit.rx * 0.94, fit.rx * 0.98, 0.006, 20, 1, false, -0.92, 1.84), fabricMat);
+  brim.position.set(0, 0.004, fit.rz * 0.72);
+  brim.rotation.x = 0.06;
   brim.scale.set(1.0, 1.0, 1.18);
   brim.castShadow = true;
 
@@ -308,10 +307,10 @@ function createCapMesh(accentHex: number, fit: HeadFit): THREE.Group {
 function createShadesMesh(fit: HeadFit): THREE.Group {
   const grp = new THREE.Group();
   grp.name = 'CustomShadesAttachment';
-  const widthScale = THREE.MathUtils.clamp((fit.rx - 0.013) / 0.092, 0.96, 1.14);
+  const widthScale = THREE.MathUtils.clamp((fit.rx - 0.008) / 0.092, 0.96, 1.1);
   grp.scale.set(widthScale, 1, 1);
 
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.24, metalness: 0.6 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.24, metalness: 0.65 });
   const lensMat = new THREE.MeshPhysicalMaterial({
     color: 0x050507,
     roughness: 0.08,
@@ -320,17 +319,17 @@ function createShadesMesh(fit: HeadFit): THREE.Group {
     clearcoatRoughness: 0.05,
   });
 
-  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.006, 0.006), frameMat);
-  const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.128, 0.005, 0.006), frameMat);
-  topBar.position.set(0, 0.014, 0);
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.004, 0.005), frameMat);
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.124, 0.004, 0.005), frameMat);
+  topBar.position.set(0, 0.011, 0);
 
-  for (const sx of [-0.033, 0.033]) {
-    const rim = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.031, 0.005), frameMat);
-    rim.position.set(sx, -0.001, 0);
-    const lens = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.024, 0.006), lensMat);
-    lens.position.set(sx, -0.001, 0.001);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.006, 0.11), frameMat);
-    arm.position.set(sx * 1.9, 0.006, -0.052);
+  for (const sx of [-0.032, 0.032]) {
+    const rim = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.023, 0.004), frameMat);
+    rim.position.set(sx, 0, 0);
+    const lens = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.018, 0.005), lensMat);
+    lens.position.set(sx, 0, 0.001);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.004, 0.105), frameMat);
+    arm.position.set(sx * 1.9, 0.004, -0.05);
     grp.add(rim, lens, arm);
   }
   grp.add(bridge, topBar);
@@ -358,8 +357,9 @@ export function applyCharacterAppearance(
 
     const tag = `${mat.name} ${mesh.name}`.toLowerCase();
 
-    // Hide standalone separate hair/ponytail meshes whenever covered by beanie/cap/spiky
-    if (!options.skipHeadAccessories && /(hair|ponytail)/i.test(tag) && !/(eyebrow|eyelash|head|body)/i.test(tag)) {
+    // Keep ponytail/scalp base on Maya visible under hats/beanies so sides/nape stay covered naturally;
+    // hide wide bulky Avaturn hair on Chloe/Devon whenever covered by beanie/cap/spiky
+    if (!options.skipHeadAccessories && /hair/i.test(tag) && !/(eyebrow|eyelash|head|body|ponytail)/i.test(tag)) {
       mesh.visible = style.headwear === 'none';
     }
 

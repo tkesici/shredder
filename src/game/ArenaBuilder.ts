@@ -242,24 +242,25 @@ export function buildConcertArena(
     }
   }
 
-  // Coiled XLR Cables
+  // Coiled XLR Cables wired cleanly between Mic Stand -> Pedalboard -> Amps
   const cableMat = new THREE.MeshStandardMaterial({ color: 0x0b0b0d, roughness: 0.56, metalness: 0.08 });
   for (const pts of [
     [
       new THREE.Vector3(0, stageY + 0.014, 3.6),
-      new THREE.Vector3(-0.7, stageY + 0.014, 2.1),
-      new THREE.Vector3(-1.3, stageY + 0.014, 0.45),
-      new THREE.Vector3(-2.3, stageY + 0.014, -0.75),
+      new THREE.Vector3(-0.35, stageY + 0.014, 3.35),
+      new THREE.Vector3(-0.1, stageY + 0.014, 2.95),
     ],
     [
-      new THREE.Vector3(-4.7, stageY + 0.014, -0.75),
-      new THREE.Vector3(-5.9, stageY + 0.014, -1.2),
-      new THREE.Vector3(-6.8, stageY + 0.014, -2.0),
+      new THREE.Vector3(-1.02, stageY + 0.014, 2.86),
+      new THREE.Vector3(-2.6, stageY + 0.014, 1.4),
+      new THREE.Vector3(-3.8, stageY + 0.014, -0.9),
+      new THREE.Vector3(-4.8, stageY + 0.014, -2.75),
     ],
     [
-      new THREE.Vector3(4.7, stageY + 0.014, -0.75),
-      new THREE.Vector3(5.9, stageY + 0.014, -1.2),
-      new THREE.Vector3(6.8, stageY + 0.014, -2.0),
+      new THREE.Vector3(1.02, stageY + 0.014, 2.86),
+      new THREE.Vector3(2.6, stageY + 0.014, 1.4),
+      new THREE.Vector3(3.8, stageY + 0.014, -0.9),
+      new THREE.Vector3(4.8, stageY + 0.014, -2.75),
     ],
   ]) {
     const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 22, 0.014, 7, false), cableMat);
@@ -418,18 +419,21 @@ export function buildConcertArena(
     spotLights.push(light);
   }
 
-  // 6. Pedalboard
-  const board = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.045, 0.72), darkSteelMat);
-  board.position.set(0, stageY + 0.022, -0.75);
+  // 6. Realistic Boutique Stompbox Pedalboard right in front of center guitarist
+  const boardZ = 2.92;
+  const board = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.04, 0.44), darkSteelMat);
+  board.position.set(0, stageY + 0.022, boardZ);
+  board.rotation.x = 0.08;
   board.receiveShadow = true;
+  board.castShadow = true;
   venueRoot.add(board);
 
   const presets: Array<{ key: PresetKey; x: number }> = [
-    { key: 'clean', x: -4.4 },
-    { key: 'acoustic', x: -2.2 },
+    { key: 'clean', x: -0.78 },
+    { key: 'acoustic', x: -0.39 },
     { key: 'crunch', x: 0 },
-    { key: 'metal', x: 2.2 },
-    { key: 'lead', x: 4.4 },
+    { key: 'metal', x: 0.39 },
+    { key: 'lead', x: 0.78 },
   ];
 
   const pedalPads: Array<{ preset: PresetKey; x: number; z: number; led: THREE.Mesh }> = [];
@@ -439,19 +443,20 @@ export function buildConcertArena(
     const p = AMP_PRESETS[item.key];
     const col = new THREE.Color(p.color);
     const chassis = new THREE.Mesh(
-      new THREE.BoxGeometry(0.46, 0.055, 0.34),
+      new THREE.BoxGeometry(0.24, 0.048, 0.28),
       new THREE.MeshStandardMaterial({ color: 0x1e2024, metalness: 0.65, roughness: 0.38 })
     );
-    chassis.position.set(item.x, stageY + 0.055, -0.75);
-    const footswitch = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.025, 12), chromeMat);
-    footswitch.position.set(item.x, stageY + 0.095, -0.66);
+    chassis.position.set(item.x, stageY + 0.055, boardZ);
+    chassis.castShadow = true;
+    const footswitch = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.022, 12), chromeMat);
+    footswitch.position.set(item.x, stageY + 0.088, boardZ + 0.07);
     const led = new THREE.Mesh(
-      new THREE.SphereGeometry(0.014, 8, 8),
-      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.6 })
+      new THREE.SphereGeometry(0.012, 8, 8),
+      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.8 })
     );
-    led.position.set(item.x, stageY + 0.09, -0.75);
+    led.position.set(item.x, stageY + 0.084, boardZ - 0.04);
     venueRoot.add(chassis, footswitch, led);
-    pedalPads.push({ preset: item.key, x: item.x, z: -0.75, led });
+    pedalPads.push({ preset: item.key, x: item.x, z: boardZ, led });
   }
 
   return {

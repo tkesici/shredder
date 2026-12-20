@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { getLeatherStrapTextures } from './StageTextures';
 
-const SEGMENTS = 36;
+const SEGMENTS = 40;
 
 export interface TorsoFit {
   sp1FrontOffset: number;
@@ -19,13 +19,13 @@ const DEFAULT_TORSO_FIT: TorsoFit = {
   sp2FrontOffset: 0.112,
   sp2BackOffset: -0.138,
   halfWidth: 0.165,
-  shoulderCrestOffsetY: 0.055,
-  shoulderFrontOffsetZ: 0.075,
+  shoulderCrestOffsetY: 0.036,
+  shoulderFrontOffsetZ: 0.072,
 };
 
 /**
  * Samples torso cross-section vertices from a loaded human character mesh so
- * strap wrap and guitar body distance conform tightly to that exact rig.
+ * strap wrap and guitar body distance conform flush to that exact rig.
  */
 export function measureTorsoFit(model: THREE.Object3D): TorsoFit {
   if (model.userData.__torsoFit) {
@@ -59,14 +59,16 @@ export function measureTorsoFit(model: THREE.Object3D): TorsoFit {
   let shTopY = -999;
   let shFrontZ = -999;
 
-  const shMidX = THREE.MathUtils.lerp(pLSh.x, pLArm.x, 0.55);
+  // Sample outer trapezius / collarbone slope away from neck side wall
+  const shMidX = THREE.MathUtils.lerp(pLSh.x, pLArm.x, 0.58);
+  const shMidZ = THREE.MathUtils.lerp(pLSh.z, pLArm.z, 0.5);
   const v = new THREE.Vector3();
 
   model.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
     const tag = `${mesh.name} ${(mesh.material as THREE.Material)?.name || ''}`;
-    if (/(hair|teeth|tongue|eyeball|eyelash|shoe)/i.test(tag)) return;
+    if (/(hair|teeth|tongue|eyeball|eyelash|shoe|boot)/i.test(tag)) return;
     const posAttr = mesh.geometry?.attributes?.position;
     if (!posAttr) return;
 
@@ -90,30 +92,30 @@ export function measureTorsoFit(model: THREE.Object3D): TorsoFit {
         sp2FrontZ = Math.max(sp2FrontZ, v.z);
         sp2BackZ = Math.min(sp2BackZ, v.z);
       }
-      if (Math.abs(v.x - shMidX) < 0.04 && v.y > Math.min(pLSh.y, pLArm.y) - 0.02 && v.y < pLSh.y + 0.12) {
+      if (Math.abs(v.x - shMidX) < 0.022 && Math.abs(v.z - shMidZ) < 0.045 && v.y > Math.min(pLSh.y, pLArm.y) && v.y < Math.max(pLSh.y, pLArm.y) + 0.06) {
         shTopY = Math.max(shTopY, v.y);
         shFrontZ = Math.max(shFrontZ, v.z);
       }
     }
   });
 
+  const shBaseY = Math.max(pLSh.y, pLArm.y);
   const fit: TorsoFit = {
-    sp1FrontOffset: sp1FrontZ > -900 ? THREE.MathUtils.clamp(sp1FrontZ - pSp1.z, 0.08, 0.18) : DEFAULT_TORSO_FIT.sp1FrontOffset,
+    sp1FrontOffset: sp1FrontZ > -900 ? THREE.MathUtils.clamp(sp1FrontZ - pSp1.z, 0.085, 0.18) : DEFAULT_TORSO_FIT.sp1FrontOffset,
     sp1BackOffset: sp1BackZ < 900 ? THREE.MathUtils.clamp(sp1BackZ - pSp1.z, -0.16, -0.055) : DEFAULT_TORSO_FIT.sp1BackOffset,
-    sp2FrontOffset: sp2FrontZ > -900 ? THREE.MathUtils.clamp(sp2FrontZ - pSp2.z, 0.08, 0.18) : DEFAULT_TORSO_FIT.sp2FrontOffset,
+    sp2FrontOffset: sp2FrontZ > -900 ? THREE.MathUtils.clamp(sp2FrontZ - pSp2.z, 0.085, 0.18) : DEFAULT_TORSO_FIT.sp2FrontOffset,
     sp2BackOffset: sp2BackZ < 900 ? THREE.MathUtils.clamp(sp2BackZ - pSp2.z, -0.16, -0.065) : DEFAULT_TORSO_FIT.sp2BackOffset,
     halfWidth: halfWidth > 0.05 ? THREE.MathUtils.clamp(halfWidth, 0.135, 0.21) : DEFAULT_TORSO_FIT.halfWidth,
-    shoulderCrestOffsetY: shTopY > -900 ? THREE.MathUtils.clamp(shTopY - Math.max(pLArm.y, pLSh.y), 0.042, 0.078) : DEFAULT_TORSO_FIT.shoulderCrestOffsetY,
-    shoulderFrontOffsetZ: shFrontZ > -900 ? THREE.MathUtils.clamp(shFrontZ - pLArm.z, 0.055, 0.115) : DEFAULT_TORSO_FIT.shoulderFrontOffsetZ,
+    shoulderCrestOffsetY: shTopY > -900 ? THREE.MathUtils.clamp(shTopY - shBaseY, 0.018, 0.034) : DEFAULT_TORSO_FIT.shoulderCrestOffsetY,
+    shoulderFrontOffsetZ: shFrontZ > -900 ? THREE.MathUtils.clamp(shFrontZ - pLArm.z, 0.048, 0.088) : DEFAULT_TORSO_FIT.shoulderFrontOffsetZ,
   };
   model.userData.__torsoFit = fit;
   return fit;
 }
 
 /**
- * Dynamic stitched-leather guitar strap ribbon fitted live to the character's
- * measured elliptical torso contour and shoulder/hip bones so it never floats
- * behind the back or slices into the body/guitar mesh.
+ * Dynamic stitched-leather guitar strap ribbon hugging chest, shoulder crest, back,
+ * and right waist cleanly onto outer horn and bottom tail end-pins with zero gaps or slicing.
  */
 export class DynamicGuitarStrap {
   public readonly group = new THREE.Group();
@@ -126,7 +128,7 @@ export class DynamicGuitarStrap {
   private readonly tailPinAnchor = new THREE.Object3D();
 
   private readonly pts = Array.from({ length: 10 }, () => new THREE.Vector3());
-  private readonly curve = new THREE.CatmullRomCurve3(this.pts, false, 'centripetal', 0.4);
+  private readonly curve = new THREE.CatmullRomCurve3(this.pts, false, 'centripetal', 0.45);
 
   private readonly sp1 = new THREE.Vector3();
   private readonly sp2 = new THREE.Vector3();
@@ -149,9 +151,9 @@ export class DynamicGuitarStrap {
     const strapMat = new THREE.MeshStandardMaterial({
       map: maps.map,
       normalMap: maps.normalMap,
-      normalScale: new THREE.Vector2(1.15, 1.15),
+      normalScale: new THREE.Vector2(1.25, 1.25),
       roughnessMap: maps.roughnessMap,
-      roughness: 0.72,
+      roughness: 0.68,
       metalness: 0.05,
       side: THREE.DoubleSide,
     });
@@ -161,7 +163,7 @@ export class DynamicGuitarStrap {
       metalness: 0.92,
       roughness: 0.16,
     });
-    const pinGeo = new THREE.CylinderGeometry(0.01, 0.008, 0.015, 12);
+    const pinGeo = new THREE.CylinderGeometry(0.011, 0.009, 0.016, 12);
     this.upperPinMesh = new THREE.Mesh(pinGeo, chromePinMat);
     this.tailPinMesh = new THREE.Mesh(pinGeo, chromePinMat);
     this.group.add(this.upperPinMesh, this.tailPinMesh);
@@ -201,8 +203,8 @@ export class DynamicGuitarStrap {
   }
 
   public setGuitarDimensions(length: number, upperBoutY: number): void {
-    this.upperPinAnchor.position.set(length * 0.075, upperBoutY * 0.9, 0.003);
-    this.tailPinAnchor.position.set(-length * 0.465, -0.015, 0.003);
+    this.upperPinAnchor.position.set(length * 0.06, upperBoutY * 0.94, 0.006);
+    this.tailPinAnchor.position.set(-length * 0.492, -0.01, 0.0);
   }
 
   public update(characterRoot: THREE.Object3D, model: THREE.Object3D): void {
@@ -233,7 +235,7 @@ export class DynamicGuitarStrap {
     this.upperPinMesh.position.copy(this.pUp);
     this.tailPinMesh.position.copy(this.pTail);
 
-    const shoulderMidX = THREE.MathUtils.lerp(this.lSh.x, this.lArm.x, 0.52);
+    const shoulderMidX = THREE.MathUtils.lerp(this.lSh.x, this.lArm.x, 0.44);
     const shBaseY = Math.max(this.lSh.y, this.lArm.y);
     const shTopY = shBaseY + fit.shoulderCrestOffsetY;
 
@@ -241,29 +243,27 @@ export class DynamicGuitarStrap {
     const chestBackZ = this.sp2.z + fit.sp2BackOffset;
     const waistBackZ = this.sp1.z + fit.sp1BackOffset;
 
-    // 10 anatomical control points hugging chest, shoulder crest, scapulae, and right hip -> tail button
     this.pts[0].copy(this.pUp);
     this.pts[1].set(
-      THREE.MathUtils.lerp(this.pUp.x, shoulderMidX * 0.9, 0.5),
-      THREE.MathUtils.lerp(this.pUp.y, shTopY, 0.52),
-      Math.max(chestFrontZ + 0.008, this.pUp.z * 0.45 + chestFrontZ * 0.55)
+      THREE.MathUtils.lerp(this.pUp.x, shoulderMidX * 0.9, 0.45),
+      THREE.MathUtils.lerp(this.pUp.y, shTopY - 0.012, 0.48),
+      Math.max(chestFrontZ + 0.018, THREE.MathUtils.lerp(this.pUp.z, chestFrontZ + 0.016, 0.5))
     );
-    this.pts[2].set(shoulderMidX * 0.93, shTopY - 0.004, this.lArm.z + fit.shoulderFrontOffsetZ);
-    this.pts[3].set(shoulderMidX * 0.95, shTopY + 0.007, (this.lArm.z + this.sp2.z) * 0.5);
-    this.pts[4].set(shoulderMidX * 0.9, shTopY - 0.015, chestBackZ - 0.007);
-    this.pts[5].set(this.sp2.x + 0.025, this.sp2.y + 0.008, chestBackZ - 0.006);
-    this.pts[6].set(this.rArm.x * 0.56, this.sp1.y - 0.035, waistBackZ - 0.006);
-    this.pts[7].set(
-      this.rArm.x * 0.88 - 0.015,
-      THREE.MathUtils.lerp(this.hips.y, this.pTail.y, 0.45),
-      THREE.MathUtils.lerp(this.sp1.z, this.pTail.z, 0.65)
-    );
-    // Cleanly curve outside & behind tail button so strap never cuts into guitar back
-    this.pts[8].set(this.pTail.x - 0.026, this.pTail.y - 0.002, this.pTail.z - 0.016);
+    this.pts[2].set(shoulderMidX * 0.94, shTopY - 0.005, Math.max(chestFrontZ - 0.01, this.lArm.z + 0.11));
+    this.pts[3].set(shoulderMidX * 0.95, shTopY + 0.002, THREE.MathUtils.lerp(this.lArm.z + 0.03, this.sp2.z, 0.35));
+    this.pts[4].set(shoulderMidX * 0.92, shTopY - 0.014, chestBackZ - 0.004);
+    this.pts[5].set(this.sp2.x + 0.025, this.sp2.y + 0.004, chestBackZ - 0.003);
+    this.pts[6].set(this.rArm.x * 0.62, this.sp1.y - 0.04, waistBackZ + 0.006);
+    this.pts[7].set(-fit.halfWidth - 0.004, this.hips.y + 0.06, this.sp1.z - 0.025);
+    this.pts[8].set(this.pTail.x - 0.024, this.pTail.y - 0.03, this.pTail.z - 0.008);
     this.pts[9].copy(this.pTail);
 
     const arr = this.posAttr.array as Float32Array;
     const halfWidth = 0.022;
+    const smoothstep = (a: number, b: number, x: number): number => {
+      const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
 
     for (let i = 0; i <= SEGMENTS; i++) {
       const u = i / SEGMENTS;
@@ -276,14 +276,12 @@ export class DynamicGuitarStrap {
 
       const dx = this.tmpPt.x - spineX;
       const dz = this.tmpPt.z - spineZ;
-      const rx = fit.halfWidth + 0.005;
-      const rz =
-        (dz >= 0
-          ? THREE.MathUtils.lerp(fit.sp1FrontOffset, fit.sp2FrontOffset, hFrac)
-          : Math.abs(THREE.MathUtils.lerp(fit.sp1BackOffset, fit.sp2BackOffset, hFrac))) + 0.006;
+      const rx = fit.halfWidth + 0.006;
+      const rzFront = THREE.MathUtils.lerp(fit.sp1FrontOffset, fit.sp2FrontOffset, hFrac) + 0.015;
+      const rzBack = Math.abs(THREE.MathUtils.lerp(fit.sp1BackOffset, fit.sp2BackOffset, hFrac)) + 0.006;
+      const rz = dz >= 0 ? rzFront : rzBack;
 
-      // Clamp middle torso band (excluding pUp/pTail approaches) snugly around true elliptical ribcage
-      const inTorsoBand = u > 0.06 && u < 0.8 && this.tmpPt.y < shBaseY;
+      const inTorsoBand = u > 0.03 && u < 0.78 && this.tmpPt.y < shBaseY + 0.008;
       if (inTorsoBand) {
         const normSq = (dx * dx) / (rx * rx) + (dz * dz) / (rz * rz);
         if (normSq < 1.0 && normSq > 1e-5) {
@@ -293,8 +291,17 @@ export class DynamicGuitarStrap {
         }
       }
 
-      const upLift = u > 0.16 && u < 0.44 ? Math.sin(((u - 0.16) / 0.28) * Math.PI) * 1.15 : 0;
-      this.tmpOut.set((this.tmpPt.x - spineX) / (rx * rx), upLift * 6, (this.tmpPt.z - spineZ) / (rz * rz));
+      // C2-smooth continuous normal blend from chest -> shoulder crest -> back -> right hip
+      const wCrest = smoothstep(0.14, 0.28, u) * (1 - smoothstep(0.32, 0.48, u));
+      const wBack = smoothstep(0.32, 0.48, u) * (1 - smoothstep(0.68, 0.84, u));
+      const wHip = smoothstep(0.68, 0.84, u);
+      const wFront = Math.max(0, 1 - wCrest - wBack - wHip);
+
+      this.tmpOut.set(
+        wFront * 0.14 + wCrest * 0.12 - wBack * 0.06 - wHip * 0.82,
+        wFront * 0.22 + wCrest * 0.98 + wBack * 0.1 - wHip * 0.15,
+        wFront * 0.96 + wCrest * 0.06 - wBack * 0.99 + wHip * 0.54
+      );
       if (this.tmpOut.lengthSq() < 1e-5) this.tmpOut.set(0, 1, 0);
       this.tmpOut.normalize();
 

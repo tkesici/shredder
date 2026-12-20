@@ -300,7 +300,161 @@ export function normalizeGuitar(
   };
 }
 
+function stripCoveredMakeHumanGeometry(root: THREE.Group): void {
+  const bodyMesh = root.getObjectByName('Human') as THREE.SkinnedMesh | undefined;
+  const suitMesh = root.getObjectByName('Humanfemale_casualsuit01') as THREE.SkinnedMesh | undefined;
+  if (!bodyMesh?.isSkinnedMesh || !suitMesh?.isSkinnedMesh) return;
+
+  const v = new THREE.Vector3();
+  const coveredBones = new Set<string>([
+    'Hips',
+    'Spine',
+    'Spine1',
+    'Spine2',
+    'LeftShoulder',
+    'RightShoulder',
+    'LeftUpLeg',
+    'RightUpLeg',
+    'LeftLeg',
+    'RightLeg',
+    'LeftFoot',
+    'RightFoot',
+    'LeftToeBase',
+    'RightToeBase',
+  ]);
+
+  if (bodyMesh.skeleton && bodyMesh.geometry.index) {
+    const coverIdx = new Set<number>();
+    bodyMesh.skeleton.bones.forEach((b, idx) => {
+      if (coveredBones.has(b.name)) coverIdx.add(idx);
+    });
+
+    const geo = bodyMesh.geometry.clone();
+    const idxAttr = geo.index!;
+    const skinIdx = geo.attributes.skinIndex;
+    const skinWt = geo.attributes.skinWeight;
+    const vertHidden = new Uint8Array(geo.attributes.position.count);
+
+    for (let i = 0; i < vertHidden.length; i++) {
+      let cw = 0;
+      for (let k = 0; k < 4; k++) {
+        const b = k === 0 ? skinIdx.getX(i) : k === 1 ? skinIdx.getY(i) : k === 2 ? skinIdx.getZ(i) : skinIdx.getW(i);
+        const w = k === 0 ? skinWt.getX(i) : k === 1 ? skinWt.getY(i) : k === 2 ? skinWt.getZ(i) : skinWt.getW(i);
+        if (coverIdx.has(Math.round(b))) cw += w;
+      }
+      bodyMesh.getVertexPosition(i, v).applyMatrix4(bodyMesh.matrixWorld);
+      const nearOpenCollar = Math.abs(v.x) < 0.11 && v.y > 1.35;
+      const inSleeveCrease = v.y > 1.24 && v.y < 1.46 && Math.abs(v.x) < 0.285 && Math.abs(v.x) > 0.115;
+      const inFootZone = v.y < 0.125;
+      if (!nearOpenCollar && (cw >= 0.58 || inSleeveCrease || inFootZone)) {
+        vertHidden[i] = 1;
+      }
+    }
+
+    const kept: number[] = [];
+    for (let i = 0; i < idxAttr.count; i += 3) {
+      const a = idxAttr.getX(i);
+      const b = idxAttr.getX(i + 1);
+      const c = idxAttr.getX(i + 2);
+      const hideCount = vertHidden[a] + vertHidden[b] + vertHidden[c];
+      if (hideCount < 2) {
+        kept.push(a, b, c);
+      }
+    }
+    geo.setIndex(kept);
+    bodyMesh.geometry = geo;
+  }
+
+  // Also strip open-toed flip-flop triangles below jean cuff (y < 0.072) so stage boots cleanly replace sandals
+  if (suitMesh.geometry.index) {
+    const sGeo = suitMesh.geometry.clone();
+    const sIdx = sGeo.index!;
+    const footVert = new Uint8Array(sGeo.attributes.position.count);
+    for (let i = 0; i < footVert.length; i++) {
+      suitMesh.getVertexPosition(i, v).applyMatrix4(suitMesh.matrixWorld);
+      if (v.y < 0.072) footVert[i] = 1;
+    }
+    const keptSuit: number[] = [];
+    for (let i = 0; i < sIdx.count; i += 3) {
+      const a = sIdx.getX(i);
+      const b = sIdx.getX(i + 1);
+      const c = sIdx.getX(i + 2);
+      if (!(footVert[a] && footVert[b] && footVert[c])) {
+        keptSuit.push(a, b, c);
+      }
+    }
+    sGeo.setIndex(keptSuit);
+    suitMesh.geometry = sGeo;
+  }
+}
+
+function attachStageFootwearIfBarefoot(root: THREE.Group): void {
+  let hasShoes = false;
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (m.isMesh && /shoe|boot/i.test(m.name)) hasShoes = true;
+  });
+  if (hasShoes) return;
+
+  root.updateMatrixWorld(true);
+  stripCoveredMakeHumanGeometry(root);
+
+  const leatherMat = new THREE.MeshStandardMaterial({ color: 0x161619, roughness: 0.54, metalness: 0.1 });
+  const soleMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.9, metalness: 0.05 });
+
+  for (const side of ['Left', 'Right'] as const) {
+    const foot = root.getObjectByName(`${side}Foot`);
+    const toe = root.getObjectByName(`${side}ToeBase`);
+    if (!foot) continue;
+
+    const existing = foot.getObjectByName(`CustomStageBoot_${side}`);
+    if (existing) foot.remove(existing);
+
+    const boot = new THREE.Group();
+    boot.name = `CustomStageBoot_${side}`;
+
+    const invFoot = new THREE.Matrix4().copy(foot.matrixWorld).invert();
+    const toeLocal = new THREE.Vector3(0, 0.12, 0.02);
+    if (toe) {
+      toe.getWorldPosition(toeLocal).applyMatrix4(invFoot);
+    }
+
+    // Align boot local axes strictly with foot world orientation (Forward along +Z, Up along +Y relative to ground)
+    const fWorldQ = new THREE.Quaternion();
+    foot.getWorldQuaternion(fWorldQ);
+    const invFQ = fWorldQ.clone().invert();
+    boot.quaternion.copy(invFQ);
+
+    const dir = new THREE.Vector3(toeLocal.x, 0, toeLocal.z).normalize();
+    const yawQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1));
+    void dir;
+    void yawQ;
+
+    // Grounded leather ankle boot wrapping heel (-0.055) -> toe tip (+0.205) and ankle shaft up into jeans cuff (+0.07)
+    const bootUpper = new THREE.Mesh(new THREE.BoxGeometry(0.102, 0.068, 0.245), leatherMat);
+    bootUpper.position.set(0, -0.022, 0.072);
+    bootUpper.castShadow = true;
+
+    const toeCap = new THREE.Mesh(new THREE.SphereGeometry(0.051, 14, 10), leatherMat);
+    toeCap.scale.set(1.0, 0.65, 1.35);
+    toeCap.position.set(0, -0.03, 0.175);
+    toeCap.castShadow = true;
+
+    const ankleShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.05, 0.115, 14), leatherMat);
+    ankleShaft.position.set(0, 0.022, -0.004);
+    ankleShaft.castShadow = true;
+
+    const rubberSole = new THREE.Mesh(new THREE.BoxGeometry(0.108, 0.024, 0.265), soleMat);
+    rubberSole.position.set(0, -0.06, 0.075);
+    rubberSole.castShadow = true;
+
+    boot.add(bootUpper, toeCap, ankleShaft, rubberSole);
+    foot.add(boot);
+  }
+}
+
 function configureHumanMaterials(root: THREE.Group, isHero: boolean): void {
+  attachStageFootwearIfBarefoot(root);
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
@@ -336,11 +490,11 @@ function configureHumanMaterials(root: THREE.Group, isHero: boolean): void {
       // Inflate layered MakeHuman clothing shell outward along skinned normal so body skin never clips through sleeves
       if (/casualsuit/i.test(lower) && !mat.userData.__suitLoftApplied) {
         mat.userData.__suitLoftApplied = true;
-        mat.customProgramCacheKey = () => 'suit-loft-v1';
+        mat.customProgramCacheKey = () => 'suit-loft-v2';
         mat.onBeforeCompile = (shader) => {
           shader.vertexShader = shader.vertexShader.replace(
             'mvPosition = modelViewMatrix * mvPosition;',
-            'mvPosition = modelViewMatrix * mvPosition;\nmvPosition.xyz += normalize(transformedNormal) * 0.0085;'
+            'mvPosition = modelViewMatrix * mvPosition;\nmvPosition.xyz += normalize(transformedNormal) * 0.014;'
           );
         };
       }
@@ -510,7 +664,7 @@ export async function loadPrimaryStageAssets(
   const [
     initialCharacter,
     animGltf,
-    initialGuitar,
+    allGuitars,
     ampGltf,
     floodGltf,
     stageWoodPBR,
@@ -519,13 +673,14 @@ export async function loadPrimaryStageAssets(
   ] = await Promise.all([
     track(getCharacter(initialCharId), 'Loading guitarist rig...'),
     track(animGltfPromise, 'Loading motion capture...'),
-    track(getGuitar(initialGuitarId), 'Calibrating guitar...'),
+    track(Promise.all(GUITAR_CATALOG.map((g) => getGuitar(g.id))), 'Loading guitar collection...'),
     track(loadGltf(`${BASE}models/amp_cab.glb`), 'Setting up amps...'),
     track(loadGltf(`${BASE}models/stage_floodlight.glb`), 'Rigging lighting...'),
     track(loadPbrSet('stage_wood', 6, 4), 'Surfacing stage deck...'),
     track(loadPbrSet('arena_concrete', 14, 14), 'Surfacing arena floor...'),
     track(getVenueEnv(initialVenueId), 'Compiling venue lighting...'),
   ]);
+  const initialGuitar = allGuitars.find((g) => g.id === initialGuitarId) ?? allGuitars[0];
 
   for (const propRoot of [ampGltf.scene, floodGltf.scene]) {
     propRoot.traverse((o) => {

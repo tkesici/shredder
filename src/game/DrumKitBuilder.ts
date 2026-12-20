@@ -25,13 +25,15 @@ function buildTripodStand(
   yBase: number,
   height: number,
   chromeMat: THREE.Material,
-  rubberMat: THREE.Material
+  rubberMat: THREE.Material,
+  footRadius = 0.21,
+  angleOffset = 0.45
 ): void {
   const stand = new THREE.Group();
   stand.position.set(x, yBase, z);
 
   const lowerTube = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, height * 0.65, 10), chromeMat);
-  lowerTube.position.y = height * 0.325 + 0.14;
+  lowerTube.position.y = height * 0.325 + 0.12;
   lowerTube.castShadow = true;
 
   const upperTube = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.012, height * 0.48, 10), chromeMat);
@@ -39,22 +41,22 @@ function buildTripodStand(
   upperTube.castShadow = true;
 
   const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.045, 10), rubberMat);
-  collar.position.y = height * 0.64 + 0.08;
+  collar.position.y = height * 0.64 + 0.07;
 
   stand.add(lowerTube, upperTube, collar);
 
-  // Splayed tripod legs grounded cleanly onto the drum riser
+  const legLen = Math.hypot(footRadius, 0.13);
   for (let i = 0; i < 3; i++) {
-    const ang = (i * Math.PI * 2) / 3 + 0.3;
+    const ang = (i * Math.PI * 2) / 3 + angleOffset;
     const dx = Math.cos(ang);
     const dz = Math.sin(ang);
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.42, 8), chromeMat);
-    leg.position.set(dx * 0.16, 0.14, dz * 0.16);
-    leg.lookAt(dx * 0.34, 0, dz * 0.34);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, legLen, 8), chromeMat);
+    leg.position.set(dx * footRadius * 0.5, 0.08, dz * footRadius * 0.5);
+    leg.lookAt(dx * footRadius, 0, dz * footRadius);
     leg.rotateX(Math.PI / 2);
 
-    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.025, 8), rubberMat);
-    foot.position.set(dx * 0.31, 0.012, dz * 0.31);
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.015, 0.022, 8), rubberMat);
+    foot.position.set(dx * footRadius, 0.011, dz * footRadius);
     stand.add(leg, foot);
   }
   group.add(stand);
@@ -117,15 +119,24 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): DrumKitTargets {
   // Drum Throne & Floor Pedals (Kick & Hi-Hat)
   buildDrumThrone(riserGroup, 0, -0.58, yBase, chromeMat, rubberMat);
 
+  // Realistic Drum Pedals (Kick + Hi-Hat) with heel plates, brushed aluminum footboards, & chrome towers
   for (const [px, pz, rotY] of [
-    [-0.08, -0.06, -0.08],
-    [0.42, -0.14, 0.22],
+    [-0.08, -0.08, -0.08],
+    [0.40, -0.16, 0.14],
   ] as const) {
-    const pedal = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.032, 0.24), chromeMat);
-    pedal.position.set(px, yBase + 0.025, pz);
-    pedal.rotation.set(-0.22, rotY, 0);
-    pedal.castShadow = true;
-    riserGroup.add(pedal);
+    const pg = new THREE.Group();
+    pg.position.set(px, yBase, pz);
+    pg.rotation.y = rotY;
+    const basePlate = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.012, 0.28), rubberMat);
+    basePlate.position.set(0, 0.006, 0);
+    const footboard = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.014, 0.24), chromeMat);
+    footboard.position.set(0, 0.036, 0.01);
+    footboard.rotation.x = -0.22;
+    footboard.castShadow = true;
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.16, 10), chromeMat);
+    tower.position.set(0.04, 0.08, 0.12);
+    pg.add(basePlate, footboard, tower);
+    riserGroup.add(pg);
   }
 
   const cymMaps = getCymbalTextures();
@@ -230,23 +241,59 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): DrumKitTargets {
 
   // Ergonomically spaced around seated drummer at (0, -0.58) facing +Z (+X=Left, -X=Right)
   addDrum(0.22, 0.65, -0.10, 0.185, 0.14, -0.06, chromeMat);
-  buildTripodStand(riserGroup, 0.22, -0.10, yBase, 0.56, chromeMat, rubberMat);
+  buildTripodStand(riserGroup, 0.22, -0.10, yBase, 0.56, chromeMat, rubberMat, 0.14, 0.45);
 
-  addDrum(0.18, 0.88, 0.16, 0.155, 0.19, -0.24, shellMat);
-  addDrum(-0.18, 0.87, 0.16, 0.17, 0.20, -0.24, shellMat);
-  const tomPost = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.34, 8), chromeMat);
-  tomPost.position.set(0, yBase + kickR * 2 + 0.14, 0.22);
-  riserGroup.add(tomPost);
+  // Connected double rack-tom mounting bracket & chrome L-arms (zero floating air gap!)
+  addDrum(0.18, 0.85, 0.15, 0.155, 0.19, -0.24, shellMat);
+  addDrum(-0.18, 0.84, 0.15, 0.17, 0.20, -0.24, shellMat);
+
+  const kickBracket = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.04, 0.09), chromeMat);
+  kickBracket.position.set(0, yBase + kickR * 2 + 0.015, 0.2);
+  const tomPost = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.22, 10), chromeMat);
+  tomPost.position.set(0, yBase + kickR * 2 + 0.085, 0.2);
+  const dualClamp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 0.055), chromeMat);
+  dualClamp.position.set(0, yBase + 0.88, 0.18);
+  riserGroup.add(kickBracket, tomPost, dualClamp);
+
+  for (const side of [-1, 1]) {
+    const lArm = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.18, 8), chromeMat);
+    lArm.rotation.z = Math.PI / 2;
+    lArm.position.set(side * 0.09, yBase + 0.87, 0.17);
+    const mountLug = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.05, 0.035), chromeMat);
+    mountLug.position.set(side * 0.04, yBase + 0.86, 0.16);
+    riserGroup.add(lArm, mountLug);
+  }
+
+  // Kick Drum Beater post hitting kick batter head from floor pedal (-0.08, -0.06)
+  const beaterStem = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.34, 8), chromeMat);
+  beaterStem.position.set(0, yBase + 0.24, -0.02);
+  const beaterHead = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 12), rubberMat);
+  beaterHead.rotation.x = Math.PI / 2;
+  beaterHead.position.set(0, yBase + 0.40, 0.0);
+  riserGroup.add(beaterStem, beaterHead);
 
   addDrum(-0.46, 0.52, -0.10, 0.23, 0.38, -0.04, shellMat);
   for (let l = 0; l < 3; l++) {
-    const a = (l / 3) * Math.PI * 2 + 0.4;
-    const fLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.54, 8), chromeMat);
-    fLeg.position.set(-0.46 + Math.cos(a) * 0.245, yBase + 0.27, -0.10 + Math.sin(a) * 0.245);
-    riserGroup.add(fLeg);
+    const a = (l / 3) * Math.PI * 2 + 0.45;
+    const dx = Math.cos(a);
+    const dz = Math.sin(a);
+    const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.05, 0.032), chromeMat);
+    bracket.position.set(-0.46 + dx * 0.242, yBase + 0.52, -0.10 + dz * 0.242);
+    const topP = new THREE.Vector3(-0.46 + dx * 0.245, yBase + 0.52, -0.10 + dz * 0.245);
+    const botP = new THREE.Vector3(-0.46 + dx * 0.275, yBase + 0.012, -0.10 + dz * 0.275);
+    const legLen = topP.distanceTo(botP);
+    const fLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, legLen, 8), chromeMat);
+    fLeg.position.copy(topP).lerp(botP, 0.5);
+    fLeg.lookAt(botP);
+    fLeg.rotateX(Math.PI / 2);
+    fLeg.castShadow = true;
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.026, 10), rubberMat);
+    foot.position.set(botP.x, yBase + 0.013, botP.z);
+    foot.castShadow = true;
+    riserGroup.add(bracket, fLeg, foot);
   }
 
-  // 2. Lathe-Profiled Cymbals on Tripod Stands within realistic drummer reach
+  // 2. Lathe-Profiled Cymbals with Proper Centered Chrome Tilter Stems & Cast Booms
   const addCymbalRig = (
     standX: number,
     standZ: number,
@@ -259,19 +306,42 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): DrumKitTargets {
     tiltZ: number,
     isHiHat = false
   ): void => {
-    buildTripodStand(riserGroup, standX, standZ, yBase, standH, chromeMat, rubberMat);
+    const boomOffset = Math.hypot(cymX - standX, cymZ - standZ);
+    const tubeTopY = boomOffset > 0.04 ? standH - 0.06 : standH;
+    buildTripodStand(
+      riserGroup,
+      standX,
+      standZ,
+      yBase,
+      tubeTopY,
+      chromeMat,
+      rubberMat,
+      isHiHat ? 0.13 : 0.18,
+      isHiHat ? Math.PI * 0.18 : 0.45
+    );
 
-    if (Math.hypot(cymX - standX, cymZ - standZ) > 0.04) {
-      const boomLen = Math.hypot(cymX - standX, cymZ - standZ) + 0.12;
+    const tilterBaseY = yBase + standH - 0.02;
+    if (boomOffset > 0.04) {
+      const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.04, 0.036), rubberMat);
+      clamp.position.set(standX, yBase + tubeTopY, standZ);
+      const startP = new THREE.Vector3(standX, yBase + tubeTopY, standZ);
+      const endP = new THREE.Vector3(cymX, tilterBaseY, cymZ);
+      const boomLen = startP.distanceTo(endP);
       const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, boomLen, 8), chromeMat);
-      boom.position.set((standX + cymX) * 0.5, yBase + standH + 0.04, (standZ + cymZ) * 0.5);
-      boom.lookAt(cymX, yBase + standH + 0.05, cymZ);
+      boom.position.copy(startP).lerp(endP, 0.5);
+      boom.lookAt(endP);
       boom.rotateX(Math.PI / 2);
-      riserGroup.add(boom);
+      boom.castShadow = true;
+      riserGroup.add(clamp, boom);
     }
 
+    // Vertical chrome tilter sleeve supporting the center bell cleanly from underneath
+    const tilterSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.012, 0.075, 10), chromeMat);
+    tilterSleeve.position.set(cymX, tilterBaseY + 0.03, cymZ);
+    riserGroup.add(tilterSleeve);
+
     const cymPivot = new THREE.Group();
-    cymPivot.position.set(cymX, yBase + standH + (isHiHat ? 0.03 : 0.05), cymZ);
+    cymPivot.position.set(cymX, tilterBaseY + (isHiHat ? 0.05 : 0.062), cymZ);
     cymPivot.rotation.set(tiltX, 0, tiltZ);
 
     const topGeo = createCymbalGeometry(cymRadius, bellR);
@@ -284,6 +354,10 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): DrumKitTargets {
       botMesh.rotation.x = Math.PI;
       botMesh.position.y = -0.025;
       cymPivot.add(botMesh);
+
+      const hiHatRod = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.24, 8), chromeMat);
+      hiHatRod.position.y = 0.05;
+      cymPivot.add(hiHatRod);
     }
 
     const felt = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.014, 12), rubberMat);
@@ -295,23 +369,23 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): DrumKitTargets {
     riserGroup.add(cymPivot);
   };
 
-  // Hi-Hat (drummer left), Left Crash, Right Crash, Low Ride
-  addCymbalRig(0.56, -0.02, 0.85, 0.54, -0.02, 0.2, 0.052, 0.02, -0.03, true);
-  addCymbalRig(0.72, 0.28, 1.15, 0.56, 0.18, 0.31, 0.072, -0.22, -0.18, false);
-  addCymbalRig(-0.74, 0.28, 1.18, -0.58, 0.20, 0.33, 0.078, -0.20, 0.18, false);
-  addCymbalRig(-0.68, -0.08, 0.92, -0.52, -0.02, 0.35, 0.084, -0.16, 0.14, false);
+  // Hi-Hat stand offset forward slightly out of boot toe clearance, connected cleanly above hi-hat pedal
+  addCymbalRig(0.49, -0.05, 0.86, 0.48, -0.06, 0.19, 0.05, 0.02, -0.02, true);
+  addCymbalRig(0.84, 0.28, 0.96, 0.64, 0.18, 0.28, 0.068, -0.16, -0.14, false);
+  addCymbalRig(-0.84, 0.28, 0.98, -0.66, 0.18, 0.3, 0.072, -0.16, 0.14, false);
+  addCymbalRig(-0.74, -0.12, 0.82, -0.56, -0.04, 0.31, 0.076, -0.12, 0.12, false);
 
   return {
     yBase,
     thronePos: new THREE.Vector3(0, yBase + 0.48, -0.58),
     snarePos: new THREE.Vector3(0.22, yBase + 0.72, -0.10),
-    hiHatPos: new THREE.Vector3(0.52, yBase + 0.89, -0.02),
-    tom1Pos: new THREE.Vector3(0.18, yBase + 0.96, 0.14),
-    tom2Pos: new THREE.Vector3(-0.18, yBase + 0.95, 0.14),
+    hiHatPos: new THREE.Vector3(0.48, yBase + 0.90, -0.06),
+    tom1Pos: new THREE.Vector3(0.18, yBase + 0.93, 0.13),
+    tom2Pos: new THREE.Vector3(-0.18, yBase + 0.92, 0.13),
     floorTomPos: new THREE.Vector3(-0.46, yBase + 0.72, -0.10),
-    crashLPos: new THREE.Vector3(0.54, yBase + 1.20, 0.16),
-    ridePos: new THREE.Vector3(-0.50, yBase + 0.98, -0.02),
-    kickPedalPos: new THREE.Vector3(-0.08, yBase + 0.05, -0.08),
-    hiHatPedalPos: new THREE.Vector3(0.42, yBase + 0.05, -0.14),
+    crashLPos: new THREE.Vector3(0.62, yBase + 1.0, 0.16),
+    ridePos: new THREE.Vector3(-0.54, yBase + 0.86, -0.04),
+    kickPedalPos: new THREE.Vector3(-0.08, yBase + 0.04, -0.08),
+    hiHatPedalPos: new THREE.Vector3(0.40, yBase + 0.04, -0.16),
   };
 }

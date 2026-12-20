@@ -573,11 +573,7 @@ export class GameController {
       }
 
       // Global shortcuts (Tab intentionally unbound so Alt+Tab never disables WASD)
-      if (key === 'v') {
-        this.togglePovTps();
-        return;
-      }
-      if (key === 'c') {
+      if (key === 'v' || key === 'c') {
         this.cycleCamera();
         return;
       }

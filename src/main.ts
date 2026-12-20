@@ -52,7 +52,9 @@ class LaunchDioramaPreview {
   private readonly spotL: THREE.SpotLight;
   private readonly spotR: THREE.SpotLight;
   private readonly backWarmGlow: THREE.PointLight;
+  private readonly frontFill: THREE.PointLight;
   private readonly backdropCurtainMat: THREE.MeshStandardMaterial;
+  private envRt: THREE.WebGLRenderTarget | null = null;
 
   private assets: StageAssets | null = null;
   private heroChar: GuitaristCharacter | null = null;
@@ -112,9 +114,11 @@ class LaunchDioramaPreview {
     this.spotL.position.set(-2.8, 4.8, -2.2);
     this.spotR = new THREE.SpotLight(0x9ec5ff, 36, 18, Math.PI / 5, 0.65, 1.2);
     this.spotR.position.set(2.8, 4.8, -2.2);
-    this.backWarmGlow = new THREE.PointLight(0xffb56b, 12, 16, 1.2);
-    this.backWarmGlow.position.set(0, 2.2, -3.4);
-    this.scene.add(keyFront, this.spotL, this.spotL.target, this.spotR, this.spotR.target, this.backWarmGlow);
+    this.backWarmGlow = new THREE.PointLight(0xffb56b, 16, 18, 1.1);
+    this.backWarmGlow.position.set(0, 2.2, -2.6);
+    this.frontFill = new THREE.PointLight(0xffe9d2, 9, 12, 1.1);
+    this.frontFill.position.set(-1.4, 1.75, 2.4);
+    this.scene.add(keyFront, this.spotL, this.spotL.target, this.spotR, this.spotR.target, this.backWarmGlow, this.frontFill);
 
     // Textured Dark Arena Stage Deck & Draped Velvet Backdrop
     const floorMat = new THREE.MeshStandardMaterial({ color: 0x1c1815, roughness: 0.78, metalness: 0.08 });
@@ -163,8 +167,9 @@ class LaunchDioramaPreview {
 
     this.stagePivot.add(deck, curtain);
     this.scene.add(this.stagePivot, this.heroPivot);
-    this.closeUpSlot.position.set(0, 1.12, 0.15);
-    this.closeUpSlot.rotation.z = 0.22;
+    this.closeUpSlot.position.set(0, 1.38, 0.15);
+    this.closeUpSlot.rotation.z = 0.2;
+    this.closeUpSlot.rotation.x = -0.1;
     this.closeUpSlot.visible = false;
     this.heroPivot.add(this.closeUpSlot);
 
@@ -205,10 +210,10 @@ class LaunchDioramaPreview {
       this.heroPivot.rotation.y = THREE.MathUtils.lerp(this.heroPivot.rotation.y, this.orbitYaw, Math.min(1, dt * 10));
       this.heroChar?.update(dt, 0, false, 0, 0.25);
 
-      const camZ = this.viewMode === 'guitar' ? 1.82 : 3.15;
-      const camY = (this.viewMode === 'guitar' ? 1.18 : 1.38) + this.orbitPitch * 0.9;
+      const camZ = this.viewMode === 'guitar' ? 1.98 : 3.15;
+      const camY = (this.viewMode === 'guitar' ? 1.42 : 1.38) + this.orbitPitch * 0.9;
       this.desiredCamPos.set(this.viewMode === 'guitar' ? 0 : 0.14, camY, camZ);
-      this.desiredLook.set(0, this.viewMode === 'guitar' ? 1.12 : 0.98, 0);
+      this.desiredLook.set(0, this.viewMode === 'guitar' ? 1.32 : 0.98, 0);
 
       this.camera.position.lerp(this.desiredCamPos, Math.min(1, dt * 7));
       this.currentLook.lerp(this.desiredLook, Math.min(1, dt * 7));
@@ -225,6 +230,15 @@ class LaunchDioramaPreview {
     this.assets = assets;
     this.activeGuitarId = initialGuitar;
     this.appearance = { ...style };
+
+    if (assets.envTexture && !this.envRt) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      pmrem.compileEquirectangularShader();
+      this.envRt = pmrem.fromEquirectangular(assets.envTexture);
+      pmrem.dispose();
+      this.scene.environment = this.envRt.texture;
+      this.scene.environmentIntensity = 0.72;
+    }
 
     // Upgrade stage floor with streamed Wood PBR & Environment Reflections
     const floorMat = (this.stagePivot.children[0] as THREE.Mesh)?.material as THREE.MeshStandardMaterial | undefined;
@@ -337,13 +351,14 @@ class LaunchDioramaPreview {
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
+    this.envRt?.dispose();
     this.renderer.dispose();
   }
 }
 
 /**
  * Renders real-time rotating 3D GLB guitar previews into each bottom-dock card canvas
- * using a single shared offscreen WebGLRenderer so zero extra WebGL contexts are spent.
+ * using a single shared offscreen WebGLRenderer with warm studio wrap lighting.
  */
 class GuitarThumbSpinner {
   private readonly renderer: THREE.WebGLRenderer;
@@ -364,33 +379,36 @@ class GuitarThumbSpinner {
 
   constructor(canvases: HTMLCanvasElement[]) {
     this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setSize(160, 84, false);
+    this.renderer.setSize(216, 104, false);
     this.renderer.setPixelRatio(1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.25;
+    this.renderer.toneMappingExposure = 1.45;
 
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.camera = new THREE.PerspectiveCamera(32, 160 / 84, 0.05, 10);
-    this.camera.position.set(0, 0.03, 1.48);
+    this.camera = new THREE.PerspectiveCamera(30, 216 / 104, 0.05, 10);
+    this.camera.position.set(0, 0.015, 1.06);
     this.camera.lookAt(0, 0, 0);
 
-    const amb = new THREE.HemisphereLight(0xfff5e8, 0x262934, 1.15);
-    const key = new THREE.DirectionalLight(0xfff3e0, 2.35);
-    key.position.set(1.6, 2.2, 2.8);
-    const rim = new THREE.DirectionalLight(0x9ec5ff, 1.5);
-    rim.position.set(-2.2, 1.2, -1.8);
-    const bot = new THREE.DirectionalLight(0xffb56b, 0.85);
-    bot.position.set(0.5, -1.5, 1.2);
-    this.scene.add(amb, key, rim, bot);
+    // 360-degree studio wrap lights so front, back, & dark mahogany finishes shine clearly
+    const amb = new THREE.HemisphereLight(0xfff6eb, 0x383d4d, 1.7);
+    const keyFront = new THREE.DirectionalLight(0xfff4e2, 2.5);
+    keyFront.position.set(1.2, 2.0, 2.8);
+    const keyBack = new THREE.DirectionalLight(0xffe0c4, 2.2);
+    keyBack.position.set(-1.4, 1.6, -2.6);
+    const rim = new THREE.DirectionalLight(0x9ec5ff, 1.65);
+    rim.position.set(-2.4, 1.2, 1.4);
+    const bot = new THREE.DirectionalLight(0xffbe7b, 1.05);
+    bot.position.set(0.6, -1.6, 1.4);
+    this.scene.add(amb, keyFront, keyBack, rim, bot);
 
     canvases.forEach((cv, idx) => {
       const id = cv.dataset.guitarThumb as GuitarId | undefined;
       if (!id) return;
       const pivot = new THREE.Group();
       pivot.rotation.order = 'YXZ';
-      pivot.rotation.x = -0.18;
-      pivot.rotation.z = 0.24;
+      pivot.rotation.x = -0.45;
+      pivot.rotation.z = 0.22;
       pivot.visible = false;
       this.scene.add(pivot);
       this.slots.push({
@@ -398,7 +416,7 @@ class GuitarThumbSpinner {
         ctx: cv.getContext('2d'),
         pivot,
         loaded: false,
-        phase: idx * 0.72,
+        phase: 0.28 + idx * 0.16,
       });
     });
 
@@ -406,14 +424,21 @@ class GuitarThumbSpinner {
       if (this.disposed) return;
       if (now - this.lastDrawMs >= 33) {
         this.lastDrawMs = now;
-        const t = now * 0.0009;
+        const t = now * 0.00085;
         for (const s of this.slots) {
           if (!s.loaded || !s.ctx) continue;
           s.pivot.visible = true;
           s.pivot.rotation.y = t + s.phase;
+          s.pivot.rotation.x = -0.45 + Math.sin(t * 1.4 + s.phase) * 0.12;
           this.renderer.render(this.scene, this.camera);
-          s.ctx.clearRect(0, 0, 160, 84);
-          s.ctx.drawImage(this.renderer.domElement, 0, 0, 160, 84);
+
+          s.ctx.clearRect(0, 0, 216, 104);
+          const glow = s.ctx.createRadialGradient(108, 52, 6, 108, 52, 92);
+          glow.addColorStop(0, 'rgba(255, 240, 218, 0.18)');
+          glow.addColorStop(1, 'rgba(255, 240, 218, 0)');
+          s.ctx.fillStyle = glow;
+          s.ctx.fillRect(0, 0, 216, 104);
+          s.ctx.drawImage(this.renderer.domElement, 0, 0, 216, 104);
           s.pivot.visible = false;
         }
       }
@@ -427,6 +452,7 @@ class GuitarThumbSpinner {
     if (assets.envTexture && !this.envRt) {
       this.envRt = this.pmrem.fromEquirectangular(assets.envTexture);
       this.scene.environment = this.envRt.texture;
+      this.scene.environmentIntensity = 0.85;
     }
 
     for (const s of this.slots) {
@@ -434,7 +460,7 @@ class GuitarThumbSpinner {
         if (this.disposed) return;
         s.pivot.clear();
         const model = g.root.clone();
-        model.scale.setScalar(s.id === 'bass' ? 0.86 : 0.96);
+        model.scale.setScalar(s.id === 'bass' ? 0.92 : 1.0);
         s.pivot.add(model);
         s.loaded = true;
       });
@@ -854,7 +880,7 @@ async function bootstrap(): Promise<void> {
   btnHudMode.addEventListener('click', () =>
     controller.setMode(btnHudMode.textContent === 'Freeplay' ? 'rhythm' : 'freeplay')
   );
-  btnHudView.addEventListener('click', () => controller.togglePovTps());
+  btnHudView.addEventListener('click', () => controller.cycleCamera());
   btnHudMenu.addEventListener('click', toggleDrawer);
   btnCloseDrawer.addEventListener('click', () => rigDrawer.classList.add('hidden'));
 

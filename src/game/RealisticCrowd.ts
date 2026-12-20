@@ -59,8 +59,9 @@ export class RealisticCrowd {
     if (this.attendees.length > 0 || this.pendingQueue.length > 0) return;
 
     const rows = [
-      { z: 6.45, count: 9, halfSpan: 7.0 },
-      { z: 7.65, count: 7, halfSpan: 6.6 },
+      { z: 6.25, count: 14, halfSpan: 7.4 },
+      { z: 7.25, count: 13, halfSpan: 7.2 },
+      { z: 8.45, count: 11, halfSpan: 6.8 },
     ];
 
     let idx = 0;
@@ -68,9 +69,9 @@ export class RealisticCrowd {
       const cfg = rows[r];
       for (let c = 0; c < cfg.count; c++) {
         const frac = cfg.count === 1 ? 0.5 : c / (cfg.count - 1);
-        const x = -cfg.halfSpan + frac * (cfg.halfSpan * 2) + (Math.random() - 0.5) * 0.45;
-        const z = cfg.z + (Math.random() - 0.5) * 0.35;
-        const scale = 0.95 + Math.random() * 0.08;
+        const x = -cfg.halfSpan + frac * (cfg.halfSpan * 2) + (Math.random() - 0.5) * 0.42;
+        const z = cfg.z + (Math.random() - 0.5) * 0.3;
+        const scale = 0.94 + Math.random() * 0.1;
         const tplEntry = secondary.crowdTemplates[(c + r) % secondary.crowdTemplates.length];
 
         this.pendingQueue.push({
@@ -80,7 +81,7 @@ export class RealisticCrowd {
           scale,
           tintHex: WARDROBE_TINTS[idx % WARDROBE_TINTS.length],
           hairHex: HAIR_TINTS[(idx * 3 + r) % HAIR_TINTS.length],
-          behavior: idx % 6 === 0 ? 'phone' : idx % 3 === 0 ? 'clapper' : 'nod',
+          behavior: idx % 5 === 0 ? 'phone' : idx % 2 === 0 ? 'clapper' : 'nod',
           idx,
         });
         idx++;

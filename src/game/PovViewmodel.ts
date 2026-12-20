@@ -182,8 +182,8 @@ export class PovViewmodel {
   private updateAnchorBaseline(): void {
     const s = this.guitarSpec;
     const fretX = THREE.MathUtils.lerp(s.nutX, s.fret12X, this.currentFretSlide);
-    this.leftGripAnchor.position.set(fretX - 0.015, s.neckBottomY - 0.052, s.neckBackZ + 0.004);
-    this.rightPickAnchor.position.set(s.pickupX - 0.035, 0.095, s.frontZ + 0.082);
+    this.leftGripAnchor.position.set(fretX - 0.012, s.neckBottomY - 0.06, s.neckBackZ - 0.008);
+    this.rightPickAnchor.position.set(s.pickupX - 0.022, 0.052, s.frontZ + 0.044);
   }
 
   public setVisible(visible: boolean): void {
@@ -255,7 +255,7 @@ export class PovViewmodel {
       this.tmpPalmNorm.set(-0.08, 0.24, -0.97).normalize().applyQuaternion(this.guitarWorldQ);
       alignBoneBasisYZ(this.lFore, this.tmpForeDir, this.tmpPalmNorm);
 
-      this.tmpFingerDir.set(-0.04, 0.32, 0.94).normalize().applyQuaternion(this.guitarWorldQ);
+      this.tmpFingerDir.set(-0.04, 0.18, 0.98).normalize().applyQuaternion(this.guitarWorldQ);
       alignBoneBasisYZ(this.lHand, this.tmpFingerDir, this.tmpPalmNorm);
     }
 
@@ -271,18 +271,18 @@ export class PovViewmodel {
 
     // 2. Right Arm IK + Locked Pinch
     this.rightPickAnchor.getWorldPosition(this.tmpTarget);
-    this.tmpPole.set(0.75, 0.35, 0.4).applyQuaternion(this.camWorldQ);
+    this.tmpPole.set(0.68, 0.25, 0.42).applyQuaternion(this.camWorldQ);
     solveTwoBoneArmIK(this.rArm, this.rFore, this.rHand, this.tmpTarget, this.tmpPole);
 
     if (this.rFore && this.rHand) {
       this.rFore.getWorldPosition(this.tmpForePos);
       this.rHand.getWorldPosition(this.tmpHandPos);
       this.tmpForeDir.copy(this.tmpHandPos).sub(this.tmpForePos).normalize();
-      this.tmpPalmNorm.set(-0.1, -0.25, -0.96).normalize().applyQuaternion(this.guitarWorldQ);
+      this.tmpPalmNorm.set(-0.12, -0.18, -0.97).normalize().applyQuaternion(this.guitarWorldQ);
       alignBoneBasisYZ(this.rFore, this.tmpForeDir, this.tmpPalmNorm);
 
       this.tmpFingerDir
-        .set(0.55, -0.82 - strumSweep * 2.2, -0.14)
+        .set(0.48, -0.78 - strumSweep * 2.2, -0.4)
         .normalize()
         .applyQuaternion(this.guitarWorldQ);
       alignBoneBasisYZ(this.rHand, this.tmpFingerDir, this.tmpPalmNorm);

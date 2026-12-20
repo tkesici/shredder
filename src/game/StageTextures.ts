@@ -253,8 +253,11 @@ export function getLeatherStrapTextures(): PbrMaterialMaps {
   const [, hCtx] = makeCanvas(W, H);
   const [rC, rCtx] = makeCanvas(W, H);
 
-  ctx.fillStyle = '#1d1612';
+  ctx.fillStyle = '#68381c';
   ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#3a1e0e';
+  ctx.fillRect(0, 0, 18, H);
+  ctx.fillRect(W - 18, 0, 18, H);
   hCtx.fillStyle = '#787878';
   hCtx.fillRect(0, 0, W, H);
   rCtx.fillStyle = '#9c9c9c';

@@ -134,11 +134,11 @@ export interface FingerChordProfile {
 }
 
 const CHORD_FINGER_PROFILES: readonly FingerChordProfile[] = [
-  { curls: [0.98, 1.06, 1.02, 0.72], splays: [0.04, 0.01, -0.02, -0.06] }, // E / Em
-  { curls: [0.92, 1.02, 1.08, 0.76], splays: [0.06, 0.01, -0.04, -0.07] }, // C
-  { curls: [1.02, 1.08, 0.94, 0.98], splays: [0.05, 0.01, -0.03, -0.07] }, // G
-  { curls: [0.98, 0.96, 1.06, 0.68], splays: [0.04, -0.01, -0.03, -0.05] }, // D / Dm
-  { curls: [1.06, 0.92, 1.02, 0.98], splays: [0.03, 0.0, -0.03, -0.06] }, // Power / Barre
+  { curls: [0.76, 0.82, 0.78, 0.58], splays: [0.03, 0.01, -0.02, -0.05] }, // E / Em
+  { curls: [0.72, 0.78, 0.84, 0.62], splays: [0.04, 0.01, -0.03, -0.05] }, // C
+  { curls: [0.78, 0.84, 0.74, 0.76], splays: [0.04, 0.01, -0.02, -0.05] }, // G
+  { curls: [0.76, 0.74, 0.82, 0.56], splays: [0.03, -0.01, -0.02, -0.04] }, // D / Dm
+  { curls: [0.82, 0.72, 0.78, 0.76], splays: [0.03, 0.0, -0.02, -0.05] }, // Power / Barre
 ];
 
 const FINGERS = ['Index', 'Middle', 'Ring', 'Pinky'] as const;
@@ -225,16 +225,16 @@ export function applyRightPickPinchPose(
   if (i2) i2.rotation.set(0.95, 0, 0);
   if (i3) i3.rotation.set(0.55, 0, 0);
 
-  const midCurls = [0.48, 0.54, 0.6] as const;
+  const midCurls = [0.88, 0.94, 0.98] as const;
   for (let i = 1; i < FINGERS.length; i++) {
     const fg = FINGERS[i];
     const base = midCurls[i - 1] - openBoost;
     const j1 = model.getObjectByName(`RightHand${fg}1`);
     const j2 = model.getObjectByName(`RightHand${fg}2`);
     const j3 = model.getObjectByName(`RightHand${fg}3`);
-    if (j1) j1.rotation.set(base * 0.55, 0, 0);
-    if (j2) j2.rotation.set(base * 0.72, 0, 0);
-    if (j3) j3.rotation.set(base * 0.42, 0, 0);
+    if (j1) j1.rotation.set(base * 0.72, 0, 0);
+    if (j2) j2.rotation.set(base * 0.85, 0, 0);
+    if (j3) j3.rotation.set(base * 0.52, 0, 0);
   }
 
   const th1 = model.getObjectByName('RightHandThumb1');
