@@ -9,10 +9,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
 </head>
-<body class="bg-[#08090b] text-zinc-100 overflow-hidden select-none">
+<body class="bg-[#07080b] text-zinc-100 overflow-hidden select-none">
 
-  <!-- Fullscreen In-Game 3D Concert Viewport -->
-  <div id="stage-canvas" class="fixed inset-0 w-screen h-screen cursor-crosshair"></div>
+  <!-- Fullscreen Single-Renderer 3D Concert Viewport -->
+  <div id="stage-canvas" class="fixed inset-0 w-screen h-screen cursor-grab active:cursor-grabbing"></div>
 
   <!-- Minimalist Center Focus Dot -->
   <div id="reticleDot" class="hidden fixed inset-0 pointer-events-none z-20 flex items-center justify-center">
@@ -125,7 +125,7 @@
           </div>
         </div>
         <div class="flex flex-col gap-1.5">
-          <span class="text-xs text-zinc-400">Camera [C]</span>
+          <span class="text-xs text-zinc-400">Camera [V]</span>
           <div class="grid grid-cols-2 gap-1.5">
             <button data-cam="0" class="clean-opt">TPS</button>
             <button data-cam="1" class="clean-opt">POV</button>
@@ -143,80 +143,74 @@
     </div>
   </div>
 
-  <!-- DESIGN 3: FULL-BLEED ARENA DIORAMA LAUNCH SCREEN -->
-  <div id="launchScreen" class="fixed inset-0 z-50 bg-[#08090b] overflow-hidden">
-    <!-- Live 3D Concert Diorama Canvas (Full Screen) -->
-    <canvas id="guitarPreviewCanvas" class="fixed inset-0 w-full h-full cursor-grab active:cursor-grabbing"></canvas>
-
-    <!-- Atmospheric Edge Gradient Scrims so Floating Typography Stays Sharp -->
-    <div class="pointer-events-none fixed inset-x-0 top-0 h-32 bg-gradient-to-b from-black/75 via-black/30 to-transparent"></div>
-    <div class="pointer-events-none fixed inset-x-0 bottom-0 h-60 bg-gradient-to-t from-black/95 via-black/65 to-transparent"></div>
+  <!-- DESIGN 3: FULL-BLEED ARENA DIORAMA LAUNCH OVERLAY (Revealed once 100% Loaded) -->
+  <div id="launchScreen" class="hidden fixed inset-0 z-50 bg-transparent overflow-hidden pointer-events-none">
+    <!-- Subtle Top Scrim Only (Bottom stays crystal-clear for scissored 3D guitar strip) -->
+    <div class="pointer-events-none fixed inset-x-0 top-0 h-28 bg-gradient-to-b from-black/70 via-black/25 to-transparent"></div>
 
     <!-- Floating Minimal UI Overlay -->
     <div class="relative z-10 w-full h-full flex flex-col justify-between px-5 sm:px-8 py-5 sm:py-6 pointer-events-none">
 
-      <!-- TOP BAR: Title + Ready Pill (Left) & Venue Tabs + View Switch (Right) -->
+      <!-- TOP BAR: Title + Ready Pill (Left) & Venue Tabs (Right) -->
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="pointer-events-auto flex items-center gap-3.5">
           <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-white text-shadow-clean">Shredder</h1>
-          <div class="relative overflow-hidden rounded-full bg-zinc-950/70 backdrop-blur-md border border-white/15 px-3 py-1 flex items-center gap-2 text-[11px] text-zinc-300">
-            <span id="launchReadyDot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-            <span id="launchStatus" class="hidden sm:inline">Preparing stage...</span>
-            <span id="launchPct" class="tabular-nums font-medium text-white">%6</span>
-            <div id="launchProgressBar" class="absolute bottom-0 left-0 h-[1.5px] bg-emerald-400 transition-all duration-200" style="width: 6%;"></div>
+          <div class="rounded-full bg-zinc-950/75 backdrop-blur-md border border-white/15 px-3 py-1 flex items-center gap-2 text-[11px] text-zinc-200">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            <span>Stage Ready · 100%</span>
           </div>
-          <div class="hidden md:flex items-center rounded-full bg-zinc-950/70 backdrop-blur-md border border-white/15 p-0.5">
+          <div class="hidden md:flex items-center rounded-full bg-zinc-950/75 backdrop-blur-md border border-white/15 p-0.5">
             <button id="btnPreviewLook" class="preview-tab active">On Stage</button>
             <button id="btnPreviewGuitar" class="preview-tab">Guitar Close-Up</button>
           </div>
         </div>
 
         <!-- Venue Switcher Capsule -->
-        <div id="venueChoiceRow" class="pointer-events-auto flex items-center gap-1 rounded-lg bg-zinc-950/70 backdrop-blur-md border border-white/15 p-1">
+        <div id="venueChoiceRow" class="pointer-events-auto flex items-center gap-1 rounded-lg bg-zinc-950/75 backdrop-blur-md border border-white/15 p-1">
           <button data-venue="hall" class="venue-tab active">Arena Hall</button>
           <button data-venue="club" class="venue-tab">Underground Club</button>
           <button data-venue="festival" class="venue-tab">Open-Air Night</button>
         </div>
       </div>
 
-      <!-- BOTTOM FLOATING DOCK: 7 Guitar Strip + Character Customization (Left) & Enter Stage Pill (Right) -->
+      <!-- BOTTOM FLOATING DOCK: 7 Scissored 3D Guitar Cards + Character Customization (Left) & Enter Stage Pill (Right) -->
       <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 w-full">
-        <div class="pointer-events-auto flex flex-col gap-2.5 max-w-full lg:max-w-[76%]">
+        <div class="pointer-events-auto flex flex-col gap-2.5 max-w-full lg:max-w-[78%]">
 
-          <!-- Real-Time Spinning 3D Guitar Selector Strip -->
-          <div id="guitarChoiceRow" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl bg-zinc-950/75 backdrop-blur-md border border-white/15 p-1.5">
+          <!-- Real-Time Spinning 3D Guitar Selector Strip (Rendered via zero-copy WebGL scissor on #stage-canvas) -->
+          <div id="guitarChoiceRow" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl bg-black/20 border border-white/15 p-1.5">
             <button data-guitar="strat" class="guitar-thumb active" title="Stratocaster Red · Clean">
-              <canvas data-guitar-thumb="strat" width="216" height="104" class="guitar-thumb-canvas"></canvas>
-              <span class="truncate">Strat Red</span>
+              <div data-guitar-thumb="strat" class="guitar-thumb-canvas"></div>
+              <span class="truncate text-shadow-clean">Strat Red</span>
             </button>
             <button data-guitar="sunburst" class="guitar-thumb" title="Les Paul Standard · Crunch">
-              <canvas data-guitar-thumb="sunburst" width="216" height="104" class="guitar-thumb-canvas"></canvas>
-              <span class="truncate">Les Paul</span>
+              <div data-guitar-thumb="sunburst" class="guitar-thumb-canvas"></div>
+              <span class="truncate text-shadow-clean">Les Paul</span>
             </button>
             <button data-guitar="ibanez" class="guitar-thumb" title="Ibanez RG · Metal">
-              <canvas data-guitar-thumb="ibanez" width="216" height="104" class="guitar-thumb-canvas"></canvas>
-              <span class="truncate">Ibanez RG</span>
+              <div data-guitar-thumb="ibanez" class="guitar-thumb-canvas"></div>
+              <span class="truncate text-shadow-clean">Ibanez RG</span>
             </button>
             <button data-guitar="acoustic" class="guitar-thumb" title="Acoustic Folk · Acoustic">
-              <canvas data-guitar-thumb="acoustic" width="216" height="104" class="guitar-thumb-canvas"></canvas>
-              <span class="truncate">Acoustic</span>
+              <div data-guitar-thumb="acoustic" class="guitar-thumb-canvas"></div>
+              <span class="truncate text-shadow-clean">Acoustic</span>
             </button>
             <button data-guitar="12string" class="guitar-thumb" title="12-String Acoustic">
-              <canvas data-guitar-thumb="12string" width="216" height="104" class="guitar-thumb-canvas"></canvas>
-              <span class="truncate">12-String</span>
+              <div data-guitar-thumb="12string" class="guitar-thumb-canvas"></div>
+              <span class="truncate text-shadow-clean">12-String</span>
             </button>
             <button data-guitar="classical" class="guitar-thumb" title="Classical Nylon">
-              <canvas data-guitar-thumb="classical" width="216" height="104" class="guitar-thumb-canvas"></canvas>
-              <span class="truncate">Classical</span>
+              <div data-guitar-thumb="classical" class="guitar-thumb-canvas"></div>
+              <span class="truncate text-shadow-clean">Classical</span>
             </button>
             <button data-guitar="bass" class="guitar-thumb" title="Jazz Bass · Clean">
-              <canvas data-guitar-thumb="bass" width="216" height="104" class="guitar-thumb-canvas"></canvas>
-              <span class="truncate">Jazz Bass</span>
+              <div data-guitar-thumb="bass" class="guitar-thumb-canvas"></div>
+              <span class="truncate text-shadow-clean">Jazz Bass</span>
             </button>
           </div>
 
           <!-- Slim Character & Style Strip -->
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-zinc-300 px-1">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-zinc-200 bg-zinc-950/80 backdrop-blur-md border border-white/15 rounded-xl px-3 py-1.5 w-fit">
             <div class="flex items-center gap-1">
               <span class="text-zinc-400 mr-1">Character</span>
               <button data-char="alex" class="dock-pill active">Alex</button>
@@ -250,9 +244,24 @@
         </div>
 
         <!-- Primary Rounded Ivory Enter Stage Pill CTA -->
-        <button id="btnEnterStage" disabled class="pointer-events-auto hero-cta shrink-0">
-          Loading Stage...
+        <button id="btnEnterStage" class="pointer-events-auto hero-cta shrink-0">
+          Enter Stage
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DEDICATED PRE-GAME 0% -> 100% SPINNING STRATOCASTER LOADING SCREEN -->
+  <div id="bootLoaderScreen" class="fixed inset-0 z-[60] bg-[#07080b] flex flex-col items-center justify-center px-6 transition-opacity duration-300">
+    <div class="text-xs uppercase tracking-[0.28em] text-zinc-500 font-medium mb-2">Shredder</div>
+    <canvas id="stratLoaderCanvas" width="520" height="300" class="w-[340px] sm:w-[460px] h-[200px] sm:h-[260px] pointer-events-none"></canvas>
+    <div class="w-full max-w-[330px] flex flex-col gap-2.5 mt-2">
+      <div class="flex items-baseline justify-between gap-3">
+        <span id="bootLoaderPct" class="text-sm font-semibold tracking-tight text-white tabular-nums">Loading 0%</span>
+        <span id="bootLoaderStatus" class="text-[11px] text-zinc-400 truncate">Initializing studio...</span>
+      </div>
+      <div class="w-full h-[3px] bg-white/10 rounded-full overflow-hidden">
+        <div id="bootLoaderBar" class="h-full bg-zinc-100 rounded-full transition-[width] duration-150" style="width: 0%;"></div>
       </div>
     </div>
   </div>

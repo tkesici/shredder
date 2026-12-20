@@ -130,7 +130,7 @@ export class GuitaristCharacter {
     this.guitarModelSlot.clear();
     this.guitarModelSlot.add(guitar.root.clone());
     this.guitarSpec = guitar.spec;
-    this.strapRig.setGuitarDimensions(guitar.spec.length, guitar.spec.upperBoutY);
+    this.strapRig.setGuitarSpec(guitar.spec);
   }
 
   public setVisible(visible: boolean): void {
@@ -281,6 +281,6 @@ export class GuitaristCharacter {
       alignBoneBasisYZ(this.rHand, this.tmpFingerDir, this.tmpPalmNorm);
     }
     applyRightPickPinchPose(this.model, this.pickMesh, this.strumEnergy, this.guitarWorldQ);
-    this.strapRig.update(this.root, this.model);
+    this.strapRig.update(this.root, this.model, this.guitarMount, this.guitarSpec);
   }
 }

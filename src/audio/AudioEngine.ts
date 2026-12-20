@@ -124,7 +124,7 @@ export class AudioEngine {
 
     const sampleRate = this.ctx.sampleRate;
     const freq = 440 * Math.pow(2, (midiNote - 69) / 12);
-    const duration = palmMute ? 0.42 : isAcoustic ? 3.1 : 3.4;
+    const duration = palmMute ? 0.38 : isAcoustic ? 1.85 : 2.0;
     const length = Math.floor(sampleRate * duration);
     const buffer = this.ctx.createBuffer(1, length, sampleRate);
     const output = buffer.getChannelData(0);
@@ -148,7 +148,9 @@ export class AudioEngine {
     let lastOut = 0;
     for (let i = 0; i < length; i++) {
       const current = ring[ptr];
-      const next = ring[(ptr + 1) % N];
+      let nextIdx = ptr + 1;
+      if (nextIdx === N) nextIdx = 0;
+      const next = ring[nextIdx];
       let avg = (current + next) * 0.5 * decay;
       if (palmMute) {
         avg = avg * 0.72 + lastOut * 0.28;
@@ -156,7 +158,7 @@ export class AudioEngine {
       ring[ptr] = avg;
       lastOut = avg;
       output[i] = current;
-      ptr = (ptr + 1) % N;
+      ptr = nextIdx;
     }
 
     const fadeSamples = Math.min(length, Math.floor(sampleRate * 0.04));
@@ -260,5 +262,46 @@ export class AudioEngine {
     gain.connect(this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.11);
+  }
+
+  private prewarmStarted = false;
+
+  /**
+   * Asynchronously synthesizes common open & chord MIDI buffers across idle slices
+   * so first strums never spike frame time.
+   */
+  public prewarmCommonNotes(): void {
+    this.init();
+    if (!this.isReady || !this.ctx || this.prewarmStarted) return;
+    this.prewarmStarted = true;
+
+    const baseTuning = TUNINGS[this.tuning];
+    const commonFrets = [0, 1, 2, 3, 4, 5, 7];
+    const queue: number[] = [];
+    const seen = new Set<number>();
+    for (const openMidi of baseTuning) {
+      for (const f of commonFrets) {
+        const note = openMidi + f + this.pitchOffset;
+        if (!seen.has(note)) {
+          seen.add(note);
+          queue.push(note);
+        }
+      }
+    }
+
+    const isAcoustic = this.ampParams.isAcoustic;
+    let idx = 0;
+    const step = (): void => {
+      if (!this.ctx || idx >= queue.length) return;
+      const end = Math.min(queue.length, idx + 2);
+      while (idx < end) {
+        this.getPluckedBuffer(queue[idx], false, isAcoustic);
+        idx++;
+      }
+      if (idx < queue.length) {
+        setTimeout(step, 14);
+      }
+    };
+    setTimeout(step, 16);
   }
 }

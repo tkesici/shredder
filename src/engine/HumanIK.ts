@@ -6,6 +6,7 @@ const tmpP2 = new THREE.Vector3();
 const tmpDir = new THREE.Vector3();
 const tmpBend = new THREE.Vector3();
 const tmpElbow = new THREE.Vector3();
+const tmpAim = new THREE.Vector3();
 const tmpCurDir = new THREE.Vector3();
 const tmpQDelta = new THREE.Quaternion();
 const tmpWQ = new THREE.Quaternion();
@@ -123,9 +124,11 @@ export function solveTwoBoneArmIK(
 
   tmpElbow.copy(tmpP0).addScaledVector(tmpDir, l1 * cosA).addScaledVector(tmpBend, l1 * sinA);
 
-  aimBoneWorldDirection(upperBone, foreBone, tmpElbow.clone().sub(tmpP0));
+  tmpAim.copy(tmpElbow).sub(tmpP0);
+  aimBoneWorldDirection(upperBone, foreBone, tmpAim);
   foreBone.getWorldPosition(tmpP1);
-  aimBoneWorldDirection(foreBone, handBone, targetWorldPos.clone().sub(tmpP1));
+  tmpAim.copy(targetWorldPos).sub(tmpP1);
+  aimBoneWorldDirection(foreBone, handBone, tmpAim);
 }
 
 export interface FingerChordProfile {
@@ -190,9 +193,11 @@ export function applyLeftFretHandPose(
   if (t1 && t2 && t3) {
     tmpThumbTarget.copy(neckBackLocalPos).applyMatrix4(guitarWorldMatrix);
     t1.getWorldPosition(tmpBoneWorld);
-    aimBoneWorldDirection(t1, t2, tmpThumbTarget.clone().sub(tmpBoneWorld));
+    tmpAim.copy(tmpThumbTarget).sub(tmpBoneWorld);
+    aimBoneWorldDirection(t1, t2, tmpAim);
     t2.getWorldPosition(tmpBoneWorld);
-    aimBoneWorldDirection(t2, t3, tmpThumbTarget.clone().sub(tmpBoneWorld));
+    tmpAim.copy(tmpThumbTarget).sub(tmpBoneWorld);
+    aimBoneWorldDirection(t2, t3, tmpAim);
   }
 }
 
@@ -248,9 +253,11 @@ export function applyRightPickPinchPose(
   tmpPinch.copy(tmpIdx2).lerp(tmpIdx3, 0.5);
 
   th1.getWorldPosition(tmpBoneWorld);
-  aimBoneWorldDirection(th1, th2, tmpPinch.clone().sub(tmpBoneWorld));
+  tmpAim.copy(tmpPinch).sub(tmpBoneWorld);
+  aimBoneWorldDirection(th1, th2, tmpAim);
   th2.getWorldPosition(tmpBoneWorld);
-  aimBoneWorldDirection(th2, thTip, tmpPinch.clone().sub(tmpBoneWorld));
+  tmpAim.copy(tmpPinch).sub(tmpBoneWorld);
+  aimBoneWorldDirection(th2, thTip, tmpAim);
 
   if (pickObj && pickObj.parent) {
     model.updateMatrixWorld(true);
@@ -267,9 +274,9 @@ export function applyRightPickPinchPose(
     tmpPickMat.makeBasis(tmpPickX, tmpPickY, tmpPickZ);
 
     pickObj.parent.updateMatrixWorld(true);
-    const localPos = tmpPinch.clone();
-    pickObj.parent.worldToLocal(localPos);
-    pickObj.position.copy(localPos);
+    tmpAim.copy(tmpPinch);
+    pickObj.parent.worldToLocal(tmpAim);
+    pickObj.position.copy(tmpAim);
 
     pickObj.parent.getWorldQuaternion(tmpPWQ);
     pickObj.quaternion.copy(tmpPWQ.invert().multiply(tmpQDelta.setFromRotationMatrix(tmpPickMat)));

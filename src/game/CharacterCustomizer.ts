@@ -434,3 +434,13 @@ export function applyCharacterAppearance(
     headBone.add(shades);
   }
 }
+
+/**
+ * Pre-computes and caches cranial skull fit on a character template during loading.
+ */
+export function prewarmCharacterHeadFit(root: THREE.Object3D): void {
+  const headBone = root.getObjectByName('Head');
+  if (headBone) {
+    analyzeHeadFit(root, headBone);
+  }
+}

@@ -3,60 +3,187 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { aimBoneWorldDirection } from '../engine/HumanIK';
 import type { SecondaryStageAssets } from './AssetLoader';
 
-interface CrowdAttendee {
-  root: THREE.Group;
-  mixer: THREE.AnimationMixer;
-  headBone: THREE.Object3D | undefined;
-  rArm: THREE.Object3D | undefined;
-  rFore: THREE.Object3D | undefined;
-  rHand: THREE.Object3D | undefined;
-  lArm: THREE.Object3D | undefined;
-  lFore: THREE.Object3D | undefined;
-  lHand: THREE.Object3D | undefined;
-  x: number;
-  z: number;
-  currentYaw: number;
-  phase: number;
-  behavior: 'nod' | 'clapper' | 'phone';
+interface BakedSubMesh {
+  geometry: THREE.BufferGeometry;
+  material: THREE.MeshStandardMaterial;
+  tintRole: 'none' | 'outfit' | 'hair';
+  instanced?: THREE.InstancedMesh;
 }
 
-interface PendingAttendee {
-  tplEntry: { template: THREE.Group; clip: THREE.AnimationClip };
+interface BakedCrowdVariant {
+  subMeshes: BakedSubMesh[];
+  hasPhone: boolean;
+  phoneOffset: THREE.Matrix4;
+  instances: CrowdInstance[];
+}
+
+interface CrowdInstance {
+  variantIdx: number;
+  localIdx: number;
+  phoneIdx: number;
   x: number;
   z: number;
   scale: number;
+  currentYaw: number;
+  phase: number;
   tintHex: number;
   hairHex: number;
-  behavior: CrowdAttendee['behavior'];
-  idx: number;
 }
 
-const WARDROBE_TINTS = [0x4c525e, 0x3b4252, 0x5c3a3a, 0x3d4f41, 0x2f3036, 0x62574a, 0x374151];
-const HAIR_TINTS = [0x1c1715, 0x3a2a21, 0x594230, 0x735c45, 0x232022];
+const WARDROBE_TINTS = [0xffffff, 0xcbd5e1, 0xd6b4b4, 0xaec6cf, 0xb8c9b8, 0xd8ccb8, 0xbcc4d4];
+const HAIR_TINTS = [0xffffff, 0xd6c4b0, 0xb89b7a, 0x9ca3af, 0xe5c99b];
 
 /**
- * Staggered Zero-Stutter Concert Audience:
- * Amortizes cloning across frames (1 attendee per frame) and caches tinted materials
- * to avoid multi-second GPU/CPU freezes after entering the stage.
+ * Ultra-Fast Baked Instanced Concert Audience:
+ * Bakes posed character templates once during the 0-100% loading bar into static BufferGeometries
+ * and renders all ~40 concert fans via static THREE.InstancedMesh batches (0 runtime skeletons, 0 AnimationMixers).
  */
 export class RealisticCrowd {
   public readonly root = new THREE.Group();
-  private readonly attendees: CrowdAttendee[] = [];
-  private readonly pendingQueue: PendingAttendee[] = [];
-  private readonly sharedMatCache = new Map<string, THREE.Material>();
-  private frameIdx = 0;
+  private readonly variants: BakedCrowdVariant[] = [];
+  private readonly attendees: CrowdInstance[] = [];
+  private phoneInstanced: THREE.InstancedMesh | null = null;
+  private populated = false;
 
-  private readonly tmpDir = new THREE.Vector3();
-  private readonly phoneGeo = new THREE.BoxGeometry(0.065, 0.125, 0.008);
-  private readonly phoneMat = new THREE.MeshStandardMaterial({
-    color: 0xfef9f0,
-    emissive: 0xffe4bd,
-    emissiveIntensity: 1.4,
-    roughness: 0.2,
-  });
+  private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly tmpScale = new THREE.Vector3();
+  private readonly tmpMat = new THREE.Matrix4();
+  private readonly tmpPhoneMat = new THREE.Matrix4();
+
+  private bakeVariant(
+    tplEntry: { template: THREE.Group; clip: THREE.AnimationClip },
+    poseMode: 'groove' | 'cheer'
+  ): BakedCrowdVariant {
+    const clone = SkeletonUtils.clone(tplEntry.template) as THREE.Group;
+    clone.position.set(0, 0, 0);
+    clone.rotation.set(0, 0, 0);
+    clone.scale.setScalar(1);
+
+    const mixer = new THREE.AnimationMixer(clone);
+    const action = mixer.clipAction(tplEntry.clip);
+    action.play();
+    mixer.update(poseMode === 'cheer' ? 0.82 : 0.28);
+    clone.updateMatrixWorld(true);
+
+    const head = clone.getObjectByName('Head');
+    if (head) {
+      head.rotation.x = poseMode === 'cheer' ? -0.13 : -0.07;
+    }
+
+    const lArm = clone.getObjectByName('LeftArm');
+    const lFore = clone.getObjectByName('LeftForeArm');
+    const lHand = clone.getObjectByName('LeftHand');
+    const rArm = clone.getObjectByName('RightArm');
+    const rFore = clone.getObjectByName('RightForeArm');
+    const rHand = clone.getObjectByName('RightHand');
+
+    const dir = new THREE.Vector3();
+    dir.set(0.18, -0.93, 0.26).normalize();
+    aimBoneWorldDirection(lArm, lFore, dir);
+    dir.set(0.08, -0.78, 0.61).normalize();
+    aimBoneWorldDirection(lFore, lHand, dir);
+
+    if (poseMode === 'cheer') {
+      dir.set(-0.22, -0.54, 0.81).normalize();
+      aimBoneWorldDirection(rArm, rFore, dir);
+      dir.set(-0.07, 0.56, 0.82).normalize();
+      aimBoneWorldDirection(rFore, rHand, dir);
+    } else {
+      dir.set(-0.18, -0.92, 0.28).normalize();
+      aimBoneWorldDirection(rArm, rFore, dir);
+      dir.set(-0.09, -0.76, 0.64).normalize();
+      aimBoneWorldDirection(rFore, rHand, dir);
+    }
+
+    clone.updateMatrixWorld(true);
+    const invClone = new THREE.Matrix4().copy(clone.matrixWorld).invert();
+    const toClone = new THREE.Matrix4();
+
+    const phoneOffset = new THREE.Matrix4();
+    if (rHand) {
+      const localPhone = new THREE.Matrix4().makeTranslation(-0.02, 0.085, 0.022);
+      phoneOffset.copy(invClone).multiply(rHand.matrixWorld).multiply(localPhone);
+    } else {
+      phoneOffset.makeTranslation(-0.22, 1.52, 0.32);
+    }
+
+    const subMeshes: BakedSubMesh[] = [];
+    const v = new THREE.Vector3();
+
+    clone.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.visible) return;
+      const posAttr = mesh.geometry?.attributes?.position;
+      if (!posAttr || posAttr.count === 0) return;
+
+      toClone.multiplyMatrices(invClone, mesh.matrixWorld);
+      const skinned = mesh as THREE.SkinnedMesh;
+
+      const bakedPositions = new Float32Array(posAttr.count * 3);
+      for (let i = 0; i < posAttr.count; i++) {
+        if (skinned.isSkinnedMesh) {
+          skinned.getVertexPosition(i, v).applyMatrix4(toClone);
+        } else {
+          v.fromBufferAttribute(posAttr, i).applyMatrix4(toClone);
+        }
+        const o = i * 3;
+        bakedPositions[o] = v.x;
+        bakedPositions[o + 1] = v.y;
+        bakedPositions[o + 2] = v.z;
+      }
+
+      const bakedGeo = new THREE.BufferGeometry();
+      bakedGeo.setAttribute('position', new THREE.BufferAttribute(bakedPositions, 3));
+      const uvAttr = mesh.geometry.attributes.uv;
+      if (uvAttr) {
+        bakedGeo.setAttribute('uv', uvAttr);
+      }
+      if (mesh.geometry.index) {
+        bakedGeo.setIndex(mesh.geometry.index);
+      }
+      bakedGeo.computeVertexNormals();
+      bakedGeo.computeBoundingSphere();
+
+      const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+      const mat = srcMat.clone();
+      const matTag = `${mesh.name} ${srcMat.name || ''}`;
+
+      let tintRole: BakedSubMesh['tintRole'] = 'none';
+      if (/(look|outfit|suit|casual|top|shirt|jacket)/i.test(matTag)) {
+        tintRole = 'outfit';
+      } else if (/(hair|ponytail|eyebrow)/i.test(matTag)) {
+        tintRole = 'hair';
+      }
+
+      subMeshes.push({
+        geometry: bakedGeo,
+        material: mat,
+        tintRole,
+      });
+    });
+
+    mixer.stopAllAction();
+    mixer.uncacheRoot(clone);
+
+    return {
+      subMeshes,
+      hasPhone: poseMode === 'cheer',
+      phoneOffset,
+      instances: [],
+    };
+  }
 
   public populate(secondary: SecondaryStageAssets): void {
-    if (this.attendees.length > 0 || this.pendingQueue.length > 0) return;
+    if (this.populated) return;
+    this.populated = true;
+
+    for (let t = 0; t < secondary.crowdTemplates.length; t++) {
+      const tpl = secondary.crowdTemplates[t];
+      this.variants.push(this.bakeVariant(tpl, 'groove'));
+      this.variants.push(this.bakeVariant(tpl, 'cheer'));
+    }
 
     const rows = [
       { z: 6.25, count: 14, halfSpan: 7.4 },
@@ -64,94 +191,96 @@ export class RealisticCrowd {
       { z: 8.45, count: 11, halfSpan: 6.8 },
     ];
 
+    // Deterministic pseudo-random jitter so layout looks organic
+    let seed = 1337;
+    const rand = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
     let idx = 0;
+    let phoneCount = 0;
+
     for (let r = 0; r < rows.length; r++) {
       const cfg = rows[r];
       for (let c = 0; c < cfg.count; c++) {
         const frac = cfg.count === 1 ? 0.5 : c / (cfg.count - 1);
-        const x = -cfg.halfSpan + frac * (cfg.halfSpan * 2) + (Math.random() - 0.5) * 0.42;
-        const z = cfg.z + (Math.random() - 0.5) * 0.3;
-        const scale = 0.94 + Math.random() * 0.1;
-        const tplEntry = secondary.crowdTemplates[(c + r) % secondary.crowdTemplates.length];
+        const x = -cfg.halfSpan + frac * (cfg.halfSpan * 2) + (rand() - 0.5) * 0.44;
+        const z = cfg.z + (rand() - 0.5) * 0.32;
+        const scale = 0.94 + rand() * 0.1;
 
-        this.pendingQueue.push({
-          tplEntry,
+        const tplIdx = (c + r) % secondary.crowdTemplates.length;
+        const isCheer = idx % 4 === 0;
+        const variantIdx = tplIdx * 2 + (isCheer ? 1 : 0);
+        const variant = this.variants[variantIdx];
+        const localIdx = variant.instances.length;
+        const phoneIdx = isCheer ? phoneCount++ : -1;
+
+        const inst: CrowdInstance = {
+          variantIdx,
+          localIdx,
+          phoneIdx,
           x,
           z,
           scale,
+          currentYaw: Math.atan2(-x, -1.2 - z),
+          phase: rand() * Math.PI * 2,
           tintHex: WARDROBE_TINTS[idx % WARDROBE_TINTS.length],
           hairHex: HAIR_TINTS[(idx * 3 + r) % HAIR_TINTS.length],
-          behavior: idx % 5 === 0 ? 'phone' : idx % 2 === 0 ? 'clapper' : 'nod',
-          idx,
-        });
+        };
+
+        variant.instances.push(inst);
+        this.attendees.push(inst);
         idx++;
       }
     }
-  }
 
-  private getSharedMaterial(base: THREE.MeshStandardMaterial, hex: number): THREE.Material {
-    const key = `${base.uuid}_${hex}`;
-    let cached = this.sharedMatCache.get(key);
-    if (!cached) {
-      const cloned = base.clone();
-      cloned.color.setHex(hex);
-      this.sharedMatCache.set(key, cloned);
-      cached = cloned;
-    }
-    return cached;
-  }
+    const colorScratch = new THREE.Color();
+    for (const variant of this.variants) {
+      const count = variant.instances.length;
+      if (count === 0) continue;
 
-  private spawnNextAttendee(): void {
-    const item = this.pendingQueue.shift();
-    if (!item) return;
+      for (const sub of variant.subMeshes) {
+        const instMesh = new THREE.InstancedMesh(sub.geometry, sub.material, count);
+        instMesh.castShadow = false;
+        instMesh.receiveShadow = false;
+        instMesh.frustumCulled = false;
+        instMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
-    const clone = SkeletonUtils.clone(item.tplEntry.template) as THREE.Group;
-    clone.scale.setScalar(item.scale);
-    clone.position.set(item.x, 0, item.z);
+        if (sub.tintRole !== 'none') {
+          for (let i = 0; i < count; i++) {
+            const hex = sub.tintRole === 'outfit' ? variant.instances[i].tintHex : variant.instances[i].hairHex;
+            colorScratch.setHex(hex);
+            instMesh.setColorAt(i, colorScratch);
+          }
+          if (instMesh.instanceColor) {
+            instMesh.instanceColor.needsUpdate = true;
+          }
+        }
 
-    clone.traverse((obj) => {
-      const m = obj as THREE.Mesh;
-      if (!m.isMesh) return;
-      m.castShadow = false;
-      m.receiveShadow = false;
-      const mat = m.material as THREE.MeshStandardMaterial;
-      if (!mat || !mat.name) return;
-      if (/(look|outfit|suit|casual|top)/i.test(mat.name)) {
-        m.material = this.getSharedMaterial(mat, item.tintHex);
-      } else if (/(hair|ponytail|eyebrow)/i.test(mat.name)) {
-        m.material = this.getSharedMaterial(mat, item.hairHex);
+        sub.instanced = instMesh;
+        this.root.add(instMesh);
       }
-    });
-
-    const mixer = new THREE.AnimationMixer(clone);
-    const action = mixer.clipAction(item.tplEntry.clip);
-    action.time = (item.idx * 0.63) % Math.max(0.5, item.tplEntry.clip.duration);
-    action.play();
-
-    const rHand = clone.getObjectByName('RightHand');
-    if (rHand && item.behavior === 'phone') {
-      const phone = new THREE.Mesh(this.phoneGeo, this.phoneMat);
-      phone.position.set(-0.02, 0.08, 0.02);
-      rHand.add(phone);
     }
 
-    this.root.add(clone);
-    this.attendees.push({
-      root: clone,
-      mixer,
-      headBone: clone.getObjectByName('Head'),
-      rArm: clone.getObjectByName('RightArm'),
-      rFore: clone.getObjectByName('RightForeArm'),
-      rHand,
-      lArm: clone.getObjectByName('LeftArm'),
-      lFore: clone.getObjectByName('LeftForeArm'),
-      lHand: clone.getObjectByName('LeftHand'),
-      x: item.x,
-      z: item.z,
-      currentYaw: Math.PI,
-      phase: Math.random() * Math.PI * 2,
-      behavior: item.behavior,
-    });
+    if (phoneCount > 0) {
+      const phoneGeo = new THREE.BoxGeometry(0.065, 0.125, 0.008);
+      const phoneMat = new THREE.MeshStandardMaterial({
+        color: 0xfef9f0,
+        emissive: 0xffe4bd,
+        emissiveIntensity: 1.45,
+        roughness: 0.2,
+      });
+      this.phoneInstanced = new THREE.InstancedMesh(phoneGeo, phoneMat, phoneCount);
+      this.phoneInstanced.castShadow = false;
+      this.phoneInstanced.receiveShadow = false;
+      this.phoneInstanced.frustumCulled = false;
+      this.phoneInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.root.add(this.phoneInstanced);
+    }
+
+    // Initialize initial matrices immediately so shader warmup sees populated crowd
+    this.update(0.016, 0, 0, -1.2, 0.35, 0);
   }
 
   public update(
@@ -162,12 +291,10 @@ export class RealisticCrowd {
     hype: number,
     beatPulse: number
   ): void {
-    if (this.pendingQueue.length > 0) {
-      this.spawnNextAttendee();
-    }
     if (this.attendees.length === 0) return;
 
-    this.frameIdx++;
+    const lerpRate = Math.min(1, dt * 3.0);
+
     for (let i = 0; i < this.attendees.length; i++) {
       const a = this.attendees[i];
       const dx = guitaristX - a.x;
@@ -176,45 +303,42 @@ export class RealisticCrowd {
       let diff = targetYaw - a.currentYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      a.currentYaw += diff * Math.min(1, dt * 3.0);
+      a.currentYaw += diff * lerpRate;
 
-      const sway = Math.sin(elapsed * 2.1 + a.phase) * 0.025;
+      const sway = Math.sin(elapsed * 2.1 + a.phase) * 0.028;
+      const groovePitch = Math.sin(elapsed * 4.4 + a.phase) * (0.018 + beatPulse * 0.026);
       const bounce =
-        Math.max(0, Math.sin(elapsed * 4.4 + a.phase)) * (0.008 + beatPulse * 0.022 + hype * 0.022);
-      a.root.position.y = bounce;
-      a.root.rotation.y = a.currentYaw + sway;
+        Math.max(0, Math.sin(elapsed * 4.4 + a.phase)) * (0.009 + beatPulse * 0.024 + hype * 0.024);
 
-      if ((i + this.frameIdx) % 2 === 0) {
-        a.mixer.update(dt * 2);
-        a.root.updateMatrixWorld(true);
-        if (a.headBone) {
-          a.headBone.rotation.x = Math.sin(elapsed * 4.2 + a.phase) * (0.06 + beatPulse * 0.1) - 0.08;
-        }
+      this.tmpPos.set(a.x, bounce, a.z);
+      this.tmpEuler.set(groovePitch, a.currentYaw + sway, 0);
+      this.tmpQuat.setFromEuler(this.tmpEuler);
+      this.tmpScale.setScalar(a.scale);
+      this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
 
-        const q = a.root.quaternion;
-        this.tmpDir.set(0.18, -0.94, 0.25).applyQuaternion(q);
-        aimBoneWorldDirection(a.lArm, a.lFore, this.tmpDir);
-        this.tmpDir.set(0.08, -0.78, 0.62).applyQuaternion(q);
-        aimBoneWorldDirection(a.lFore, a.lHand, this.tmpDir);
+      const variant = this.variants[a.variantIdx];
+      const subs = variant.subMeshes;
+      for (let s = 0; s < subs.length; s++) {
+        subs[s].instanced?.setMatrixAt(a.localIdx, this.tmpMat);
+      }
 
-        if (a.behavior === 'phone') {
-          this.tmpDir.set(-0.22, -0.58, 0.78).applyQuaternion(q);
-          aimBoneWorldDirection(a.rArm, a.rFore, this.tmpDir);
-          this.tmpDir.set(-0.08, 0.55, 0.82).applyQuaternion(q);
-          aimBoneWorldDirection(a.rFore, a.rHand, this.tmpDir);
-        } else if (a.behavior === 'clapper' && hype > 0.38) {
-          const lift = Math.sin(elapsed * 5.2 + a.phase) * 0.16;
-          this.tmpDir.set(-0.26, -0.52 + lift, 0.8).applyQuaternion(q);
-          aimBoneWorldDirection(a.rArm, a.rFore, this.tmpDir);
-          this.tmpDir.set(0.28, 0.58 + lift, 0.76).applyQuaternion(q);
-          aimBoneWorldDirection(a.rFore, a.rHand, this.tmpDir);
-        } else {
-          this.tmpDir.set(-0.18, -0.94, 0.25).applyQuaternion(q);
-          aimBoneWorldDirection(a.rArm, a.rFore, this.tmpDir);
-          this.tmpDir.set(-0.08, -0.82, 0.56).applyQuaternion(q);
-          aimBoneWorldDirection(a.rFore, a.rHand, this.tmpDir);
+      if (a.phoneIdx >= 0 && this.phoneInstanced) {
+        this.tmpPhoneMat.multiplyMatrices(this.tmpMat, variant.phoneOffset);
+        this.phoneInstanced.setMatrixAt(a.phoneIdx, this.tmpPhoneMat);
+      }
+    }
+
+    for (let v = 0; v < this.variants.length; v++) {
+      const subs = this.variants[v].subMeshes;
+      for (let s = 0; s < subs.length; s++) {
+        const inst = subs[s].instanced;
+        if (inst) {
+          inst.instanceMatrix.needsUpdate = true;
         }
       }
+    }
+    if (this.phoneInstanced) {
+      this.phoneInstanced.instanceMatrix.needsUpdate = true;
     }
   }
 }

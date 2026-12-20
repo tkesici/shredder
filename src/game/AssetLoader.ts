@@ -4,7 +4,9 @@ import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { PresetKey } from '../audio/AmpPresets';
-import type { CharacterId } from './CharacterCustomizer';
+import { prewarmCharacterHeadFit, type CharacterId } from './CharacterCustomizer';
+import { buildTorsoSurfaceMap } from './GuitarStrap';
+import { prewarmStageTextures } from './StageTextures';
 
 export type GuitarId = 'strat' | 'sunburst' | 'ibanez' | 'acoustic' | '12string' | 'classical' | 'bass';
 export type VenueId = 'hall' | 'club' | 'festival';
@@ -65,6 +67,9 @@ export interface GuitarGeometrySpec {
   neckBackZ: number;
   neckBottomY: number;
   upperBoutY: number;
+  lowerBoutY: number;
+  upperStrapPin: THREE.Vector3;
+  tailStrapPin: THREE.Vector3;
 }
 
 export interface NormalizedGuitarAsset {
@@ -92,6 +97,15 @@ export interface PbrTextureSet {
   roughnessMap: THREE.Texture;
 }
 
+export interface SecondaryStageAssets {
+  bassistTemplate: THREE.Group;
+  bassistClip: THREE.AnimationClip;
+  drummerTemplate: THREE.Group;
+  drummerClip: THREE.AnimationClip;
+  crowdTemplates: Array<{ template: THREE.Group; clip: THREE.AnimationClip }>;
+  bassGuitar: NormalizedGuitarAsset;
+}
+
 export interface StageAssets {
   initialCharacter: LoadedCharacterAsset;
   initialGuitar: NormalizedGuitarAsset;
@@ -101,19 +115,16 @@ export interface StageAssets {
   stageWoodPBR: PbrTextureSet;
   arenaConcretePBR: PbrTextureSet;
   envTexture: THREE.Texture;
+  secondary: SecondaryStageAssets;
+  allGuitars: ReadonlyMap<GuitarId, NormalizedGuitarAsset>;
+  allCharacters: ReadonlyMap<CharacterId, LoadedCharacterAsset>;
+  allVenueEnvs: ReadonlyMap<VenueId, THREE.Texture>;
+  getGuitarSync: (id: GuitarId) => NormalizedGuitarAsset;
+  getVenueEnvSync: (id: VenueId) => THREE.Texture;
+  getCharacterSync: (id: CharacterId) => LoadedCharacterAsset;
   getGuitar: (id: GuitarId) => Promise<NormalizedGuitarAsset>;
   getVenueEnv: (id: VenueId) => Promise<THREE.Texture>;
   getCharacter: (id: CharacterId) => Promise<LoadedCharacterAsset>;
-  buildCrowdClips: (template: THREE.Group, clipName: 'idle' | 'agree', fps?: number) => THREE.AnimationClip;
-}
-
-export interface SecondaryStageAssets {
-  bassistTemplate: THREE.Group;
-  bassistClip: THREE.AnimationClip;
-  drummerTemplate: THREE.Group;
-  drummerClip: THREE.AnimationClip;
-  crowdTemplates: Array<{ template: THREE.Group; clip: THREE.AnimationClip }>;
-  bassGuitar: NormalizedGuitarAsset;
 }
 
 const MIXAMO_BONES = [
@@ -148,9 +159,35 @@ gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 const texLoader = new THREE.TextureLoader();
 const rgbeLoader = new RGBELoader();
 
-function loadGltf(url: string): Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }> {
-  return new Promise((resolve, reject) => {
+const rawGltfCache = new Map<string, Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>>();
+
+function loadGltfCached(url: string): Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }> {
+  const hit = rawGltfCache.get(url);
+  if (hit) return hit;
+  const prom = new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
     gltfLoader.load(url, (g) => resolve({ scene: g.scene, animations: g.animations }), undefined, reject);
+  });
+  rawGltfCache.set(url, prom);
+  return prom;
+}
+
+function cloneHumanSceneWithIndependentMaterials(rawScene: THREE.Group): THREE.Group {
+  const cloned = SkeletonUtils.clone(rawScene) as THREE.Group;
+  cloned.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map((m) => m.clone());
+    } else {
+      mesh.material = mesh.material.clone();
+    }
+  });
+  return cloned;
+}
+
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => resolve());
   });
 }
 
@@ -182,8 +219,9 @@ async function loadPbrSet(prefix: string, rx: number, ry: number): Promise<PbrTe
 }
 
 /**
- * Canonical Guitar Normalizer shared across Launch Preview, POV, and TPS:
+ * Canonical Guitar Normalizer shared across Boot Spinner, Launch Preview, POV, and TPS:
  *   Headstock = +X, Body = -X, Upper Horn/Low-E6 = +Y, Cutaway/Knobs = -Y, FrontFace = +Z
+ * Also measures exact physical 3D strap pin coordinates at the upper horn/bout tip and tail center rim.
  */
 export function normalizeGuitar(
   id: GuitarId,
@@ -232,6 +270,12 @@ export function normalizeGuitar(
   let neckMinZ = -0.02;
   let bodyFrontZ = finalBox.max.z * 0.65;
   let upperBoutY = finalBox.max.y * 0.65;
+  let lowerBoutMinY = -0.13;
+
+  let bestHornScore = -999;
+  const upperStrapPin = new THREE.Vector3(minX + len * 0.44, 0.115, 0);
+  let bestTailScore = 999;
+  const tailStrapPin = new THREE.Vector3(minX + 0.003, 0, 0);
 
   const neckVertsY: number[] = [];
   const neckVertsZ: number[] = [];
@@ -255,16 +299,39 @@ export function normalizeGuitar(
 
     const posAttr = mesh.geometry?.attributes?.position;
     if (!posAttr) return;
-    const step = Math.max(1, Math.floor(posAttr.count / 900));
-    for (let i = 0; i < posAttr.count; i += step) {
+    const sampleStep = Math.max(1, Math.floor(posAttr.count / 2400));
+    for (let i = 0; i < posAttr.count; i += sampleStep) {
       v.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
       const t = (v.x - minX) / len;
+
       if (t > 0.56 && t < 0.78) {
         neckVertsY.push(v.y);
         neckVertsZ.push(v.z);
       } else if (t > 0.12 && t < 0.36) {
         bodyVertsZ.push(v.z);
         bodyVertsY.push(v.y);
+      }
+
+      if (t > 0.08 && t < 0.44 && v.y < lowerBoutMinY) {
+        lowerBoutMinY = v.y;
+      }
+
+      // Upper horn tip / upper bout strap pin (t in [0.24, 0.50], upper rim y > 0.065)
+      if (t >= 0.24 && t <= 0.50 && v.y > 0.065) {
+        const hScore = v.x * 1.15 + v.y * 1.35;
+        if (hScore > bestHornScore) {
+          bestHornScore = hScore;
+          upperStrapPin.copy(v);
+        }
+      }
+
+      // Bottom tail center strap pin (t <= 0.06, near centerline |y| < 0.045)
+      if (t <= 0.06 && Math.abs(v.y) < 0.045) {
+        const tScore = v.x + Math.abs(v.y) * 0.5;
+        if (tScore < bestTailScore) {
+          bestTailScore = tScore;
+          tailStrapPin.copy(v);
+        }
       }
     }
   });
@@ -296,6 +363,9 @@ export function normalizeGuitar(
       neckBackZ: Math.min(-0.015, neckMinZ),
       neckBottomY: Math.min(-0.018, (neckMinY - neckMaxY) * 0.5),
       upperBoutY: Math.max(0.11, upperBoutY),
+      lowerBoutY: Math.max(0.11, Math.abs(lowerBoutMinY)),
+      upperStrapPin,
+      tailStrapPin,
     },
   };
 }
@@ -365,7 +435,6 @@ function stripCoveredMakeHumanGeometry(root: THREE.Group): void {
     bodyMesh.geometry = geo;
   }
 
-  // Also strip open-toed flip-flop triangles below jean cuff (y < 0.072) so stage boots cleanly replace sandals
   if (suitMesh.geometry.index) {
     const sGeo = suitMesh.geometry.clone();
     const sIdx = sGeo.index!;
@@ -404,7 +473,6 @@ function attachStageFootwearIfBarefoot(root: THREE.Group): void {
 
   for (const side of ['Left', 'Right'] as const) {
     const foot = root.getObjectByName(`${side}Foot`);
-    const toe = root.getObjectByName(`${side}ToeBase`);
     if (!foot) continue;
 
     const existing = foot.getObjectByName(`CustomStageBoot_${side}`);
@@ -413,40 +481,26 @@ function attachStageFootwearIfBarefoot(root: THREE.Group): void {
     const boot = new THREE.Group();
     boot.name = `CustomStageBoot_${side}`;
 
-    const invFoot = new THREE.Matrix4().copy(foot.matrixWorld).invert();
-    const toeLocal = new THREE.Vector3(0, 0.12, 0.02);
-    if (toe) {
-      toe.getWorldPosition(toeLocal).applyMatrix4(invFoot);
-    }
-
-    // Align boot local axes strictly with foot world orientation (Forward along +Z, Up along +Y relative to ground)
     const fWorldQ = new THREE.Quaternion();
     foot.getWorldQuaternion(fWorldQ);
-    const invFQ = fWorldQ.clone().invert();
-    boot.quaternion.copy(invFQ);
+    boot.quaternion.copy(fWorldQ.invert());
 
-    const dir = new THREE.Vector3(toeLocal.x, 0, toeLocal.z).normalize();
-    const yawQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1));
-    void dir;
-    void yawQ;
-
-    // Grounded leather ankle boot wrapping heel (-0.055) -> toe tip (+0.205) and ankle shaft up into jeans cuff (+0.07)
     const bootUpper = new THREE.Mesh(new THREE.BoxGeometry(0.102, 0.068, 0.245), leatherMat);
     bootUpper.position.set(0, -0.022, 0.072);
-    bootUpper.castShadow = true;
+    bootUpper.castShadow = false;
 
     const toeCap = new THREE.Mesh(new THREE.SphereGeometry(0.051, 14, 10), leatherMat);
     toeCap.scale.set(1.0, 0.65, 1.35);
     toeCap.position.set(0, -0.03, 0.175);
-    toeCap.castShadow = true;
+    toeCap.castShadow = false;
 
     const ankleShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.05, 0.115, 14), leatherMat);
     ankleShaft.position.set(0, 0.022, -0.004);
-    ankleShaft.castShadow = true;
+    ankleShaft.castShadow = false;
 
     const rubberSole = new THREE.Mesh(new THREE.BoxGeometry(0.108, 0.024, 0.265), soleMat);
     rubberSole.position.set(0, -0.06, 0.075);
-    rubberSole.castShadow = true;
+    rubberSole.castShadow = false;
 
     boot.add(bootUpper, toeCap, ankleShaft, rubberSole);
     foot.add(boot);
@@ -465,7 +519,7 @@ function configureHumanMaterials(root: THREE.Group, isHero: boolean): void {
     }
 
     mesh.castShadow = isHero;
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = isHero;
     mesh.frustumCulled = false;
 
     const mat = mesh.material as THREE.MeshStandardMaterial;
@@ -487,7 +541,6 @@ function configureHumanMaterials(root: THREE.Group, isHero: boolean): void {
       mat.roughness = Math.max(0.78, mat.roughness || 0.85);
       mat.metalness = Math.min(0.1, mat.metalness || 0.0);
       mat.envMapIntensity = 0.55;
-      // Inflate layered MakeHuman clothing shell outward along skinned normal so body skin never clips through sleeves
       if (/casualsuit/i.test(lower) && !mat.userData.__suitLoftApplied) {
         mat.userData.__suitLoftApplied = true;
         mat.customProgramCacheKey = () => 'suit-loft-v2';
@@ -525,10 +578,6 @@ function computeRestOffsets(targetRoot: THREE.Object3D, sourceRoot: THREE.Object
   return offsets;
 }
 
-/**
- * Retargets Mixamo animation clips onto a single temporary bone proxy so startup
- * never clones heavy skinned character geometry multiple times.
- */
 function retargetClipFast(
   targetRig: THREE.Object3D,
   offsets: Map<string, THREE.Quaternion>,
@@ -595,92 +644,146 @@ function retargetClipFast(
   return new THREE.AnimationClip(srcClip.name, duration, tracks);
 }
 
-export async function loadPrimaryStageAssets(
+/**
+ * Loads, normalizes, retargets, and pre-bakes 100% of game assets upfront during the
+ * spinning 3D Stratocaster 0% -> 100% boot screen, yielding frames between CPU steps
+ * so the loader spins at a locked 60 FPS and gameplay has zero deferred loading stutters.
+ */
+export async function loadCompleteStageBundle(
   initialGuitarId: GuitarId,
   initialVenueId: VenueId,
   initialCharId: CharacterId,
-  onProgress?: (pct: number, msg: string) => void
+  onStratReady: (strat: NormalizedGuitarAsset) => void,
+  onProgress: (pct: number, status: string) => void
 ): Promise<StageAssets> {
-  const guitarCache = new Map<GuitarId, Promise<NormalizedGuitarAsset>>();
-  const envCache = new Map<VenueId, Promise<THREE.Texture>>();
-  const charCache = new Map<CharacterId, Promise<LoadedCharacterAsset>>();
+  onProgress(2, 'Loading Stratocaster...');
 
-  const animGltfPromise = loadGltf(`${BASE}models/animations.glb`);
+  // 1. Load Stratocaster immediately so the 3D spinning loader model appears right away
+  const stratItem = GUITAR_CATALOG[0];
+  const stratRaw = await loadGltfCached(`${BASE}models/${stratItem.modelFile}`);
+  const stratAsset = normalizeGuitar('strat', stratRaw.scene.clone(true));
+  onStratReady(stratAsset);
+  onProgress(8, 'Loading guitar collection...');
+  await nextFrame();
 
-  const getGuitar = (id: GuitarId): Promise<NormalizedGuitarAsset> => {
-    const existing = guitarCache.get(id);
-    if (existing) return existing;
-    const item = GUITAR_CATALOG.find((g) => g.id === id) ?? GUITAR_CATALOG[0];
-    const prom = loadGltf(`${BASE}models/${item.modelFile}`).then((g) => normalizeGuitar(item.id, g.scene));
-    guitarCache.set(id, prom);
-    return prom;
+  // Kick off remaining network downloads concurrently in background browser HTTP pipeline
+  const animPromise = loadGltfCached(`${BASE}models/animations.glb`);
+  const guitarPromises = GUITAR_CATALOG.slice(1).map((g) =>
+    loadGltfCached(`${BASE}models/${g.modelFile}`).then((raw) => ({ item: g, raw }))
+  );
+  const charPromises = CHARACTER_CATALOG.map((c) =>
+    loadGltfCached(`${BASE}models/${c.modelFile}`).then((raw) => ({ entry: c, raw }))
+  );
+  const drummerPromise = loadGltfCached(`${BASE}models/band_drummer.glb`);
+  const crowdLeadPromise = loadGltfCached(`${BASE}models/crowd_lead.glb`);
+  const crowdWomanPromise = loadGltfCached(`${BASE}models/crowd_woman.glb`);
+  const ampPromise = loadGltfCached(`${BASE}models/amp_cab.glb`);
+  const floodPromise = loadGltfCached(`${BASE}models/stage_floodlight.glb`);
+  const woodPromise = loadPbrSet('stage_wood', 6, 4);
+  const concretePromise = loadPbrSet('arena_concrete', 14, 14);
+  const hdrPromises = VENUE_CATALOG.map((v) =>
+    rgbeLoader.loadAsync(`${BASE}env/${v.hdrFile}`).then((tex) => ({ id: v.id, tex }))
+  );
+
+  // 2. Normalize all 7 guitars (8% -> 24%)
+  const allGuitars = new Map<GuitarId, NormalizedGuitarAsset>();
+  allGuitars.set('strat', stratAsset);
+  const loadedGuitars = await Promise.all(guitarPromises);
+  for (let i = 0; i < loadedGuitars.length; i++) {
+    const { item, raw } = loadedGuitars[i];
+    const norm = normalizeGuitar(item.id, raw.scene.clone(true));
+    allGuitars.set(item.id, norm);
+    onProgress(10 + Math.round(((i + 1) / loadedGuitars.length) * 14), `Tuning ${item.name}...`);
+    await nextFrame();
+  }
+
+  // 3. Load animations & prepare all 4 playable characters + TorsoSurfaceMap + HeadFit (24% -> 52%)
+  const animGltf = await animPromise;
+  const findClip = (name: string): THREE.AnimationClip =>
+    animGltf.animations.find((c) => c.name === name) ?? animGltf.animations[0];
+
+  const allCharacters = new Map<CharacterId, LoadedCharacterAsset>();
+  const loadedChars = await Promise.all(charPromises);
+  for (let i = 0; i < loadedChars.length; i++) {
+    const { entry, raw } = loadedChars[i];
+    onProgress(26 + Math.round((i / loadedChars.length) * 24), `Rigging guitarist ${entry.name}...`);
+    await nextFrame();
+
+    const tpl = cloneHumanSceneWithIndependentMaterials(raw.scene);
+    configureHumanMaterials(tpl, true);
+    buildTorsoSurfaceMap(tpl, `hero_${entry.id}`);
+    prewarmCharacterHeadFit(tpl);
+
+    const scratch = SkeletonUtils.clone(tpl) as THREE.Group;
+    const offsets = computeRestOffsets(scratch, animGltf.scene);
+    const clips: HumanClips = {
+      idle: retargetClipFast(scratch, offsets, animGltf.scene, findClip('idle'), 10),
+      walk: retargetClipFast(scratch, offsets, animGltf.scene, findClip('walk'), 12),
+      run: retargetClipFast(scratch, offsets, animGltf.scene, findClip('run'), 12),
+      agree: retargetClipFast(scratch, offsets, animGltf.scene, findClip('agree'), 10),
+    };
+    allCharacters.set(entry.id, { id: entry.id, template: tpl, clips });
+    onProgress(26 + Math.round(((i + 1) / loadedChars.length) * 26), `Ready: ${entry.name}`);
+    await nextFrame();
+  }
+
+  const buildSingleIdleClip = (template: THREE.Group, fps = 8): THREE.AnimationClip => {
+    const scratch = SkeletonUtils.clone(template) as THREE.Group;
+    const offsets = computeRestOffsets(scratch, animGltf.scene);
+    return retargetClipFast(scratch, offsets, animGltf.scene, findClip('idle'), fps);
   };
 
-  const getVenueEnv = (id: VenueId): Promise<THREE.Texture> => {
-    const existing = envCache.get(id);
-    if (existing) return existing;
-    const item = VENUE_CATALOG.find((v) => v.id === id) ?? VENUE_CATALOG[0];
-    const prom = rgbeLoader.loadAsync(`${BASE}env/${item.hdrFile}`);
-    envCache.set(id, prom);
-    return prom;
-  };
+  // 4. Prepare Backing Band (Drummer + Bassist) & Crowd Templates (52% -> 74%)
+  onProgress(54, 'Setting up drummer and backing band...');
+  await nextFrame();
 
-  const getCharacter = (id: CharacterId): Promise<LoadedCharacterAsset> => {
-    const existing = charCache.get(id);
-    if (existing) return existing;
-    const entry = CHARACTER_CATALOG.find((c) => c.id === id) ?? CHARACTER_CATALOG[0];
-    const prom = Promise.all([loadGltf(`${BASE}models/${entry.modelFile}`), animGltfPromise]).then(
-      ([charGltf, animGltf]) => {
-        configureHumanMaterials(charGltf.scene, true);
-        const findClip = (name: string): THREE.AnimationClip =>
-          animGltf.animations.find((c) => c.name === name) ?? animGltf.animations[0];
-
-        const scratch = SkeletonUtils.clone(charGltf.scene) as THREE.Group;
-        const offsets = computeRestOffsets(scratch, animGltf.scene);
-        const clips: HumanClips = {
-          idle: retargetClipFast(scratch, offsets, animGltf.scene, findClip('idle'), 10),
-          walk: retargetClipFast(scratch, offsets, animGltf.scene, findClip('walk'), 12),
-          run: retargetClipFast(scratch, offsets, animGltf.scene, findClip('run'), 12),
-          agree: retargetClipFast(scratch, offsets, animGltf.scene, findClip('agree'), 10),
-        };
-        return { id, template: charGltf.scene, clips };
-      }
-    );
-    charCache.set(id, prom);
-    return prom;
-  };
-
-  let completed = 0;
-  const totalTasks = 8;
-  const track = <T>(p: Promise<T>, label: string): Promise<T> =>
-    p.then((res) => {
-      completed++;
-      onProgress?.(Math.min(96, Math.round((completed / totalTasks) * 90)), label);
-      return res;
-    });
-
-  onProgress?.(8, 'Preparing stage and gear...');
-
-  const [
-    initialCharacter,
-    animGltf,
-    allGuitars,
-    ampGltf,
-    floodGltf,
-    stageWoodPBR,
-    arenaConcretePBR,
-    envTexture,
-  ] = await Promise.all([
-    track(getCharacter(initialCharId), 'Loading guitarist rig...'),
-    track(animGltfPromise, 'Loading motion capture...'),
-    track(Promise.all(GUITAR_CATALOG.map((g) => getGuitar(g.id))), 'Loading guitar collection...'),
-    track(loadGltf(`${BASE}models/amp_cab.glb`), 'Setting up amps...'),
-    track(loadGltf(`${BASE}models/stage_floodlight.glb`), 'Rigging lighting...'),
-    track(loadPbrSet('stage_wood', 6, 4), 'Surfacing stage deck...'),
-    track(loadPbrSet('arena_concrete', 14, 14), 'Surfacing arena floor...'),
-    track(getVenueEnv(initialVenueId), 'Compiling venue lighting...'),
+  const [bassistRaw, drummerRaw, crowdLeadRaw, crowdWomanRaw, crowdCasualRaw] = await Promise.all([
+    loadGltfCached(`${BASE}models/band_bassist.glb`),
+    drummerPromise,
+    crowdLeadPromise,
+    crowdWomanPromise,
+    loadGltfCached(`${BASE}models/crowd_casual.glb`),
   ]);
-  const initialGuitar = allGuitars.find((g) => g.id === initialGuitarId) ?? allGuitars[0];
+
+  const bassistTemplate = cloneHumanSceneWithIndependentMaterials(bassistRaw.scene);
+  configureHumanMaterials(bassistTemplate, true);
+  buildTorsoSurfaceMap(bassistTemplate, 'band_bassist');
+  const bassistClip = buildSingleIdleClip(bassistTemplate, 8);
+  onProgress(60, 'Rigging stage drummer...');
+  await nextFrame();
+
+  const drummerTemplate = cloneHumanSceneWithIndependentMaterials(drummerRaw.scene);
+  configureHumanMaterials(drummerTemplate, false);
+  const drummerClip = buildSingleIdleClip(drummerTemplate, 8);
+  onProgress(66, 'Assembling concert crowd...');
+  await nextFrame();
+
+  const crowdLeadTpl = cloneHumanSceneWithIndependentMaterials(crowdLeadRaw.scene);
+  configureHumanMaterials(crowdLeadTpl, false);
+  const crowdWomanTpl = cloneHumanSceneWithIndependentMaterials(crowdWomanRaw.scene);
+  configureHumanMaterials(crowdWomanTpl, false);
+  const crowdCasualTpl = cloneHumanSceneWithIndependentMaterials(crowdCasualRaw.scene);
+  configureHumanMaterials(crowdCasualTpl, false);
+
+  const crowdTemplates = [
+    { template: crowdLeadTpl, clip: buildSingleIdleClip(crowdLeadTpl, 8) },
+    { template: crowdWomanTpl, clip: buildSingleIdleClip(crowdWomanTpl, 8) },
+    { template: crowdCasualTpl, clip: buildSingleIdleClip(crowdCasualTpl, 8) },
+  ];
+  onProgress(74, 'Surfacing stage & venues...');
+  await nextFrame();
+
+  // 5. Stage Props, PBR Maps, Procedural Textures, and All 3 Venue HDRIs (74% -> 88%)
+  prewarmStageTextures();
+  await nextFrame();
+
+  const [ampGltf, floodGltf, stageWoodPBR, arenaConcretePBR, hdrEntries] = await Promise.all([
+    ampPromise,
+    floodPromise,
+    woodPromise,
+    concretePromise,
+    Promise.all(hdrPromises),
+  ]);
 
   for (const propRoot of [ampGltf.scene, floodGltf.scene]) {
     propRoot.traverse((o) => {
@@ -692,66 +795,48 @@ export async function loadPrimaryStageAssets(
     });
   }
 
-  const buildCrowdClips = (template: THREE.Group, clipName: 'idle' | 'agree', fps = 8): THREE.AnimationClip => {
-    const src = animGltf.animations.find((c) => c.name === clipName) ?? animGltf.animations[0];
-    const scratch = SkeletonUtils.clone(template) as THREE.Group;
-    const offsets = computeRestOffsets(scratch, animGltf.scene);
-    return retargetClipFast(scratch, offsets, animGltf.scene, src, fps);
+  const allVenueEnvs = new Map<VenueId, THREE.Texture>();
+  for (const h of hdrEntries) {
+    allVenueEnvs.set(h.id, h.tex);
+  }
+
+  onProgress(88, 'Building 3D concert arena...');
+  await nextFrame();
+
+  const getGuitarSync = (id: GuitarId): NormalizedGuitarAsset =>
+    allGuitars.get(id) ?? allGuitars.get('strat')!;
+  const getCharacterSync = (id: CharacterId): LoadedCharacterAsset =>
+    allCharacters.get(id) ?? allCharacters.get('alex')!;
+  const getVenueEnvSync = (id: VenueId): THREE.Texture =>
+    allVenueEnvs.get(id) ?? allVenueEnvs.get('hall')!;
+
+  const secondary: SecondaryStageAssets = {
+    bassistTemplate,
+    bassistClip,
+    drummerTemplate,
+    drummerClip,
+    crowdTemplates,
+    bassGuitar: getGuitarSync('bass'),
   };
 
-  onProgress?.(100, 'Ready to shred');
-
   return {
-    initialCharacter,
-    initialGuitar,
+    initialCharacter: getCharacterSync(initialCharId),
+    initialGuitar: getGuitarSync(initialGuitarId),
     initialVenueId,
     ampCab: ampGltf.scene,
     stageFloodlight: floodGltf.scene,
     stageWoodPBR,
     arenaConcretePBR,
-    envTexture,
-    getGuitar,
-    getVenueEnv,
-    getCharacter,
-    buildCrowdClips,
-  };
-}
-
-/**
- * Streams bassist, drummer, bass guitar, and lightweight crowd assets strictly
- * after the player is already active on stage to avoid any startup frame freeze.
- */
-export async function loadSecondaryStageAssets(primary: StageAssets): Promise<SecondaryStageAssets> {
-  const [bassistGltf, drummerGltf, bassGltf, crowdLeadGltf, crowdWomanGltf, crowdCasualGltf] = await Promise.all([
-    loadGltf(`${BASE}models/band_bassist.glb`),
-    loadGltf(`${BASE}models/band_drummer.glb`),
-    primary.getGuitar('bass'),
-    loadGltf(`${BASE}models/crowd_lead.glb`),
-    loadGltf(`${BASE}models/crowd_woman.glb`),
-    loadGltf(`${BASE}models/crowd_casual.glb`),
-  ]);
-
-  configureHumanMaterials(bassistGltf.scene, true);
-  configureHumanMaterials(drummerGltf.scene, false);
-  configureHumanMaterials(crowdLeadGltf.scene, false);
-  configureHumanMaterials(crowdWomanGltf.scene, false);
-  configureHumanMaterials(crowdCasualGltf.scene, false);
-
-  const bassistClip = primary.buildCrowdClips(bassistGltf.scene, 'idle', 8);
-  const drummerClip = primary.buildCrowdClips(drummerGltf.scene, 'idle', 8);
-
-  const crowdTemplates = [
-    { template: crowdLeadGltf.scene, clip: primary.buildCrowdClips(crowdLeadGltf.scene, 'idle', 8) },
-    { template: crowdWomanGltf.scene, clip: primary.buildCrowdClips(crowdWomanGltf.scene, 'idle', 8) },
-    { template: crowdCasualGltf.scene, clip: primary.buildCrowdClips(crowdCasualGltf.scene, 'idle', 8) },
-  ];
-
-  return {
-    bassistTemplate: bassistGltf.scene,
-    bassistClip,
-    drummerTemplate: drummerGltf.scene,
-    drummerClip,
-    crowdTemplates,
-    bassGuitar: bassGltf,
+    envTexture: getVenueEnvSync(initialVenueId),
+    secondary,
+    allGuitars,
+    allCharacters,
+    allVenueEnvs,
+    getGuitarSync,
+    getVenueEnvSync,
+    getCharacterSync,
+    getGuitar: (id) => Promise.resolve(getGuitarSync(id)),
+    getVenueEnv: (id) => Promise.resolve(getVenueEnvSync(id)),
+    getCharacter: (id) => Promise.resolve(getCharacterSync(id)),
   };
 }

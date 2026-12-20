@@ -410,3 +410,16 @@ export function getStageCurtainTextures(): PbrMaterialMaps {
   cache.set(key, maps);
   return maps;
 }
+
+/**
+ * Generates and caches all procedural PBR stage maps upfront during the loading bar
+ * so entering the stage never triggers synchronous canvas pixel generation.
+ */
+export function prewarmStageTextures(): void {
+  getCymbalTextures();
+  getCoatedDrumheadTextures();
+  getKickFrontHeadTexture();
+  getLeatherStrapTextures();
+  getSpeakerGrilleTextures();
+  getStageCurtainTextures();
+}
