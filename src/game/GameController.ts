@@ -45,6 +45,7 @@ export interface GameControllerCallbacks {
   onHudUpdate: (snap: HudSnapshot) => void;
   onSongFinished: (stats: SongFinishStats) => void;
   onToast: (msg: string, accent?: string) => void;
+  onCycleGuitar?: (dir: 1 | -1) => void;
   onToggleMinimalHud?: () => void;
   onToggleRigDrawer?: () => void;
 }
@@ -68,7 +69,7 @@ export class GameController {
   public readonly songs: ConcertSong[] = createConcertSongs();
 
   private mode: GameMode = 'freeplay';
-  private moveScheme: MoveScheme = 'arrows';
+  private moveScheme: MoveScheme = 'wasd';
   private preset: PresetKey = 'clean';
   private guitarId: GuitarId = 'strat';
   private venueId: VenueId = 'hall';
@@ -521,13 +522,13 @@ export class GameController {
     if (this.moveScheme === 'arrows') {
       if (this.pressedKeys.has('ArrowLeft')) mx -= 1;
       if (this.pressedKeys.has('ArrowRight')) mx += 1;
-      if (this.pressedKeys.has('ArrowUp')) my -= 1;
-      if (this.pressedKeys.has('ArrowDown')) my += 1;
+      if (this.pressedKeys.has('ArrowUp')) my += 1;
+      if (this.pressedKeys.has('ArrowDown')) my -= 1;
     } else {
       if (this.pressedKeys.has('KeyA')) mx -= 1;
       if (this.pressedKeys.has('KeyD')) mx += 1;
-      if (this.pressedKeys.has('KeyW')) my -= 1;
-      if (this.pressedKeys.has('KeyS')) my += 1;
+      if (this.pressedKeys.has('KeyW')) my += 1;
+      if (this.pressedKeys.has('KeyS')) my -= 1;
     }
 
     const sprinting = this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight');
@@ -541,12 +542,14 @@ export class GameController {
 
       this.pressedKeys.add(e.code);
 
-      // Prevent arrow / space page scrolling
+      // Prevent arrow / page / space page scrolling
       if (
         e.code === 'ArrowUp' ||
         e.code === 'ArrowDown' ||
         e.code === 'ArrowLeft' ||
         e.code === 'ArrowRight' ||
+        e.code === 'PageUp' ||
+        e.code === 'PageDown' ||
         e.code === 'Space' ||
         e.code === 'Enter'
       ) {
@@ -556,6 +559,16 @@ export class GameController {
       if (e.repeat) return;
 
       const key = e.key.toLowerCase();
+
+      // Scroll keys / shortcuts for cycling guitars
+      if (e.code === 'PageUp') {
+        this.callbacks.onCycleGuitar?.(-1);
+        return;
+      }
+      if (e.code === 'PageDown') {
+        this.callbacks.onCycleGuitar?.(1);
+        return;
+      }
 
       // Global shortcuts
       if (e.code === 'Tab') {
@@ -631,7 +644,7 @@ export class GameController {
       }
 
       if (key >= '1' && key <= '6') {
-        const strIdx = 6 - Number(key);
+        const strIdx = Number(key) - 1;
         this.pluckSingleString(strIdx);
         return;
       }

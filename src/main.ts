@@ -140,17 +140,35 @@ async function bootstrap(): Promise<void> {
   const preview = new LaunchGuitarPreview(guitarPreviewCanvas);
   void preview.showGuitar(selectedGuitarId);
 
+  const selectLaunchGuitar = (id: GuitarId): void => {
+    selectedGuitarId = id;
+    for (const b of guitarPickButtons) {
+      b.classList.toggle('active', b.dataset.guitar === id);
+    }
+    void preview.showGuitar(id);
+  };
+
   for (const btn of guitarPickButtons) {
     btn.addEventListener('click', () => {
       const id = btn.dataset.guitar as GuitarId | undefined;
-      if (!id) return;
-      selectedGuitarId = id;
-      for (const b of guitarPickButtons) {
-        b.classList.toggle('active', b.dataset.guitar === id);
-      }
-      void preview.showGuitar(id);
+      if (id) selectLaunchGuitar(id);
     });
   }
+
+  let launchWheelMs = 0;
+  launchScreen.addEventListener(
+    'wheel',
+    (e) => {
+      if (launchScreen.classList.contains('hidden') || Math.abs(e.deltaY) < 4) return;
+      const now = performance.now();
+      if (now - launchWheelMs < 150) return;
+      launchWheelMs = now;
+      const idx = GUITAR_CATALOG.findIndex((g) => g.id === selectedGuitarId);
+      const nextIdx = (idx + (e.deltaY > 0 ? 1 : -1) + GUITAR_CATALOG.length) % GUITAR_CATALOG.length;
+      selectLaunchGuitar(GUITAR_CATALOG[nextIdx].id);
+    },
+    { passive: true }
+  );
 
   for (const btn of venuePickButtons) {
     btn.addEventListener('click', () => {
@@ -179,11 +197,34 @@ async function bootstrap(): Promise<void> {
 
   let controller: GameController;
   let hudHidden = false;
+  let guitarSwitchSeq = 0;
+
+  const switchActiveGuitar = async (id: GuitarId, applyTone = true): Promise<void> => {
+    const seq = ++guitarSwitchSeq;
+    selectedGuitarId = id;
+    const item = GUITAR_CATALOG.find((g) => g.id === id) ?? GUITAR_CATALOG[0];
+    controller.setGuitarId(id);
+    if (applyTone) {
+      controller.applyPreset(item.defaultPreset, false);
+    }
+    showToast(item.name);
+    const guitarAsset = await assets.getGuitar(id);
+    if (seq !== guitarSwitchSeq) return;
+    stageScene.setGuitar(guitarAsset);
+  };
+
+  const cycleStageGuitar = (dir: 1 | -1): void => {
+    if (!launchScreen.classList.contains('hidden')) return;
+    const idx = GUITAR_CATALOG.findIndex((g) => g.id === selectedGuitarId);
+    const nextIdx = (idx + dir + GUITAR_CATALOG.length) % GUITAR_CATALOG.length;
+    void switchActiveGuitar(GUITAR_CATALOG[nextIdx].id, true);
+  };
 
   const stageScene = new StageScene(stageContainer, assets, {
     onPadPreset: (preset) => controller.applyPreset(preset, true),
     onZoneChange: (nearCrowd) => controller.triggerZoneChange(nearCrowd),
     onPointerLockChange: (locked) => reticleDot.classList.toggle('hidden', !locked),
+    onScrollGuitar: cycleStageGuitar,
   });
 
   const hudChord = getEl<HTMLDivElement>('hudChord');
@@ -242,18 +283,6 @@ async function bootstrap(): Promise<void> {
     }, 1500);
   };
 
-  const switchActiveGuitar = async (id: GuitarId, applyTone = true): Promise<void> => {
-    selectedGuitarId = id;
-    const item = GUITAR_CATALOG.find((g) => g.id === id) ?? GUITAR_CATALOG[0];
-    const guitarAsset = await assets.getGuitar(id);
-    stageScene.setGuitar(guitarAsset);
-    controller.setGuitarId(id);
-    if (applyTone) {
-      controller.applyPreset(item.defaultPreset, false);
-    }
-    showToast(item.name);
-  };
-
   const switchActiveVenue = async (id: VenueId, notify = true): Promise<void> => {
     selectedVenueId = id;
     const item = VENUE_CATALOG.find((v) => v.id === id) ?? VENUE_CATALOG[0];
@@ -270,13 +299,17 @@ async function bootstrap(): Promise<void> {
     hudRigSub.textContent = `${gEntry.name} · ${AMP_PRESETS[snap.preset].label} · ${vEntry.name}`;
 
     btnHudMode.textContent = snap.mode === 'freeplay' ? 'Serbest' : 'Ritim';
-    btnHudView.textContent = ['TPS', 'POV', 'Sahne', 'Salon'][stageScene.getCameraMode()] ?? 'POV';
+    btnHudView.textContent = ['TPS', 'POV', 'Sahne', 'Salon'][stageScene.getCameraMode()] ?? 'TPS';
 
     hudRhythmStats.classList.toggle('hidden', snap.mode !== 'rhythm');
     hudRhythmScore.textContent = snap.score.toLocaleString('tr-TR');
     hudRhythmCombo.textContent = `${snap.combo}x`;
 
     freeplayHint.classList.toggle('hidden', snap.mode !== 'freeplay');
+    freeplayHint.textContent =
+      snap.moveScheme === 'wasd'
+        ? 'WASD Yürü · Fare Bak · Y–P / J–N Akor · 1–6 Tel · Space Vuruş · Scroll Gitar · V Kamera · Esc Ayarlar'
+        : 'Ok Tuşları Yürü · Q–G Akor · 1–6 Tel · Space Vuruş · Scroll Gitar · V Kamera · Esc Ayarlar';
     rhythmPanel.classList.toggle('hidden', snap.mode !== 'rhythm');
 
     btnModeFreeplay.classList.toggle('active', snap.mode === 'freeplay');
@@ -333,6 +366,7 @@ async function bootstrap(): Promise<void> {
     onHudUpdate: renderHud,
     onSongFinished: showSongRecap,
     onToast: showToast,
+    onCycleGuitar: cycleStageGuitar,
     onToggleMinimalHud: () => {
       hudHidden = !hudHidden;
       hudRoot.style.opacity = hudHidden ? '0' : '1';

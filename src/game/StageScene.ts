@@ -31,6 +31,7 @@ export interface StageSceneCallbacks {
   onPadPreset?: (preset: PresetKey) => void;
   onZoneChange?: (nearCrowd: boolean) => void;
   onPointerLockChange?: (locked: boolean) => void;
+  onScrollGuitar?: (dir: 1 | -1) => void;
 }
 
 /**
@@ -64,12 +65,13 @@ export class StageScene {
   private readonly inputVec = new THREE.Vector2(0, 0);
   private isSprinting = false;
 
-  private cameraMode: CameraMode = 1; // Open directly in authentic POV or switch seamlessly with V
+  private cameraMode: CameraMode = 0; // Start directly in Third-Person Over-Shoulder (TPS), toggle with V
   private zoomOffset = 0;
+  private lastWheelSwitchMs = 0;
   private isDraggingCam = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
-  private readonly camLookCurrent = new THREE.Vector3(0, STAGE_Y + 1.45, 4);
+  private readonly camLookCurrent = new THREE.Vector3(0, STAGE_Y + 1.48, 7.05);
   private povWalkBob = 0;
 
   private spotLights: THREE.SpotLight[] = [];
@@ -105,6 +107,8 @@ export class StageScene {
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.06, 100);
+    this.camera.position.set(this.playerX + 0.42, STAGE_Y + 1.93, this.playerZ - 2.6);
+    this.camera.lookAt(this.camLookCurrent);
     this.scene.add(this.camera);
 
     this.engine = new ConcertRenderer(container, this.scene, assets.envTexture);
@@ -388,7 +392,11 @@ export class StageScene {
       'wheel',
       (e) => {
         e.preventDefault();
-        this.zoomOffset = THREE.MathUtils.clamp(this.zoomOffset + e.deltaY * 0.003, -0.8, 4.0);
+        if (Math.abs(e.deltaY) < 4) return;
+        const now = performance.now();
+        if (now - this.lastWheelSwitchMs < 150) return;
+        this.lastWheelSwitchMs = now;
+        this.callbacks.onScrollGuitar?.(e.deltaY > 0 ? 1 : -1);
       },
       { passive: false }
     );
@@ -497,7 +505,7 @@ export class StageScene {
     let moveWorldZ = 0;
 
     if (hasInput) {
-      const angle = this.cameraMode === 0 || this.cameraMode === 1 ? this.lookYaw : 0;
+      const angle = this.cameraMode === 0 || this.cameraMode === 1 ? this.lookYaw : Math.PI;
       const forwardX = Math.sin(angle);
       const forwardZ = Math.cos(angle);
       const rightX = -Math.cos(angle);
