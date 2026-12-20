@@ -9,6 +9,7 @@ import {
 } from '../engine/HumanIK';
 import type { GuitarGeometrySpec, LoadedCharacterAsset, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
 import { applyCharacterAppearance, DEFAULT_APPEARANCE, type CharacterAppearance } from './CharacterCustomizer';
+import { DynamicGuitarStrap } from './GuitarStrap';
 import { createGuitarPickMesh } from './PovViewmodel';
 
 type AnimState = 'idle' | 'walk' | 'run';
@@ -27,6 +28,8 @@ export class GuitaristCharacter {
 
   private readonly guitarPivot = new THREE.Group();
   private readonly guitarMount = new THREE.Group();
+  private readonly guitarModelSlot = new THREE.Group();
+  private readonly strapRig: DynamicGuitarStrap;
   private readonly pickMesh: THREE.Mesh;
   private guitarSpec: GuitarGeometrySpec;
 
@@ -66,24 +69,14 @@ export class GuitaristCharacter {
     this.guitarMount.rotation.set(-0.08, 0.08, 0.34);
     this.guitarPivot.add(this.guitarMount);
 
-    const strapMat = new THREE.MeshStandardMaterial({ color: 0x171412, roughness: 0.8, metalness: 0.06 });
-    const strapCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.06, 0.14, -0.015),
-      new THREE.Vector3(0.11, 0.27, -0.07),
-      new THREE.Vector3(0.09, 0.29, -0.19),
-      new THREE.Vector3(-0.08, 0.14, -0.25),
-      new THREE.Vector3(-0.28, -0.05, -0.17),
-      new THREE.Vector3(-0.42, -0.09, -0.025),
-    ]);
-    const strap = new THREE.Mesh(new THREE.TubeGeometry(strapCurve, 28, 0.011, 6, false), strapMat);
-    strap.castShadow = true;
-    this.guitarPivot.add(strap);
+    this.strapRig = new DynamicGuitarStrap(this.guitarMount);
+    this.root.add(this.strapRig.group);
 
     this.pickMesh = createGuitarPickMesh();
     this.guitarPivot.add(this.pickMesh);
 
     this.guitarSpec = assets.initialGuitar.spec;
-    this.guitarMount.add(this.leftGripAnchor, this.rightPickAnchor);
+    this.guitarMount.add(this.guitarModelSlot, this.leftGripAnchor, this.rightPickAnchor);
     this.setGuitar(assets.initialGuitar);
     this.setCharacter(assets.initialCharacter, appearance);
     this.root.add(this.guitarPivot);
@@ -131,19 +124,16 @@ export class GuitaristCharacter {
   }
 
   public setGuitar(guitar: NormalizedGuitarAsset): void {
-    for (let i = this.guitarMount.children.length - 1; i >= 0; i--) {
-      const c = this.guitarMount.children[i];
-      if (c !== this.leftGripAnchor && c !== this.rightPickAnchor) {
-        this.guitarMount.remove(c);
-      }
-    }
-    this.guitarMount.add(guitar.root.clone());
+    this.guitarModelSlot.clear();
+    this.guitarModelSlot.add(guitar.root.clone());
     this.guitarSpec = guitar.spec;
+    this.strapRig.setGuitarDimensions(guitar.spec.length, guitar.spec.upperBoutY);
   }
 
   public setVisible(visible: boolean): void {
     this.model.visible = visible;
     this.guitarPivot.visible = visible;
+    this.strapRig.group.visible = visible;
   }
 
   public triggerStrum(direction: 'down' | 'up' = 'down', fretRatio = 0.28, chordIdx = 0): void {
@@ -282,5 +272,6 @@ export class GuitaristCharacter {
       alignBoneBasisYZ(this.rHand, this.tmpFingerDir, this.tmpPalmNorm);
     }
     applyRightPickPinchPose(this.model, this.pickMesh, this.strumEnergy, this.guitarWorldQ);
+    this.strapRig.update(this.root, this.model);
   }
 }

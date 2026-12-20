@@ -6,9 +6,12 @@ import { alignBoneBasisYZ, solveTwoBoneArmIK } from '../engine/HumanIK';
 import { buildConcertArena } from './ArenaBuilder';
 import type { LoadedCharacterAsset, NormalizedGuitarAsset, SecondaryStageAssets, StageAssets, VenueId } from './AssetLoader';
 import type { CharacterAppearance } from './CharacterCustomizer';
+import { buildDetailedDrumKit } from './DrumKitBuilder';
+import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
 import { PovViewmodel } from './PovViewmodel';
 import { RealisticCrowd } from './RealisticCrowd';
+import { getStageCurtainTextures } from './StageTextures';
 
 export type CameraMode = 0 | 1 | 2 | 3;
 
@@ -82,6 +85,7 @@ export class StageScene {
   private bassistMixer: THREE.AnimationMixer | null = null;
   private drummerMixer: THREE.AnimationMixer | null = null;
   private bassistModel: THREE.Group | null = null;
+  private bassistStrap: DynamicGuitarStrap | null = null;
   private bassAnchorL = new THREE.Object3D();
   private bassAnchorR = new THREE.Object3D();
   private secondaryAttached = false;
@@ -172,116 +176,82 @@ export class StageScene {
 
   private buildDrumKitRiser(): void {
     this.bandRiserGroup.position.set(0, STAGE_Y, -3.35);
-
-    const riser = new THREE.Mesh(
-      new THREE.BoxGeometry(3.8, 0.4, 2.25),
-      new THREE.MeshStandardMaterial({ color: 0x161514, roughness: 0.78, metalness: 0.14 })
-    );
-    riser.position.y = 0.2;
-    riser.receiveShadow = true;
-    riser.castShadow = true;
-    this.bandRiserGroup.add(riser);
-
-    const yBase = 0.4;
-    const shellMat = new THREE.MeshPhysicalMaterial({
-      color: 0x3b0d0c,
-      roughness: 0.22,
-      metalness: 0.25,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.12,
-    });
-    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.92, roughness: 0.16 });
-    const cymbalMat = new THREE.MeshStandardMaterial({ color: 0xd6a54a, metalness: 0.88, roughness: 0.22 });
-    const headMat = new THREE.MeshStandardMaterial({ color: 0xe5e0d8, roughness: 0.7 });
-
-    const kick = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.54, 24), shellMat);
-    kick.rotation.x = Math.PI / 2;
-    kick.position.set(0, yBase + 0.45, 0.35);
-    kick.castShadow = true;
-
-    const kickHead = new THREE.Mesh(
-      new THREE.CircleGeometry(0.42, 24),
-      new THREE.MeshStandardMaterial({ color: 0x121110, roughness: 0.45 })
-    );
-    kickHead.position.set(0, yBase + 0.45, 0.63);
-
-    const snare = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.15, 18), chromeMat);
-    snare.position.set(-0.45, yBase + 0.7, 0.08);
-    const snareHead = new THREE.Mesh(new THREE.CircleGeometry(0.2, 18), headMat);
-    snareHead.rotation.x = -Math.PI / 2;
-    snareHead.position.set(-0.45, yBase + 0.78, 0.08);
-
-    const tom1 = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.21, 16), shellMat);
-    tom1.position.set(-0.21, yBase + 0.96, 0.25);
-    tom1.rotation.x = 0.28;
-    const tom2 = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.23, 16), shellMat);
-    tom2.position.set(0.21, yBase + 0.94, 0.25);
-    tom2.rotation.x = 0.28;
-    const floorTom = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.4, 18), shellMat);
-    floorTom.position.set(0.55, yBase + 0.52, 0.02);
-
-    this.bandRiserGroup.add(kick, kickHead, snare, snareHead, tom1, tom2, floorTom);
-
-    for (const [cx, cy, tilt] of [
-      [-0.86, 1.35, 0.22],
-      [0.86, 1.4, -0.18],
-      [-0.72, 1.12, 0.04],
-    ] as const) {
-      const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, cy, 8), chromeMat);
-      stand.position.set(cx, yBase + cy / 2, 0.14);
-      const cym = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.35, 0.012, 24), cymbalMat);
-      cym.position.set(cx, yBase + cy, 0.14);
-      cym.rotation.x = 0.18;
-      cym.rotation.z = tilt;
-      this.bandRiserGroup.add(stand, cym);
-    }
-
+    buildDetailedDrumKit(this.bandRiserGroup);
     this.scene.add(this.bandRiserGroup);
   }
 
   private buildMicStand(): void {
-    const chrome = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.9, roughness: 0.18 });
-    const darkRubber = new THREE.MeshStandardMaterial({ color: 0x111113, roughness: 0.78 });
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xd8dce3, metalness: 0.92, roughness: 0.16 });
+    const darkRubber = new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.8 });
+    const meshGrilleMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.85, roughness: 0.45 });
     const group = new THREE.Group();
     group.position.set(0, STAGE_Y, 3.6);
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.035, 20), darkRubber);
-    base.position.y = 0.018;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 1.46, 10), chrome);
-    pole.position.y = 0.73;
-    const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.4, 8), chrome);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.08, 12), darkRubber);
+    hub.position.y = 0.08;
+    group.add(hub);
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.5;
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.34, 8), darkRubber);
+      leg.position.set(Math.cos(a) * 0.14, 0.045, Math.sin(a) * 0.14);
+      leg.lookAt(Math.cos(a) * 0.3, 0, Math.sin(a) * 0.3);
+      leg.rotateX(Math.PI / 2);
+      group.add(leg);
+    }
+
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.015, 1.46, 10), chrome);
+    pole.position.y = 0.76;
+    const clutch = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.05, 10), darkRubber);
+    clutch.position.y = 1.45;
+    const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.44, 8), chrome);
     boom.position.set(0, 1.46, 0.08);
     boom.rotation.x = 1.15;
-    const mic = new THREE.Mesh(new THREE.SphereGeometry(0.038, 12, 12), chrome);
-    mic.position.set(0, 1.52, 0.21);
-    group.add(base, pole, boom, mic);
+    const micHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.011, 0.12, 10), darkRubber);
+    micHandle.position.set(0, 1.5, 0.19);
+    micHandle.rotation.x = 1.28;
+    const micBall = new THREE.Mesh(new THREE.SphereGeometry(0.034, 14, 14), meshGrilleMat);
+    micBall.position.set(0, 1.53, 0.25);
+    group.add(pole, clutch, boom, micHandle, micBall);
     this.scene.add(group);
   }
 
   private buildMinimalBackdrop(): void {
-    // Dark acoustic panel curtain with subtle vertical ribbing & rear stage truss columns behind band
-    const panelMat = new THREE.MeshStandardMaterial({ color: 0x131211, roughness: 0.9, metalness: 0.08 });
-    const ribMat = new THREE.MeshStandardMaterial({ color: 0x1c1b19, roughness: 0.72, metalness: 0.25 });
-    const curtain = new THREE.Mesh(new THREE.PlaneGeometry(16.0, 5.0), panelMat);
+    // Rich pleated acoustic stage velvet drape & truss towers washed by warm uplights
+    const curtainMaps = getStageCurtainTextures();
+    const curtainMat = new THREE.MeshStandardMaterial({
+      map: curtainMaps.map,
+      normalMap: curtainMaps.normalMap,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughnessMap: curtainMaps.roughnessMap,
+      color: 0x262321,
+      roughness: 0.9,
+      metalness: 0.04,
+    });
+    const ribMat = new THREE.MeshStandardMaterial({ color: 0x2b2d33, roughness: 0.48, metalness: 0.65 });
+    const curtain = new THREE.Mesh(new THREE.PlaneGeometry(16.4, 5.0), curtainMat);
     curtain.position.set(0, 3.8, -5.2);
+    curtain.receiveShadow = true;
     this.scene.add(curtain);
 
     for (let x = -7.2; x <= 7.2; x += 2.4) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.14, 5.0, 0.14), ribMat);
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, 5.0, 0.16), ribMat);
       rib.position.set(x, 3.8, -5.12);
       this.scene.add(rib);
     }
 
+    // Subtle warm uplight canisters washing the draped backstage curtain
     const lampMat = new THREE.MeshStandardMaterial({
-      color: 0xffd7a3,
-      emissive: 0xffb35c,
-      emissiveIntensity: 1.3,
-      roughness: 0.3,
+      color: 0xffe4b8,
+      emissive: 0xffa64d,
+      emissiveIntensity: 1.6,
+      roughness: 0.25,
     });
     for (let x = -5.4; x <= 5.4; x += 1.8) {
       const pod = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 10), lampMat);
       pod.position.set(x, 6.1, -4.45);
-      this.scene.add(pod);
+      const upBar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.12), lampMat);
+      upBar.position.set(x, STAGE_Y + 0.03, -4.85);
+      this.scene.add(pod, upBar);
     }
   }
 
@@ -298,6 +268,18 @@ export class StageScene {
     const dAct = this.drummerMixer.clipAction(secondary.drummerClip);
     dAct.timeScale = 1.35;
     dAct.play();
+
+    // Give drummer realistic tapered wooden drumsticks in both hands
+    const stickMat = new THREE.MeshStandardMaterial({ color: 0xdfc195, roughness: 0.52, metalness: 0.04 });
+    const stickGeo = new THREE.CylinderGeometry(0.004, 0.007, 0.34, 8);
+    for (const hName of ['LeftHand', 'RightHand']) {
+      const hand = drummer.getObjectByName(hName);
+      if (!hand) continue;
+      const stick = new THREE.Mesh(stickGeo, stickMat);
+      stick.position.set(0, 0.12, 0.06);
+      stick.rotation.x = 0.65;
+      hand.add(stick);
+    }
     this.bandRiserGroup.add(drummer);
 
     const bassist = SkeletonUtils.clone(secondary.bassistTemplate) as THREE.Group;
@@ -307,7 +289,7 @@ export class StageScene {
     this.bassistMixer.clipAction(secondary.bassistClip).play();
 
     const bassPivot = new THREE.Group();
-    bassPivot.position.set(0.03, 1.1, 0.19);
+    bassPivot.position.set(0.03, 1.15, 0.2);
     bassPivot.rotation.set(-0.08, 0.08, 0.38);
     const bassMesh = secondary.bassGuitar.root.clone();
     bassPivot.add(bassMesh);
@@ -317,6 +299,11 @@ export class StageScene {
     this.bassAnchorR.position.set(bs.pickupX - 0.02, 0.08, bs.frontZ + 0.064);
     bassPivot.add(this.bassAnchorL, this.bassAnchorR);
     bassist.add(bassPivot);
+
+    this.bassistStrap = new DynamicGuitarStrap(bassPivot);
+    this.bassistStrap.setGuitarDimensions(bs.length, bs.upperBoutY);
+    bassist.add(this.bassistStrap.group);
+
     this.bassistModel = bassist;
     this.scene.add(bassist);
 
@@ -586,6 +573,7 @@ export class StageScene {
           tp2.set(0.35, -0.9, -0.2).applyQuaternion(this.bassistModel.quaternion);
           alignBoneBasisYZ(rHand, tp2, new THREE.Vector3(-0.1, -0.28, -0.95).applyQuaternion(this.bassistModel.quaternion));
         }
+        this.bassistStrap?.update(this.bassistModel, this.bassistModel);
       }
     }
     if (this.drummerMixer) this.drummerMixer.update(dt);

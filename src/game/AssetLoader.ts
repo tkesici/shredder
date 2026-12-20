@@ -162,7 +162,7 @@ function loadTexture(url: string, repeatX: number, repeatY: number, isColor: boo
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         tex.repeat.set(repeatX, repeatY);
-        tex.anisotropy = 4;
+        tex.anisotropy = 8;
         tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
         resolve(tex);
       },

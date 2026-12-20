@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AMP_PRESETS, type PresetKey } from '../audio/AmpPresets';
 import type { StageAssets, VenueId } from './AssetLoader';
+import { getSpeakerGrilleTextures } from './StageTextures';
 
 export interface ArenaBuildResult {
   spotLights: THREE.SpotLight[];
@@ -267,28 +268,36 @@ export function buildConcertArena(
   }
 
   // Textured Floor Monitors & Crowd Barricade
+  const grilleMaps = getSpeakerGrilleTextures();
   const wedgeCabMat = new THREE.MeshStandardMaterial({
     color: 0x161618,
     normalMap: assets.arenaConcretePBR.normalMap,
-    normalScale: new THREE.Vector2(0.4, 0.4),
+    normalScale: new THREE.Vector2(0.45, 0.45),
     roughness: 0.85,
     metalness: 0.08,
   });
   const grilleMat = new THREE.MeshStandardMaterial({
-    color: 0x26282c,
-    normalMap: assets.stageWoodPBR.normalMap,
-    roughness: 0.65,
-    metalness: 0.45,
+    map: grilleMaps.map,
+    normalMap: grilleMaps.normalMap,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    roughnessMap: grilleMaps.roughnessMap,
+    roughness: 0.52,
+    metalness: 0.72,
   });
   for (const wx of [-5.2, -2.0, 2.0, 5.2]) {
-    const wedge = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.28, 0.46), wedgeCabMat);
+    const wedge = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.29, 0.48), wedgeCabMat);
     wedge.position.set(wx, stageY + 0.13, 4.86);
     wedge.rotation.x = -0.44;
     wedge.castShadow = true;
     wedge.receiveShadow = true;
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.2, 0.03), grilleMat);
-    grille.position.set(0, 0.02, -0.22);
-    wedge.add(grille);
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.22, 0.03), grilleMat);
+    grille.position.set(0, 0.02, -0.23);
+    const logoTag = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.03, 0.01),
+      new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.9, roughness: 0.2 })
+    );
+    logoTag.position.set(0, -0.07, -0.246);
+    wedge.add(grille, logoTag);
     venueRoot.add(wedge);
   }
 
@@ -367,6 +376,9 @@ export function buildConcertArena(
       const box = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.34, 0.62), wedgeCabMat);
       box.position.set(0, -0.28 - b * 0.38, b * 0.04);
       box.rotation.x = b * 0.06;
+      const frontMesh = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.28, 0.025), grilleMat);
+      frontMesh.position.set(0, 0, 0.31);
+      box.add(frontMesh);
       cluster.add(box);
     }
     venueRoot.add(cluster);
