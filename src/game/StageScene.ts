@@ -4,7 +4,8 @@ import type { PresetKey } from '../audio/AmpPresets';
 import { ConcertRenderer } from '../engine/ConcertRenderer';
 import { alignBoneBasisYZ, solveTwoBoneArmIK } from '../engine/HumanIK';
 import { buildConcertArena } from './ArenaBuilder';
-import type { NormalizedGuitarAsset, SecondaryStageAssets, StageAssets, VenueId } from './AssetLoader';
+import type { LoadedCharacterAsset, NormalizedGuitarAsset, SecondaryStageAssets, StageAssets, VenueId } from './AssetLoader';
+import type { CharacterAppearance } from './CharacterCustomizer';
 import { GuitaristCharacter } from './GuitaristCharacter';
 import { PovViewmodel } from './PovViewmodel';
 import { RealisticCrowd } from './RealisticCrowd';
@@ -12,10 +13,10 @@ import { RealisticCrowd } from './RealisticCrowd';
 export type CameraMode = 0 | 1 | 2 | 3;
 
 export const CAMERA_MODE_LABELS: readonly string[] = [
-  'Omuz Üstü (TPS)',
-  'Birinci Şahıs (POV)',
-  'Ön Sahne',
-  'Salon Geniş',
+  'Over-Shoulder (TPS)',
+  'First-Person (POV)',
+  'Front Stage',
+  'Arena Wide',
 ];
 
 interface PedalPad {
@@ -147,7 +148,7 @@ export class StageScene {
     const keyDir = new THREE.DirectionalLight(0xfff0d8, 1.38);
     keyDir.position.set(4.5, 13, 7);
     keyDir.castShadow = true;
-    keyDir.shadow.mapSize.set(2048, 2048);
+    keyDir.shadow.mapSize.set(1024, 1024);
     keyDir.shadow.camera.near = 2;
     keyDir.shadow.camera.far = 36;
     keyDir.shadow.camera.left = -12;
@@ -325,6 +326,20 @@ export class StageScene {
   public setGuitar(guitar: NormalizedGuitarAsset): void {
     this.povViewmodel.setGuitar(guitar);
     this.guitarist.setGuitar(guitar);
+  }
+
+  public setCharacter(charAsset: LoadedCharacterAsset, appearance: CharacterAppearance): void {
+    this.guitarist.setCharacter(charAsset, appearance);
+    this.povViewmodel.setCharacter(charAsset, appearance);
+  }
+
+  public setAppearance(appearance: CharacterAppearance): void {
+    this.guitarist.setAppearance(appearance);
+    this.povViewmodel.setAppearance(appearance);
+  }
+
+  public precompileShaders(): void {
+    this.engine.compile(this.camera);
   }
 
   public setVenue(venueId: VenueId, envTexture: THREE.Texture): void {
@@ -520,15 +535,15 @@ export class StageScene {
       }
     }
 
-    const maxSpeed = this.isSprinting ? 4.8 : 3.0;
-    this.velocityX = THREE.MathUtils.lerp(this.velocityX, moveWorldX * maxSpeed, Math.min(1, dt * 9));
-    this.velocityZ = THREE.MathUtils.lerp(this.velocityZ, moveWorldZ * maxSpeed, Math.min(1, dt * 9));
+    const maxSpeed = this.isSprinting ? 6.0 : 3.8;
+    this.velocityX = THREE.MathUtils.lerp(this.velocityX, moveWorldX * maxSpeed, Math.min(1, dt * 11));
+    this.velocityZ = THREE.MathUtils.lerp(this.velocityZ, moveWorldZ * maxSpeed, Math.min(1, dt * 11));
 
-    this.playerX = THREE.MathUtils.clamp(this.playerX + this.velocityX * dt, -7.8, 7.8);
-    this.playerZ = THREE.MathUtils.clamp(this.playerZ + this.velocityZ * dt, -2.0, 4.35);
+    this.playerX = THREE.MathUtils.clamp(this.playerX + this.velocityX * dt, -8.0, 8.0);
+    this.playerZ = THREE.MathUtils.clamp(this.playerZ + this.velocityZ * dt, -2.4, 4.6);
 
     const horizSpeed = Math.hypot(this.velocityX, this.velocityZ);
-    const speedRatio = Math.min(1, horizSpeed / 4.8);
+    const speedRatio = Math.min(1, horizSpeed / 6.0);
 
     if (this.cameraMode === 1) {
       this.playerYaw = this.lookYaw;

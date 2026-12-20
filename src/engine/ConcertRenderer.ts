@@ -60,6 +60,10 @@ export class ConcertRenderer {
     this.renderer.render(this.scene, camera);
   }
 
+  public compile(camera: THREE.Camera): void {
+    this.renderer.compile(this.scene, camera);
+  }
+
   public dispose(): void {
     for (const rt of this.envRTCache.values()) rt.dispose();
     this.envRTCache.clear();

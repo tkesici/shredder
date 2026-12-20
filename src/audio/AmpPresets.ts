@@ -36,7 +36,7 @@ export const AMP_PRESETS: Record<PresetKey, AmpPreset> = {
     midScoop: 0,
   },
   acoustic: {
-    label: 'Akustik',
+    label: 'Acoustic',
     color: '#f59e0b',
     gain: 0,
     tone: 82,

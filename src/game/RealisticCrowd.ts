@@ -20,17 +20,30 @@ interface CrowdAttendee {
   behavior: 'nod' | 'clapper' | 'phone';
 }
 
+interface PendingAttendee {
+  tplEntry: { template: THREE.Group; clip: THREE.AnimationClip };
+  x: number;
+  z: number;
+  scale: number;
+  tintHex: number;
+  hairHex: number;
+  behavior: CrowdAttendee['behavior'];
+  idx: number;
+}
+
 const WARDROBE_TINTS = [0x4c525e, 0x3b4252, 0x5c3a3a, 0x3d4f41, 0x2f3036, 0x62574a, 0x374151];
 const HAIR_TINTS = [0x1c1715, 0x3a2a21, 0x594230, 0x735c45, 0x232022];
 
 /**
- * Lightweight 60fps Concert Audience:
- * Uses simplified ~7k-vert crowd clones (~18 attendees = ~140k verts total vs 1.13M before)
- * with varied attire/hair tones and natural relaxed arms updated on alternating frames.
+ * Staggered Zero-Stutter Concert Audience:
+ * Amortizes cloning across frames (1 attendee per frame) and caches tinted materials
+ * to avoid multi-second GPU/CPU freezes after entering the stage.
  */
 export class RealisticCrowd {
   public readonly root = new THREE.Group();
   private readonly attendees: CrowdAttendee[] = [];
+  private readonly pendingQueue: PendingAttendee[] = [];
+  private readonly sharedMatCache = new Map<string, THREE.Material>();
   private frameIdx = 0;
 
   private readonly tmpDir = new THREE.Vector3();
@@ -43,11 +56,11 @@ export class RealisticCrowd {
   });
 
   public populate(secondary: SecondaryStageAssets): void {
-    if (this.attendees.length > 0) return;
+    if (this.attendees.length > 0 || this.pendingQueue.length > 0) return;
 
     const rows = [
-      { z: 6.45, count: 10, halfSpan: 7.1 },
-      { z: 7.65, count: 8, halfSpan: 6.8 },
+      { z: 6.45, count: 9, halfSpan: 7.0 },
+      { z: 7.65, count: 7, halfSpan: 6.6 },
     ];
 
     let idx = 0;
@@ -55,72 +68,89 @@ export class RealisticCrowd {
       const cfg = rows[r];
       for (let c = 0; c < cfg.count; c++) {
         const frac = cfg.count === 1 ? 0.5 : c / (cfg.count - 1);
-        const x = -cfg.halfSpan + frac * (cfg.halfSpan * 2) + (Math.random() - 0.5) * 0.5;
+        const x = -cfg.halfSpan + frac * (cfg.halfSpan * 2) + (Math.random() - 0.5) * 0.45;
         const z = cfg.z + (Math.random() - 0.5) * 0.35;
         const scale = 0.95 + Math.random() * 0.08;
+        const tplEntry = secondary.crowdTemplates[(c + r) % secondary.crowdTemplates.length];
 
-        const tplIdx = (c + r) % secondary.crowdTemplates.length;
-        const tplEntry = secondary.crowdTemplates[tplIdx];
-        const clone = SkeletonUtils.clone(tplEntry.template) as THREE.Group;
-        clone.scale.setScalar(scale);
-        clone.position.set(x, 0, z);
-
-        const tintHex = WARDROBE_TINTS[idx % WARDROBE_TINTS.length];
-        const hairHex = HAIR_TINTS[(idx * 3 + r) % HAIR_TINTS.length];
-        clone.traverse((obj) => {
-          const m = obj as THREE.Mesh;
-          if (!m.isMesh) return;
-          m.castShadow = false;
-          m.receiveShadow = false;
-          const mat = m.material as THREE.MeshStandardMaterial;
-          if (!mat || !mat.name) return;
-          if (/(look|outfit|suit|casual|top)/i.test(mat.name)) {
-            const clonedMat = mat.clone();
-            clonedMat.color.setHex(tintHex);
-            m.material = clonedMat;
-          } else if (/(hair|ponytail|eyebrow)/i.test(mat.name)) {
-            const clonedMat = mat.clone();
-            clonedMat.color.setHex(hairHex);
-            m.material = clonedMat;
-          }
-        });
-
-        const mixer = new THREE.AnimationMixer(clone);
-        const action = mixer.clipAction(tplEntry.clip);
-        action.time = (idx * 0.63) % Math.max(0.5, tplEntry.clip.duration);
-        action.play();
-
-        const behavior: CrowdAttendee['behavior'] =
-          idx % 6 === 0 ? 'phone' : idx % 3 === 0 ? 'clapper' : 'nod';
-
-        const rHand = clone.getObjectByName('RightHand');
-        if (rHand && behavior === 'phone') {
-          const phone = new THREE.Mesh(this.phoneGeo, this.phoneMat);
-          phone.position.set(-0.02, 0.08, 0.02);
-          rHand.add(phone);
-        }
-
-        this.root.add(clone);
-        this.attendees.push({
-          root: clone,
-          mixer,
-          headBone: clone.getObjectByName('Head'),
-          rArm: clone.getObjectByName('RightArm'),
-          rFore: clone.getObjectByName('RightForeArm'),
-          rHand,
-          lArm: clone.getObjectByName('LeftArm'),
-          lFore: clone.getObjectByName('LeftForeArm'),
-          lHand: clone.getObjectByName('LeftHand'),
+        this.pendingQueue.push({
+          tplEntry,
           x,
           z,
-          currentYaw: Math.PI,
-          phase: Math.random() * Math.PI * 2,
-          behavior,
+          scale,
+          tintHex: WARDROBE_TINTS[idx % WARDROBE_TINTS.length],
+          hairHex: HAIR_TINTS[(idx * 3 + r) % HAIR_TINTS.length],
+          behavior: idx % 6 === 0 ? 'phone' : idx % 3 === 0 ? 'clapper' : 'nod',
+          idx,
         });
-
         idx++;
       }
     }
+  }
+
+  private getSharedMaterial(base: THREE.MeshStandardMaterial, hex: number): THREE.Material {
+    const key = `${base.uuid}_${hex}`;
+    let cached = this.sharedMatCache.get(key);
+    if (!cached) {
+      const cloned = base.clone();
+      cloned.color.setHex(hex);
+      this.sharedMatCache.set(key, cloned);
+      cached = cloned;
+    }
+    return cached;
+  }
+
+  private spawnNextAttendee(): void {
+    const item = this.pendingQueue.shift();
+    if (!item) return;
+
+    const clone = SkeletonUtils.clone(item.tplEntry.template) as THREE.Group;
+    clone.scale.setScalar(item.scale);
+    clone.position.set(item.x, 0, item.z);
+
+    clone.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.castShadow = false;
+      m.receiveShadow = false;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (!mat || !mat.name) return;
+      if (/(look|outfit|suit|casual|top)/i.test(mat.name)) {
+        m.material = this.getSharedMaterial(mat, item.tintHex);
+      } else if (/(hair|ponytail|eyebrow)/i.test(mat.name)) {
+        m.material = this.getSharedMaterial(mat, item.hairHex);
+      }
+    });
+
+    const mixer = new THREE.AnimationMixer(clone);
+    const action = mixer.clipAction(item.tplEntry.clip);
+    action.time = (item.idx * 0.63) % Math.max(0.5, item.tplEntry.clip.duration);
+    action.play();
+
+    const rHand = clone.getObjectByName('RightHand');
+    if (rHand && item.behavior === 'phone') {
+      const phone = new THREE.Mesh(this.phoneGeo, this.phoneMat);
+      phone.position.set(-0.02, 0.08, 0.02);
+      rHand.add(phone);
+    }
+
+    this.root.add(clone);
+    this.attendees.push({
+      root: clone,
+      mixer,
+      headBone: clone.getObjectByName('Head'),
+      rArm: clone.getObjectByName('RightArm'),
+      rFore: clone.getObjectByName('RightForeArm'),
+      rHand,
+      lArm: clone.getObjectByName('LeftArm'),
+      lFore: clone.getObjectByName('LeftForeArm'),
+      lHand: clone.getObjectByName('LeftHand'),
+      x: item.x,
+      z: item.z,
+      currentYaw: Math.PI,
+      phase: Math.random() * Math.PI * 2,
+      behavior: item.behavior,
+    });
   }
 
   public update(
@@ -131,9 +161,12 @@ export class RealisticCrowd {
     hype: number,
     beatPulse: number
   ): void {
+    if (this.pendingQueue.length > 0) {
+      this.spawnNextAttendee();
+    }
     if (this.attendees.length === 0) return;
-    this.frameIdx++;
 
+    this.frameIdx++;
     for (let i = 0; i < this.attendees.length; i++) {
       const a = this.attendees[i];
       const dx = guitaristX - a.x;
@@ -150,7 +183,6 @@ export class RealisticCrowd {
       a.root.position.y = bounce;
       a.root.rotation.y = a.currentYaw + sway;
 
-      // Update animation & grounded poses together every 2nd frame for smooth 60fps
       if ((i + this.frameIdx) % 2 === 0) {
         a.mixer.update(dt * 2);
         a.root.updateMatrixWorld(true);

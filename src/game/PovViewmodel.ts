@@ -7,7 +7,8 @@ import {
   resetFingerRotations,
   solveTwoBoneArmIK,
 } from '../engine/HumanIK';
-import type { GuitarGeometrySpec, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
+import type { GuitarGeometrySpec, LoadedCharacterAsset, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
+import { applyCharacterAppearance, DEFAULT_APPEARANCE, type CharacterAppearance } from './CharacterCustomizer';
 
 export function createGuitarPickMesh(): THREE.Mesh {
   const shape = new THREE.Shape();
@@ -30,24 +31,23 @@ export function createGuitarPickMesh(): THREE.Mesh {
 
 /**
  * First-Person (POV) Guitar & Hand Viewmodel:
- * - Node-verified 0.49m reach (<0.529m max) so left fingertips physically press frets 1-5
- *   while thumb anchors behind the back of the neck.
- * - Right thumb and index physically pinch within 3.9mm with the 3D pick locked inside the pinch.
+ * - Supports swappable character sleeves/skin and matching outfit colors
+ * - Analytical Left fretboard touch & Right Thumb-Index pick pinch
  */
 export class PovViewmodel {
   public readonly root = new THREE.Group();
   private readonly swayPivot = new THREE.Group();
-  private readonly bodyModel: THREE.Group;
+  private bodyModel!: THREE.Group;
   private readonly guitarMount = new THREE.Group();
   private readonly pickMesh: THREE.Mesh;
   private guitarSpec: GuitarGeometrySpec;
 
-  private readonly lArm: THREE.Object3D | undefined;
-  private readonly lFore: THREE.Object3D | undefined;
-  private readonly lHand: THREE.Object3D | undefined;
-  private readonly rArm: THREE.Object3D | undefined;
-  private readonly rFore: THREE.Object3D | undefined;
-  private readonly rHand: THREE.Object3D | undefined;
+  private lArm: THREE.Object3D | undefined;
+  private lFore: THREE.Object3D | undefined;
+  private lHand: THREE.Object3D | undefined;
+  private rArm: THREE.Object3D | undefined;
+  private rFore: THREE.Object3D | undefined;
+  private rHand: THREE.Object3D | undefined;
 
   private readonly leftGripAnchor = new THREE.Object3D();
   private readonly rightPickAnchor = new THREE.Object3D();
@@ -72,19 +72,38 @@ export class PovViewmodel {
   private lookLagX = 0;
   private lookLagY = 0;
 
-  constructor(assets: StageAssets) {
+  constructor(assets: StageAssets, appearance: CharacterAppearance = DEFAULT_APPEARANCE) {
     this.root.visible = false;
     this.root.add(this.swayPivot);
 
-    this.bodyModel = SkeletonUtils.clone(assets.leadTemplate) as THREE.Group;
-    this.bodyModel.rotation.y = Math.PI;
-    // Calibrated in Node solver for 0.49m natural bent left-elbow reach
-    this.bodyModel.position.set(0, -1.48, -0.13);
+    this.pickMesh = createGuitarPickMesh();
+    this.swayPivot.add(this.pickMesh);
 
-    this.bodyModel.traverse((obj) => {
+    this.guitarMount.rotation.order = 'YXZ';
+    this.guitarMount.position.set(0.06, -0.22, -0.45);
+    this.guitarMount.rotation.set(-1.14, Math.PI - 0.34, 0.24);
+    this.guitarMount.scale.setScalar(0.88);
+    this.swayPivot.add(this.guitarMount);
+
+    this.guitarSpec = assets.initialGuitar.spec;
+    this.guitarMount.add(this.leftGripAnchor, this.rightPickAnchor);
+    this.setGuitar(assets.initialGuitar);
+    this.setCharacter(assets.initialCharacter, appearance);
+  }
+
+  public setCharacter(charAsset: LoadedCharacterAsset, appearance: CharacterAppearance): void {
+    if (this.bodyModel) {
+      this.swayPivot.remove(this.bodyModel);
+    }
+
+    const nextBody = SkeletonUtils.clone(charAsset.template) as THREE.Group;
+    nextBody.rotation.y = Math.PI;
+    nextBody.position.set(0, -1.48, -0.13);
+
+    nextBody.traverse((obj) => {
       const m = obj as THREE.Mesh;
       if (!m.isMesh) return;
-      if (/eyelash|eyeball|teeth|head/i.test(m.name)) {
+      if (/eyelash|eyeball|eye|teeth|tongue|head|hair|ponytail|brow/i.test(m.name)) {
         m.visible = false;
         return;
       }
@@ -129,6 +148,7 @@ export class PovViewmodel {
       }
     });
 
+    this.bodyModel = nextBody;
     this.swayPivot.add(this.bodyModel);
 
     this.lArm = this.bodyModel.getObjectByName('LeftArm');
@@ -138,20 +158,13 @@ export class PovViewmodel {
     this.rFore = this.bodyModel.getObjectByName('RightForeArm');
     this.rHand = this.bodyModel.getObjectByName('RightHand');
 
-    // Attach 3D Pick directly under swayPivot so HumanIK places it locked inside Thumb+Index pinch
-    this.pickMesh = createGuitarPickMesh();
-    this.swayPivot.add(this.pickMesh);
+    applyCharacterAppearance(this.bodyModel, appearance, { skipHeadAccessories: true });
+  }
 
-    // Node-verified ergonomic POV frame: z=-0.45 keeps Left reach 0.49m (<0.529m) with tilted fretboard view
-    this.guitarMount.rotation.order = 'YXZ';
-    this.guitarMount.position.set(0.06, -0.22, -0.45);
-    this.guitarMount.rotation.set(-1.14, Math.PI - 0.34, 0.24);
-    this.guitarMount.scale.setScalar(0.88);
-    this.swayPivot.add(this.guitarMount);
-
-    this.guitarSpec = assets.initialGuitar.spec;
-    this.guitarMount.add(this.leftGripAnchor, this.rightPickAnchor);
-    this.setGuitar(assets.initialGuitar);
+  public setAppearance(appearance: CharacterAppearance): void {
+    if (this.bodyModel) {
+      applyCharacterAppearance(this.bodyModel, appearance, { skipHeadAccessories: true });
+    }
   }
 
   public setGuitar(guitar: NormalizedGuitarAsset): void {
@@ -230,7 +243,7 @@ export class PovViewmodel {
     this.guitarMount.getWorldQuaternion(this.guitarWorldQ);
     resetFingerRotations(this.bodyModel);
 
-    // 1. Left Arm IK + Analytical Fretboard Finger Touch & Rear Thumb Anchor
+    // 1. Left Arm IK + Analytical Fretboard Touch
     this.leftGripAnchor.getWorldPosition(this.tmpTarget);
     this.tmpPole.set(-0.35, -1.0, 0.15).applyQuaternion(this.camWorldQ);
     solveTwoBoneArmIK(this.lArm, this.lFore, this.lHand, this.tmpTarget, this.tmpPole);
@@ -256,7 +269,7 @@ export class PovViewmodel {
       this.tmpThumbBack
     );
 
-    // 2. Right Arm IK + Locked Thumb-Index Plectrum Pinch
+    // 2. Right Arm IK + Locked Pinch
     this.rightPickAnchor.getWorldPosition(this.tmpTarget);
     this.tmpPole.set(0.75, 0.35, 0.4).applyQuaternion(this.camWorldQ);
     solveTwoBoneArmIK(this.rArm, this.rFore, this.rHand, this.tmpTarget, this.tmpPole);

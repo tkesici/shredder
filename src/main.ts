@@ -2,18 +2,32 @@ import './style.css';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { AudioEngine } from './audio/AudioEngine';
 import { BandAndCrowdAudio } from './audio/BandAndCrowdAudio';
 import { AMP_PRESETS, type PresetKey } from './audio/AmpPresets';
 import {
+  CHARACTER_CATALOG,
   GUITAR_CATALOG,
   VENUE_CATALOG,
   loadPrimaryStageAssets,
   loadSecondaryStageAssets,
   normalizeGuitar,
   type GuitarId,
+  type StageAssets,
   type VenueId,
 } from './game/AssetLoader';
+import {
+  DEFAULT_APPEARANCE,
+  HAIR_COLORS,
+  OUTFIT_COLORS,
+  applyCharacterAppearance,
+  type CharacterAppearance,
+  type CharacterId,
+  type HairColorId,
+  type HeadwearId,
+  type OutfitColorId,
+} from './game/CharacterCustomizer';
 import { GameController, type HudSnapshot, type SongFinishStats } from './game/GameController';
 import type { LaneIndex } from './game/Songs';
 import { StageScene } from './game/StageScene';
@@ -26,16 +40,22 @@ function getEl<T extends HTMLElement>(id: string): T {
 }
 
 /**
- * Lightweight spinning 3D Guitar Preview embedded inside the Launch/Loading Screen
- * so users inspect & pick their guitar immediately at t=0 before entering the concert stage.
+ * Interactive 3D Launch Preview supporting both close-up Guitar inspection and
+ * live Character customization (look, hair, outfit, headwear, shades).
  */
-class LaunchGuitarPreview {
+class LaunchPreviewStage {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
   private readonly pivot = new THREE.Group();
   private readonly loader = new GLTFLoader();
-  private readonly cache = new Map<GuitarId, THREE.Group>();
+  private readonly guitarCache = new Map<GuitarId, THREE.Group>();
+  private readonly charRawCache = new Map<CharacterId, THREE.Group>();
+
+  private viewMode: 'guitar' | 'look' = 'guitar';
+  private activeGuitarId: GuitarId = 'strat';
+  private appearance: CharacterAppearance = { ...DEFAULT_APPEARANCE };
+  private charPreviewModel: THREE.Group | null = null;
   private spinYaw = 0.25;
   private dragging = false;
   private lastX = 0;
@@ -44,21 +64,21 @@ class LaunchGuitarPreview {
 
   constructor(canvas: HTMLCanvasElement) {
     this.loader.setMeshoptDecoder(MeshoptDecoder);
-    const w = canvas.clientWidth || 680;
-    const h = canvas.clientHeight || 260;
+    const w = canvas.clientWidth || 720;
+    const h = canvas.clientHeight || 220;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setSize(w, h, false);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.08;
 
     this.camera = new THREE.PerspectiveCamera(34, w / h, 0.05, 20);
     this.camera.position.set(0, 0.04, 2.25);
 
-    const key = new THREE.DirectionalLight(0xfff0db, 2.6);
+    const key = new THREE.DirectionalLight(0xfff0db, 2.4);
     key.position.set(2.2, 2.8, 4.5);
-    const fill = new THREE.DirectionalLight(0xfef3c7, 1.1);
+    const fill = new THREE.DirectionalLight(0xfef3c7, 1.0);
     fill.position.set(-2.5, -1.0, 3.0);
     const rim = new THREE.DirectionalLight(0xdbeafe, 0.85);
     rim.position.set(-3, 2, -2);
@@ -82,7 +102,10 @@ class LaunchGuitarPreview {
       if (this.disposed) return;
       elapsed += 0.016;
       if (!this.dragging) {
-        this.spinYaw = -0.18 + Math.sin(elapsed * 0.7) * 0.42;
+        this.spinYaw =
+          this.viewMode === 'guitar'
+            ? -0.18 + Math.sin(elapsed * 0.7) * 0.42
+            : Math.sin(elapsed * 0.55) * 0.45;
       }
       this.pivot.rotation.y = this.spinYaw;
       this.renderer.render(this.scene, this.camera);
@@ -91,26 +114,77 @@ class LaunchGuitarPreview {
     this.rafId = requestAnimationFrame(tick);
   }
 
+  public setViewMode(mode: 'guitar' | 'look'): void {
+    this.viewMode = mode;
+    if (mode === 'guitar') {
+      this.camera.fov = 34;
+      this.camera.updateProjectionMatrix();
+      this.camera.position.set(0, 0.04, 2.25);
+      this.camera.lookAt(0, 0, 0);
+      void this.showGuitar(this.activeGuitarId);
+    } else {
+      this.camera.fov = 38;
+      this.camera.updateProjectionMatrix();
+      this.camera.position.set(0, 0.12, 2.75);
+      this.camera.lookAt(0, 0.05, 0);
+      void this.showCharacter(this.appearance);
+    }
+  }
+
   public async showGuitar(id: GuitarId): Promise<void> {
-    let model = this.cache.get(id);
+    this.activeGuitarId = id;
+    if (this.viewMode !== 'guitar') return;
+
+    let model = this.guitarCache.get(id);
     if (!model) {
       const entry = GUITAR_CATALOG.find((g) => g.id === id) ?? GUITAR_CATALOG[0];
       const url = `${import.meta.env.BASE_URL}models/${entry.modelFile}`;
       const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) =>
         this.loader.load(url, resolve, undefined, reject)
       );
-      if (this.disposed) return;
+      if (this.disposed || this.viewMode !== 'guitar') return;
 
       const normalized = normalizeGuitar(id, gltf.scene, 1.35);
       const grp = new THREE.Group();
       grp.add(normalized.root);
       grp.rotation.z = 0.24;
       model = grp;
-      this.cache.set(id, model);
+      this.guitarCache.set(id, model);
     }
 
+    if (this.viewMode !== 'guitar') return;
     this.pivot.clear();
     this.pivot.add(model);
+  }
+
+  public async showCharacter(style: CharacterAppearance): Promise<void> {
+    const prevCharId = this.appearance.charId;
+    this.appearance = { ...style };
+    if (this.viewMode !== 'look') return;
+
+    let baseTemplate = this.charRawCache.get(style.charId);
+    if (!baseTemplate) {
+      const entry = CHARACTER_CATALOG.find((c) => c.id === style.charId) ?? CHARACTER_CATALOG[0];
+      const url = `${import.meta.env.BASE_URL}models/${entry.modelFile}`;
+      const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) =>
+        this.loader.load(url, resolve, undefined, reject)
+      );
+      if (this.disposed || this.viewMode !== 'look') return;
+      baseTemplate = gltf.scene;
+      this.charRawCache.set(style.charId, baseTemplate);
+    }
+
+    if (!this.charPreviewModel || prevCharId !== style.charId) {
+      const cloned = SkeletonUtils.clone(baseTemplate) as THREE.Group;
+      cloned.position.set(0, -0.84, 0);
+      this.charPreviewModel = cloned;
+    }
+
+    applyCharacterAppearance(this.charPreviewModel, style);
+
+    if (this.viewMode !== 'look') return;
+    this.pivot.clear();
+    this.pivot.add(this.charPreviewModel);
   }
 
   public dispose(): void {
@@ -128,6 +202,8 @@ async function bootstrap(): Promise<void> {
 
   const launchScreen = getEl<HTMLDivElement>('launchScreen');
   const guitarPreviewCanvas = getEl<HTMLCanvasElement>('guitarPreviewCanvas');
+  const btnPreviewGuitar = getEl<HTMLButtonElement>('btnPreviewGuitar');
+  const btnPreviewLook = getEl<HTMLButtonElement>('btnPreviewLook');
   const launchStatus = getEl<HTMLSpanElement>('launchStatus');
   const launchPct = getEl<HTMLSpanElement>('launchPct');
   const launchProgressBar = getEl<HTMLDivElement>('launchProgressBar');
@@ -135,16 +211,34 @@ async function bootstrap(): Promise<void> {
 
   let selectedGuitarId: GuitarId = 'strat';
   let selectedVenueId: VenueId = 'hall';
+  const appearance: CharacterAppearance = { ...DEFAULT_APPEARANCE };
+
   const guitarPickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-guitar]'));
   const venuePickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-venue]'));
-  const preview = new LaunchGuitarPreview(guitarPreviewCanvas);
+  const charPickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-char]'));
+  const headwearButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-headwear]'));
+  const btnToggleShades = getEl<HTMLButtonElement>('btnToggleShades');
+  const hairColorRow = getEl<HTMLDivElement>('hairColorRow');
+  const outfitColorRow = getEl<HTMLDivElement>('outfitColorRow');
+
+  const preview = new LaunchPreviewStage(guitarPreviewCanvas);
   void preview.showGuitar(selectedGuitarId);
+
+  const setPreviewTab = (mode: 'guitar' | 'look'): void => {
+    btnPreviewGuitar.classList.toggle('active', mode === 'guitar');
+    btnPreviewLook.classList.toggle('active', mode === 'look');
+    preview.setViewMode(mode);
+  };
+
+  btnPreviewGuitar.addEventListener('click', () => setPreviewTab('guitar'));
+  btnPreviewLook.addEventListener('click', () => setPreviewTab('look'));
 
   const selectLaunchGuitar = (id: GuitarId): void => {
     selectedGuitarId = id;
     for (const b of guitarPickButtons) {
       b.classList.toggle('active', b.dataset.guitar === id);
     }
+    setPreviewTab('guitar');
     void preview.showGuitar(id);
   };
 
@@ -181,15 +275,86 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  // Load critical Tier-1 stage assets fast while user picks guitar & venue
-  const assets = await loadPrimaryStageAssets(selectedGuitarId, selectedVenueId, (pct, msg) => {
-    launchProgressBar.style.width = `${pct}%`;
-    launchPct.textContent = `%${pct}`;
-    launchStatus.textContent = msg;
+  // Character customizer bindings
+  const refreshLookPreview = (): void => {
+    setPreviewTab('look');
+    void preview.showCharacter(appearance);
+  };
+
+  for (const btn of charPickButtons) {
+    btn.addEventListener('click', () => {
+      const cid = btn.dataset.char as CharacterId | undefined;
+      if (!cid) return;
+      appearance.charId = cid;
+      for (const b of charPickButtons) b.classList.toggle('active', b.dataset.char === cid);
+      refreshLookPreview();
+    });
+  }
+
+  for (const btn of headwearButtons) {
+    btn.addEventListener('click', () => {
+      const hw = btn.dataset.headwear as HeadwearId | undefined;
+      if (!hw) return;
+      appearance.headwear = hw;
+      for (const b of headwearButtons) b.classList.toggle('active', b.dataset.headwear === hw);
+      refreshLookPreview();
+    });
+  }
+
+  btnToggleShades.addEventListener('click', () => {
+    appearance.eyewear = appearance.eyewear === 'shades' ? 'none' : 'shades';
+    btnToggleShades.classList.toggle('active', appearance.eyewear === 'shades');
+    refreshLookPreview();
   });
 
+  // Build color swatch dots for Hair & Outfit
+  const buildSwatches = <T extends string>(
+    container: HTMLElement,
+    palette: readonly { id: T; label: string; hex: number }[],
+    initial: T,
+    onSelect: (id: T) => void
+  ): void => {
+    const dots: HTMLButtonElement[] = [];
+    for (const c of palette) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.title = c.label;
+      btn.className = `swatch-dot${c.id === initial ? ' active' : ''}`;
+      btn.style.backgroundColor = `#${c.hex.toString(16).padStart(6, '0')}`;
+      btn.addEventListener('click', () => {
+        for (const d of dots) d.classList.remove('active');
+        btn.classList.add('active');
+        onSelect(c.id);
+      });
+      container.appendChild(btn);
+      dots.push(btn);
+    }
+  };
+
+  buildSwatches<HairColorId>(hairColorRow, HAIR_COLORS, appearance.hairColor, (id) => {
+    appearance.hairColor = id;
+    refreshLookPreview();
+  });
+
+  buildSwatches<OutfitColorId>(outfitColorRow, OUTFIT_COLORS, appearance.outfitColor, (id) => {
+    appearance.outfitColor = id;
+    refreshLookPreview();
+  });
+
+  // Load critical Tier-1 stage assets smoothly while user picks gear/look
+  const assets: StageAssets = await loadPrimaryStageAssets(
+    selectedGuitarId,
+    selectedVenueId,
+    appearance.charId,
+    (pct, msg) => {
+      launchProgressBar.style.width = `${pct}%`;
+      launchPct.textContent = `%${pct}`;
+      launchStatus.textContent = msg;
+    }
+  );
+
   btnEnterStage.disabled = false;
-  btnEnterStage.textContent = 'Sahneye Çık';
+  btnEnterStage.textContent = 'Enter Stage';
 
   const audioEngine = new AudioEngine();
   const bandAndCrowdAudio = new BandAndCrowdAudio(audioEngine);
@@ -298,23 +463,23 @@ async function bootstrap(): Promise<void> {
     hudChord.textContent = snap.lastReadout;
     hudRigSub.textContent = `${gEntry.name} · ${AMP_PRESETS[snap.preset].label} · ${vEntry.name}`;
 
-    btnHudMode.textContent = snap.mode === 'freeplay' ? 'Serbest' : 'Ritim';
-    btnHudView.textContent = ['TPS', 'POV', 'Sahne', 'Salon'][stageScene.getCameraMode()] ?? 'TPS';
+    btnHudMode.textContent = snap.mode === 'freeplay' ? 'Freeplay' : 'Rhythm';
+    btnHudView.textContent = ['TPS', 'POV', 'Front', 'Arena'][stageScene.getCameraMode()] ?? 'TPS';
 
     hudRhythmStats.classList.toggle('hidden', snap.mode !== 'rhythm');
-    hudRhythmScore.textContent = snap.score.toLocaleString('tr-TR');
+    hudRhythmScore.textContent = snap.score.toLocaleString('en-US');
     hudRhythmCombo.textContent = `${snap.combo}x`;
 
     freeplayHint.classList.toggle('hidden', snap.mode !== 'freeplay');
     freeplayHint.textContent =
       snap.moveScheme === 'wasd'
-        ? 'WASD Yürü · Fare Bak · Y–P / J–N Akor · 1–6 Tel · Space Vuruş · Scroll Gitar · V Kamera · Esc Ayarlar'
-        : 'Ok Tuşları Yürü · Q–G Akor · 1–6 Tel · Space Vuruş · Scroll Gitar · V Kamera · Esc Ayarlar';
+        ? 'WASD Move · Mouse Look · Y–P / J–N Chord · 1–6 String · Space Strum · Scroll Guitar · V Camera · Esc Settings'
+        : 'Arrow Keys Move · Q–G Chord · 1–6 String · Space Strum · Scroll Guitar · V Camera · Esc Settings';
     rhythmPanel.classList.toggle('hidden', snap.mode !== 'rhythm');
 
     btnModeFreeplay.classList.toggle('active', snap.mode === 'freeplay');
     btnModeRhythm.classList.toggle('active', snap.mode === 'rhythm');
-    moveSchemeText.textContent = snap.moveScheme === 'arrows' ? 'Ok Tuşları' : 'WASD';
+    moveSchemeText.textContent = snap.moveScheme === 'arrows' ? 'Arrow Keys' : 'WASD';
 
     for (const btn of stageGuitarBtns) {
       btn.classList.toggle('active', btn.dataset.stageGuitar === snap.guitarId);
@@ -333,10 +498,10 @@ async function bootstrap(): Promise<void> {
     btnPalmMute.classList.toggle('active', snap.palmMute);
     btnBackingBand.classList.toggle('active', snap.backingBandOn);
     btnChordBank.classList.toggle('active', snap.chordBank === 'power');
-    btnChordBank.textContent = snap.chordBank === 'open' ? 'Açık Akor [Z]' : 'Power [Z]';
+    btnChordBank.textContent = snap.chordBank === 'open' ? 'Open Chords [Z]' : 'Power Chords [Z]';
 
     songProgressBar.style.width = `${snap.songProgressPct}%`;
-    btnStartSong.textContent = snap.rhythmPlaying ? 'Yeniden' : 'Başlat';
+    btnStartSong.textContent = snap.rhythmPlaying ? 'Restart' : 'Play';
 
     const laneKeys = snap.moveScheme === 'arrows' ? ['A', 'S', 'D', 'F'] : ['J', 'K', 'L', 'U'];
     laneButtons.forEach((btn, idx) => {
@@ -355,7 +520,7 @@ async function bootstrap(): Promise<void> {
     document.exitPointerLock?.();
     recapSongTitle.textContent = stats.songTitle;
     recapStars.textContent = '★'.repeat(stats.stars) + '☆'.repeat(5 - stats.stars);
-    recapScore.textContent = stats.score.toLocaleString('tr-TR');
+    recapScore.textContent = stats.score.toLocaleString('en-US');
     recapCombo.textContent = `${stats.maxCombo}x`;
     recapAccuracy.textContent = `%${stats.accuracyPct}`;
     recapHype.textContent = `%${stats.hypePct}`;
@@ -383,12 +548,22 @@ async function bootstrap(): Promise<void> {
   }
 
   const enterStage = async (): Promise<void> => {
+    btnEnterStage.disabled = true;
+    btnEnterStage.textContent = 'Entering Stage...';
     preview.dispose();
     audioEngine.init();
     launchScreen.classList.add('hidden');
     hudRoot.classList.remove('hidden');
+    window.focus?.();
 
-    // Sync final chosen guitar & venue if user changed picker while loading
+    // Apply selected character look & outfit immediately
+    if (appearance.charId !== assets.initialCharacter.id) {
+      const charAsset = await assets.getCharacter(appearance.charId);
+      stageScene.setCharacter(charAsset, appearance);
+    } else {
+      stageScene.setAppearance(appearance);
+    }
+
     if (selectedGuitarId !== assets.initialGuitar.id) {
       await switchActiveGuitar(selectedGuitarId, true);
     } else {
@@ -396,19 +571,24 @@ async function bootstrap(): Promise<void> {
       controller.setGuitarId(selectedGuitarId);
       controller.applyPreset(item.defaultPreset, false);
     }
+
     if (selectedVenueId !== assets.initialVenueId) {
       await switchActiveVenue(selectedVenueId, false);
     } else {
       controller.setVenueId(selectedVenueId);
     }
 
+    // Precompile WebGL shaders up-front to eliminate first-frame stutter
+    stageScene.precompileShaders();
     stageScene.start();
     controller.start();
 
-    // Stream bandmates & realistic crowd smoothly without stalling startup
-    void loadSecondaryStageAssets(assets).then((sec) => {
-      stageScene.attachSecondaryAssets(sec);
-    });
+    // Wait slightly so first interactive walk frames run smoothly before streaming band & staggered crowd
+    setTimeout(() => {
+      void loadSecondaryStageAssets(assets).then((sec) => {
+        stageScene.attachSecondaryAssets(sec);
+      });
+    }, 450);
   };
 
   btnEnterStage.addEventListener('click', () => {
@@ -416,7 +596,7 @@ async function bootstrap(): Promise<void> {
   });
 
   btnHudMode.addEventListener('click', () =>
-    controller.setMode(btnHudMode.textContent === 'Serbest' ? 'rhythm' : 'freeplay')
+    controller.setMode(btnHudMode.textContent === 'Freeplay' ? 'rhythm' : 'freeplay')
   );
   btnHudView.addEventListener('click', () => controller.togglePovTps());
   btnHudMenu.addEventListener('click', toggleDrawer);

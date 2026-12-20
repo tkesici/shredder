@@ -129,12 +129,12 @@ function buildSong(
 }
 
 export function createConcertSongs(): ConcertSong[] {
-  // 1. Gece Işıkları — Classic Stadium Rock (108 BPM)
+  // 1. Midnight Echoes — Classic Stadium Rock (108 BPM)
   const song1 = buildSong(
-    'gece-isiklari',
-    'Gece Işıkları',
-    'Stadyum Rock • Em - C - G - D',
-    'Başlangıç',
+    'midnight-echoes',
+    'Midnight Echoes',
+    'Stadium Rock • Em - C - G - D',
+    'Easy',
     108,
     'crunch',
     [
@@ -186,12 +186,12 @@ export function createConcertSongs(): ConcertSong[] {
     6
   );
 
-  // 2. Anadolu Fırtınası — Energetic Hard Rock / Lead (122 BPM)
+  // 2. Iron Horizon — Energetic Hard Rock / Lead (122 BPM)
   const song2 = buildSong(
-    'anadolu-firtinasi',
-    'Anadolu Fırtınası',
+    'iron-horizon',
+    'Iron Horizon',
     'Hard Rock • Am - G - F - E',
-    'Orta',
+    'Medium',
     122,
     'lead',
     [
@@ -247,12 +247,12 @@ export function createConcertSongs(): ConcertSong[] {
     6
   );
 
-  // 3. Stadyum Ateşi — Fast High-Gain Metal (136 BPM)
+  // 3. Voltage Overload — Fast High-Gain Metal (136 BPM)
   const song3 = buildSong(
-    'stadyum-atesi',
-    'Stadyum Ateşi',
-    'High-Gain Metal • E5 - G5 - A5 - C5 - B5',
-    'Zor',
+    'voltage-overload',
+    'Voltage Overload',
+    'High-Gain Metal • E5 - G5 - A5 - B5',
+    'Hard',
     136,
     'metal',
     [

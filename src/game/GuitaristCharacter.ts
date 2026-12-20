@@ -7,21 +7,22 @@ import {
   resetFingerRotations,
   solveTwoBoneArmIK,
 } from '../engine/HumanIK';
-import type { GuitarGeometrySpec, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
+import type { GuitarGeometrySpec, LoadedCharacterAsset, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
+import { applyCharacterAppearance, DEFAULT_APPEARANCE, type CharacterAppearance } from './CharacterCustomizer';
 import { createGuitarPickMesh } from './PovViewmodel';
 
 type AnimState = 'idle' | 'walk' | 'run';
 
 /**
- * Full-Body Photorealistic Lead Guitarist (TPS & Cinematic views):
- * - Shares exact analytical Left fretboard finger contact & Right Thumb-Index pick pinch with POV
- * - Flush leather strap connecting upper horn button over left shoulder around waist to tail pin
+ * Full-Body Photorealistic Lead Guitarist (TPS, Front, & Launch Preview views):
+ * - Swappable character rigs with real hair/outfit tinting, headwear & shades
+ * - Analytical Left fretboard finger contact & Right Thumb-Index pick pinch
  */
 export class GuitaristCharacter {
   public readonly root = new THREE.Group();
-  private readonly model: THREE.Group;
-  private readonly mixer: THREE.AnimationMixer;
-  private readonly actions: Record<AnimState, THREE.AnimationAction>;
+  private model!: THREE.Group;
+  private mixer!: THREE.AnimationMixer;
+  private actions!: Record<AnimState, THREE.AnimationAction>;
   private currentState: AnimState = 'idle';
 
   private readonly guitarPivot = new THREE.Group();
@@ -32,14 +33,14 @@ export class GuitaristCharacter {
   private readonly leftGripAnchor = new THREE.Object3D();
   private readonly rightPickAnchor = new THREE.Object3D();
 
-  private readonly spine1: THREE.Object3D | undefined;
-  private readonly headBone: THREE.Object3D | undefined;
-  private readonly lArm: THREE.Object3D | undefined;
-  private readonly lFore: THREE.Object3D | undefined;
-  private readonly lHand: THREE.Object3D | undefined;
-  private readonly rArm: THREE.Object3D | undefined;
-  private readonly rFore: THREE.Object3D | undefined;
-  private readonly rHand: THREE.Object3D | undefined;
+  private spine1: THREE.Object3D | undefined;
+  private headBone: THREE.Object3D | undefined;
+  private lArm: THREE.Object3D | undefined;
+  private lFore: THREE.Object3D | undefined;
+  private lHand: THREE.Object3D | undefined;
+  private rArm: THREE.Object3D | undefined;
+  private rFore: THREE.Object3D | undefined;
+  private rHand: THREE.Object3D | undefined;
 
   private strumEnergy = 0;
   private strumDir = 1;
@@ -60,32 +61,11 @@ export class GuitaristCharacter {
   private readonly tmpThumbBack = new THREE.Vector3();
   private readonly guitarWorldQ = new THREE.Quaternion();
 
-  constructor(assets: StageAssets) {
-    this.model = SkeletonUtils.clone(assets.leadTemplate) as THREE.Group;
-    this.root.add(this.model);
-
-    this.mixer = new THREE.AnimationMixer(this.model);
-    this.actions = {
-      idle: this.mixer.clipAction(assets.leadClips.idle),
-      walk: this.mixer.clipAction(assets.leadClips.walk),
-      run: this.mixer.clipAction(assets.leadClips.run),
-    };
-    this.actions.idle.play();
-
-    this.spine1 = this.model.getObjectByName('Spine1');
-    this.headBone = this.model.getObjectByName('Head');
-    this.lArm = this.model.getObjectByName('LeftArm');
-    this.lFore = this.model.getObjectByName('LeftForeArm');
-    this.lHand = this.model.getObjectByName('LeftHand');
-    this.rArm = this.model.getObjectByName('RightArm');
-    this.rFore = this.model.getObjectByName('RightForeArm');
-    this.rHand = this.model.getObjectByName('RightHand');
-
+  constructor(assets: StageAssets, appearance: CharacterAppearance = DEFAULT_APPEARANCE) {
     this.guitarMount.rotation.order = 'ZYX';
     this.guitarMount.rotation.set(-0.08, 0.08, 0.34);
     this.guitarPivot.add(this.guitarMount);
 
-    // Contoured leather guitar strap hugging chest/shoulder cleanly
     const strapMat = new THREE.MeshStandardMaterial({ color: 0x171412, roughness: 0.8, metalness: 0.06 });
     const strapCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0.06, 0.14, -0.015),
@@ -105,7 +85,49 @@ export class GuitaristCharacter {
     this.guitarSpec = assets.initialGuitar.spec;
     this.guitarMount.add(this.leftGripAnchor, this.rightPickAnchor);
     this.setGuitar(assets.initialGuitar);
+    this.setCharacter(assets.initialCharacter, appearance);
     this.root.add(this.guitarPivot);
+  }
+
+  public setCharacter(charAsset: LoadedCharacterAsset, appearance: CharacterAppearance): void {
+    const wasVisible = this.model ? this.model.visible : true;
+    if (this.mixer) {
+      this.mixer.stopAllAction();
+      this.mixer.uncacheRoot(this.model);
+    }
+    if (this.model) {
+      this.root.remove(this.model);
+    }
+
+    this.model = SkeletonUtils.clone(charAsset.template) as THREE.Group;
+    this.model.visible = wasVisible;
+    this.root.add(this.model);
+
+    this.mixer = new THREE.AnimationMixer(this.model);
+    this.actions = {
+      idle: this.mixer.clipAction(charAsset.clips.idle),
+      walk: this.mixer.clipAction(charAsset.clips.walk),
+      run: this.mixer.clipAction(charAsset.clips.run),
+    };
+    this.currentState = 'idle';
+    this.actions.idle.play();
+
+    this.spine1 = this.model.getObjectByName('Spine1');
+    this.headBone = this.model.getObjectByName('Head');
+    this.lArm = this.model.getObjectByName('LeftArm');
+    this.lFore = this.model.getObjectByName('LeftForeArm');
+    this.lHand = this.model.getObjectByName('LeftHand');
+    this.rArm = this.model.getObjectByName('RightArm');
+    this.rFore = this.model.getObjectByName('RightForeArm');
+    this.rHand = this.model.getObjectByName('RightHand');
+
+    applyCharacterAppearance(this.model, appearance);
+  }
+
+  public setAppearance(appearance: CharacterAppearance): void {
+    if (this.model) {
+      applyCharacterAppearance(this.model, appearance);
+    }
   }
 
   public setGuitar(guitar: NormalizedGuitarAsset): void {
@@ -149,8 +171,9 @@ export class GuitaristCharacter {
     if (next === this.currentState) return;
     const prevAct = this.actions[this.currentState];
     const nextAct = this.actions[next];
-    nextAct.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
-    prevAct.crossFadeTo(nextAct, 0.2, false);
+    nextAct.enabled = true;
+    nextAct.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).fadeIn(0.16).play();
+    prevAct.fadeOut(0.16);
     this.currentState = next;
   }
 
@@ -169,10 +192,10 @@ export class GuitaristCharacter {
 
     if (moveSpeedRatio > 0.65 && isSprinting) {
       this.setAnimState('run');
-      this.actions.run.timeScale = 0.9 + moveSpeedRatio * 0.3;
-    } else if (moveSpeedRatio > 0.08) {
+      this.actions.run.timeScale = 0.95 + moveSpeedRatio * 0.3;
+    } else if (moveSpeedRatio > 0.06) {
       this.setAnimState('walk');
-      this.actions.walk.timeScale = 0.78 + moveSpeedRatio * 0.55;
+      this.actions.walk.timeScale = 0.82 + moveSpeedRatio * 0.55;
     } else {
       this.setAnimState('idle');
     }
@@ -215,7 +238,7 @@ export class GuitaristCharacter {
     this.guitarMount.updateMatrixWorld(true);
     this.guitarMount.getWorldQuaternion(this.guitarWorldQ);
 
-    // Left Arm IK
+    // Left Arm IK + Analytical Fretboard Touch
     this.leftGripAnchor.getWorldPosition(this.tmpV1);
     this.tmpPole.set(0.42, -1.0, -0.2).applyQuaternion(this.root.quaternion);
     solveTwoBoneArmIK(this.lArm, this.lFore, this.lHand, this.tmpV1, this.tmpPole);

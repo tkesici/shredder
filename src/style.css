@@ -19,7 +19,7 @@
 }
 
 .guitar-pick {
-  padding: 8px 10px;
+  padding: 7px 10px;
   text-align: left;
   border-radius: 2px;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -57,4 +57,57 @@
   border-color: #f4f4f5;
   color: #09090b;
   font-weight: 500;
+}
+
+.mini-opt {
+  padding: 3px 8px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 11px;
+  color: #a1a1aa;
+  transition: all 0.12s ease;
+}
+
+.mini-opt:hover {
+  color: #f4f4f5;
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.mini-opt.active {
+  background: #f4f4f5;
+  border-color: #f4f4f5;
+  color: #09090b;
+  font-weight: 500;
+}
+
+.preview-tab {
+  padding: 3px 9px;
+  border-radius: 2px;
+  font-size: 11px;
+  color: #a1a1aa;
+  transition: all 0.12s ease;
+}
+
+.preview-tab.active {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-weight: 500;
+}
+
+.swatch-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.swatch-dot:hover {
+  transform: scale(1.12);
+}
+
+.swatch-dot.active {
+  border: 2px solid #ffffff;
+  transform: scale(1.15);
 }

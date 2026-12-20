@@ -105,6 +105,7 @@ export class GameController {
 
   // Key movement state
   private readonly pressedKeys = new Set<string>();
+  private readonly pressedKeysLower = new Set<string>();
   private lastCheerAt = 0;
   private lastLoopMs = performance.now();
   private rafId = 0;
@@ -158,8 +159,8 @@ export class GameController {
 
   public toggleMoveScheme(): void {
     this.moveScheme = this.moveScheme === 'arrows' ? 'wasd' : 'arrows';
-    const label = this.moveScheme === 'arrows' ? 'Ok Tuşları (↑↓←→)' : 'WASD Tuşları';
-    this.callbacks.onToast(`Yönlendirme: ${label}`, '#38bdf8');
+    const label = this.moveScheme === 'arrows' ? 'Arrow Keys (↑↓←→)' : 'WASD Movement';
+    this.callbacks.onToast(`Controls: ${label}`, '#38bdf8');
     this.emitHud();
   }
 
@@ -167,7 +168,7 @@ export class GameController {
     this.chordBank = this.chordBank === 'open' ? 'power' : 'open';
     this.activeChord = CHORD_BANKS[this.chordBank][0];
     this.callbacks.onToast(
-      this.chordBank === 'open' ? 'Açık Akorlar Seçildi' : 'Rock Power Chordlar Seçildi',
+      this.chordBank === 'open' ? 'Open Chords Selected' : 'Rock Power Chords Selected',
       '#fb923c'
     );
     this.emitHud();
@@ -176,14 +177,14 @@ export class GameController {
   public togglePalmMute(): void {
     this.palmMute = !this.palmMute;
     this.audio.setPalmMute(this.palmMute);
-    this.callbacks.onToast(this.palmMute ? 'Palm Mute: AÇIK' : 'Palm Mute: KAPALI', '#ef4444');
+    this.callbacks.onToast(this.palmMute ? 'Palm Mute: ON' : 'Palm Mute: OFF', '#ef4444');
     this.emitHud();
   }
 
   public toggleBackingBand(): void {
     this.backingBandOn = !this.backingBandOn;
     this.callbacks.onToast(
-      this.backingBandOn ? 'Canlı Davul & Bas Eşliği: AÇIK' : 'Canlı Davul & Bas Eşliği: KAPALI',
+      this.backingBandOn ? 'Live Drums & Bass: ON' : 'Live Drums & Bass: OFF',
       '#22c55e'
     );
     this.emitHud();
@@ -201,7 +202,7 @@ export class GameController {
   public togglePovTps(): string {
     const modeIdx = this.stage.togglePovTps();
     const name = CAMERA_MODE_LABELS[modeIdx];
-    this.callbacks.onToast(`Görünüm: ${name}`, '#38bdf8');
+    this.callbacks.onToast(`View: ${name}`, '#38bdf8');
     this.emitHud();
     return name;
   }
@@ -209,7 +210,7 @@ export class GameController {
   public cycleCamera(): string {
     const modeIdx = this.stage.cycleCameraMode();
     const name = CAMERA_MODE_LABELS[modeIdx];
-    this.callbacks.onToast(`Kamera: ${name}`, '#38bdf8');
+    this.callbacks.onToast(`Camera: ${name}`, '#38bdf8');
     this.emitHud();
     return name;
   }
@@ -352,7 +353,7 @@ export class GameController {
       this.missesCount++;
       this.hype = Math.max(0.08, this.hype - 0.025);
       this.audio.playMissScratch();
-      this.highway.showMissFeedback('BOŞ VURUŞ');
+      this.highway.showMissFeedback('WRONG NOTE');
       this.emitHud();
       return;
     }
@@ -380,7 +381,7 @@ export class GameController {
       this.triggerMilestoneCheer();
     }
 
-    const label = isPerfect ? `MÜKEMMEL +${(basePts + starBonus) * comboMul}` : `İYİ +${(basePts + starBonus) * comboMul}`;
+    const label = isPerfect ? `PERFECT +${(basePts + starBonus) * comboMul}` : `GOOD +${(basePts + starBonus) * comboMul}`;
     this.highway.triggerLaneFlash(lane, label, isPerfect ? '#fbbf24' : '#e4e4e7');
     this.emitHud();
   }
@@ -440,7 +441,7 @@ export class GameController {
           this.combo = 0;
           this.missesCount++;
           this.hype = Math.max(0.08, this.hype - 0.03);
-          this.highway.showMissFeedback('KAÇTI');
+          this.highway.showMissFeedback('MISSED');
         }
       }
 
@@ -525,10 +526,10 @@ export class GameController {
       if (this.pressedKeys.has('ArrowUp')) my += 1;
       if (this.pressedKeys.has('ArrowDown')) my -= 1;
     } else {
-      if (this.pressedKeys.has('KeyA')) mx -= 1;
-      if (this.pressedKeys.has('KeyD')) mx += 1;
-      if (this.pressedKeys.has('KeyW')) my += 1;
-      if (this.pressedKeys.has('KeyS')) my -= 1;
+      if (this.pressedKeys.has('KeyA') || this.pressedKeysLower.has('a')) mx -= 1;
+      if (this.pressedKeys.has('KeyD') || this.pressedKeysLower.has('d')) mx += 1;
+      if (this.pressedKeys.has('KeyW') || this.pressedKeysLower.has('w')) my += 1;
+      if (this.pressedKeys.has('KeyS') || this.pressedKeysLower.has('s')) my -= 1;
     }
 
     const sprinting = this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight');
@@ -540,7 +541,10 @@ export class GameController {
       const target = e.target as HTMLElement | null;
       if (target?.tagName === 'INPUT' || target?.tagName === 'SELECT') return;
 
+      const key = e.key.toLowerCase();
       this.pressedKeys.add(e.code);
+      this.pressedKeysLower.add(key);
+      this.updateMovementVector();
 
       // Prevent arrow / page / space page scrolling
       if (
@@ -558,8 +562,6 @@ export class GameController {
 
       if (e.repeat) return;
 
-      const key = e.key.toLowerCase();
-
       // Scroll keys / shortcuts for cycling guitars
       if (e.code === 'PageUp') {
         this.callbacks.onCycleGuitar?.(-1);
@@ -570,12 +572,7 @@ export class GameController {
         return;
       }
 
-      // Global shortcuts
-      if (e.code === 'Tab') {
-        e.preventDefault();
-        this.toggleMoveScheme();
-        return;
-      }
+      // Global shortcuts (Tab intentionally unbound so Alt+Tab never disables WASD)
       if (key === 'v') {
         this.togglePovTps();
         return;
@@ -661,6 +658,8 @@ export class GameController {
     window.addEventListener('keyup', (e: KeyboardEvent) => {
       this.pressedKeys.delete(e.code);
       const key = e.key.toLowerCase();
+      this.pressedKeysLower.delete(key);
+      this.updateMovementVector();
       if (this.mode === 'rhythm') {
         const laneKeys = this.moveScheme === 'arrows' ? RHYTHM_KEYS_ARROWS : RHYTHM_KEYS_WASD;
         const idx = (laneKeys as readonly string[]).indexOf(key);
@@ -673,6 +672,8 @@ export class GameController {
 
     window.addEventListener('blur', () => {
       this.pressedKeys.clear();
+      this.pressedKeysLower.clear();
+      this.updateMovementVector();
     });
   }
 

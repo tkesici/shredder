@@ -37,7 +37,7 @@ export class RhythmHighway {
     }
   }
 
-  public showMissFeedback(text = 'KAÇTI'): void {
+  public showMissFeedback(text = 'MISSED'): void {
     this.feedback = { text, color: '#ef4444', age: 0 };
   }
 

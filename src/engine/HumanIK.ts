@@ -239,8 +239,8 @@ export function applyRightPickPinchPose(
 
   const th1 = model.getObjectByName('RightHandThumb1');
   const th2 = model.getObjectByName('RightHandThumb2');
-  const th4 = model.getObjectByName('RightHandThumb4');
-  if (!i2 || !i3 || !th1 || !th2 || !th4) return;
+  const thTip = model.getObjectByName('RightHandThumb4') ?? model.getObjectByName('RightHandThumb3');
+  if (!i2 || !i3 || !th1 || !th2 || !thTip) return;
 
   model.updateMatrixWorld(true);
   i2.getWorldPosition(tmpIdx2);
@@ -250,13 +250,13 @@ export function applyRightPickPinchPose(
   th1.getWorldPosition(tmpBoneWorld);
   aimBoneWorldDirection(th1, th2, tmpPinch.clone().sub(tmpBoneWorld));
   th2.getWorldPosition(tmpBoneWorld);
-  aimBoneWorldDirection(th2, th4, tmpPinch.clone().sub(tmpBoneWorld));
+  aimBoneWorldDirection(th2, thTip, tmpPinch.clone().sub(tmpBoneWorld));
 
   if (pickObj && pickObj.parent) {
     model.updateMatrixWorld(true);
     i2.getWorldPosition(tmpIdx2);
     i3.getWorldPosition(tmpIdx3);
-    th4.getWorldPosition(tmpTh4);
+    thTip.getWorldPosition(tmpTh4);
     tmpPinch.copy(tmpIdx2).lerp(tmpIdx3, 0.5).lerp(tmpTh4, 0.45);
 
     // Orient pick flat face clamped between thumb & index with pointed tip aimed down (-Z_G) onto strings

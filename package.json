@@ -1,8 +1,8 @@
 {
-  "name": "guitar-stage-3d",
+  "name": "shredder",
   "private": true,
   "version": "1.0.0",
-  "description": "Sahne Yıldızı 3D — 3D Konser Sahnesi Gitar Çalma ve Ritim Oyunu",
+  "description": "Shredder — 3D Live Concert Guitar & Rhythm Game",
   "type": "module",
   "scripts": {
     "dev": "vite",

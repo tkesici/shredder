@@ -33,7 +33,7 @@ export const CHORD_BANKS: Record<ChordBankKey, readonly ChordDefinition[]> = {
     { name: 'B5', key: 'A', altKey: 'T', frets: [-1, -1, 4, 4, 2, -1] },
     { name: 'C5', key: 'S', altKey: 'J', frets: [-1, -1, 5, 5, 3, -1] },
     { name: 'D5', key: 'D', altKey: 'K', frets: [-1, -1, 7, 7, 5, -1] },
-    { name: 'E5 (Yüksek)', key: 'F', altKey: 'L', frets: [-1, -1, 9, 9, 7, -1] },
-    { name: 'G5 (Yüksek)', key: 'G', altKey: 'N', frets: [-1, -1, 12, 12, 10, -1] },
+    { name: 'E5 (High)', key: 'F', altKey: 'L', frets: [-1, -1, 9, 9, 7, -1] },
+    { name: 'G5 (High)', key: 'G', altKey: 'N', frets: [-1, -1, 12, 12, 10, -1] },
   ],
 };
