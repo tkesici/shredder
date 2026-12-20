@@ -15,26 +15,15 @@
 }
 
 .text-shadow-clean {
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.92);
 }
 
-.guitar-pick {
-  padding: 7px 10px;
-  text-align: left;
-  border-radius: 2px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.02);
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
-
-.guitar-pick:hover {
-  border-color: rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.guitar-pick.active {
-  border-color: rgba(255, 255, 255, 0.48);
-  background: rgba(255, 255, 255, 0.07);
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 .clean-opt {
@@ -59,55 +48,127 @@
   font-weight: 500;
 }
 
-.mini-opt {
-  padding: 3px 8px;
-  border-radius: 2px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.02);
-  font-size: 11px;
+.venue-tab {
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
   color: #a1a1aa;
+  transition: all 0.14s ease;
+}
+
+.venue-tab:hover {
+  color: #f4f4f5;
+}
+
+.venue-tab.active {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+
+.guitar-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 78px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #a1a1aa;
+  transition: all 0.14s ease;
+}
+
+.guitar-thumb:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.guitar-thumb.active {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(244, 244, 245, 0.72);
+  box-shadow: 0 0 18px rgba(255, 255, 255, 0.08);
+}
+
+.dock-pill {
+  padding: 3px 9px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 15, 18, 0.65);
+  color: #a1a1aa;
+  font-size: 11px;
   transition: all 0.12s ease;
 }
 
-.mini-opt:hover {
-  color: #f4f4f5;
-  border-color: rgba(255, 255, 255, 0.25);
+.dock-pill:hover {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.28);
 }
 
-.mini-opt.active {
+.dock-pill.active {
   background: #f4f4f5;
   border-color: #f4f4f5;
   color: #09090b;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .preview-tab {
-  padding: 3px 9px;
-  border-radius: 2px;
+  padding: 3px 10px;
+  border-radius: 9999px;
   font-size: 11px;
   color: #a1a1aa;
   transition: all 0.12s ease;
 }
 
 .preview-tab.active {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.18);
   color: #ffffff;
   font-weight: 500;
 }
 
 .swatch-dot {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.3);
   transition: transform 0.12s ease, border-color 0.12s ease;
 }
 
 .swatch-dot:hover {
-  transform: scale(1.12);
+  transform: scale(1.14);
 }
 
 .swatch-dot.active {
   border: 2px solid #ffffff;
-  transform: scale(1.15);
+  transform: scale(1.16);
+}
+
+.hero-cta {
+  padding: 15px 38px;
+  border-radius: 9999px;
+  background: #f4f4f5;
+  color: #09090b;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  transition: transform 0.14s ease, background-color 0.14s ease, opacity 0.14s ease;
+}
+
+.hero-cta:hover:not(:disabled) {
+  background: #ffffff;
+  transform: translateY(-1px);
+}
+
+.hero-cta:disabled {
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.45);
+  cursor: not-allowed;
 }

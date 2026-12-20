@@ -7,11 +7,11 @@
   <link rel="icon" type="image/png" href="./favicon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
 </head>
-<body class="bg-[#0a0a0b] text-zinc-100 overflow-hidden select-none">
+<body class="bg-[#08090b] text-zinc-100 overflow-hidden select-none">
 
-  <!-- Fullscreen 3D Concert Viewport -->
+  <!-- Fullscreen In-Game 3D Concert Viewport -->
   <div id="stage-canvas" class="fixed inset-0 w-screen h-screen cursor-crosshair"></div>
 
   <!-- Minimalist Center Focus Dot -->
@@ -143,115 +143,117 @@
     </div>
   </div>
 
-  <!-- LAUNCH, 3D GUITARIST CUSTOMIZER & VENUE SCREEN -->
-  <div id="launchScreen" class="fixed inset-0 z-50 bg-[#0a0a0b] flex flex-col items-center justify-between px-5 py-4 sm:py-5 overflow-y-auto">
-    <div class="text-center">
-      <h1 class="text-2xl sm:text-3xl font-semibold tracking-tight text-white">Shredder</h1>
-      <p class="text-xs text-zinc-400 mt-0.5">Customize your guitarist, pick a guitar and stage, then shred live</p>
-    </div>
+  <!-- DESIGN 3: FULL-BLEED ARENA DIORAMA LAUNCH SCREEN -->
+  <div id="launchScreen" class="fixed inset-0 z-50 bg-[#08090b] overflow-hidden">
+    <!-- Live 3D Concert Diorama Canvas (Full Screen) -->
+    <canvas id="guitarPreviewCanvas" class="fixed inset-0 w-full h-full cursor-grab active:cursor-grabbing"></canvas>
 
-    <div class="w-full max-w-5xl flex flex-col items-center gap-3 my-auto py-1">
-      <div class="relative w-full h-44 sm:h-52 flex items-center justify-center">
-        <canvas id="guitarPreviewCanvas" class="w-full h-full cursor-grab active:cursor-grabbing"></canvas>
-        <div class="absolute top-1 right-1 flex items-center gap-1 bg-zinc-950/75 border border-white/10 p-0.5 rounded-sm">
-          <button id="btnPreviewGuitar" class="preview-tab active">Guitar</button>
-          <button id="btnPreviewLook" class="preview-tab">Guitarist</button>
+    <!-- Atmospheric Edge Gradient Scrims so Floating Typography Stays Sharp -->
+    <div class="pointer-events-none fixed inset-x-0 top-0 h-32 bg-gradient-to-b from-black/75 via-black/30 to-transparent"></div>
+    <div class="pointer-events-none fixed inset-x-0 bottom-0 h-60 bg-gradient-to-t from-black/95 via-black/65 to-transparent"></div>
+
+    <!-- Floating Minimal UI Overlay -->
+    <div class="relative z-10 w-full h-full flex flex-col justify-between px-5 sm:px-8 py-5 sm:py-6 pointer-events-none">
+
+      <!-- TOP BAR: Title + Ready Pill (Left) & Venue Tabs + View Switch (Right) -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="pointer-events-auto flex items-center gap-3.5">
+          <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-white text-shadow-clean">Shredder</h1>
+          <div class="relative overflow-hidden rounded-full bg-zinc-950/70 backdrop-blur-md border border-white/15 px-3 py-1 flex items-center gap-2 text-[11px] text-zinc-300">
+            <span id="launchReadyDot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+            <span id="launchStatus" class="hidden sm:inline">Preparing stage...</span>
+            <span id="launchPct" class="tabular-nums font-medium text-white">%6</span>
+            <div id="launchProgressBar" class="absolute bottom-0 left-0 h-[1.5px] bg-emerald-400 transition-all duration-200" style="width: 6%;"></div>
+          </div>
+          <div class="hidden md:flex items-center rounded-full bg-zinc-950/70 backdrop-blur-md border border-white/15 p-0.5">
+            <button id="btnPreviewLook" class="preview-tab active">On Stage</button>
+            <button id="btnPreviewGuitar" class="preview-tab">Guitar Close-Up</button>
+          </div>
+        </div>
+
+        <!-- Venue Switcher Capsule -->
+        <div id="venueChoiceRow" class="pointer-events-auto flex items-center gap-1 rounded-lg bg-zinc-950/70 backdrop-blur-md border border-white/15 p-1">
+          <button data-venue="hall" class="venue-tab active">Arena Hall</button>
+          <button data-venue="club" class="venue-tab">Underground Club</button>
+          <button data-venue="festival" class="venue-tab">Open-Air Night</button>
         </div>
       </div>
 
-      <!-- 7 Guitars -->
-      <div id="guitarChoiceRow" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 w-full">
-        <button data-guitar="strat" class="guitar-pick active">
-          <span class="block text-xs font-medium text-white truncate">Stratocaster Red</span>
-          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Clean · Blues</span>
-        </button>
-        <button data-guitar="sunburst" class="guitar-pick">
-          <span class="block text-xs font-medium text-white truncate">Les Paul Standard</span>
-          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Rock · Crunch</span>
-        </button>
-        <button data-guitar="ibanez" class="guitar-pick">
-          <span class="block text-xs font-medium text-white truncate">Ibanez RG</span>
-          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">High Gain · Metal</span>
-        </button>
-        <button data-guitar="acoustic" class="guitar-pick">
-          <span class="block text-xs font-medium text-white truncate">Acoustic Folk</span>
-          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Natural Acoustic</span>
-        </button>
-        <button data-guitar="12string" class="guitar-pick">
-          <span class="block text-xs font-medium text-white truncate">12-String Acoustic</span>
-          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Lush Chorus</span>
-        </button>
-        <button data-guitar="classical" class="guitar-pick">
-          <span class="block text-xs font-medium text-white truncate">Classical Nylon</span>
-          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Mellow Nylon</span>
-        </button>
-        <button data-guitar="bass" class="guitar-pick">
-          <span class="block text-xs font-medium text-white truncate">Jazz Bass</span>
-          <span class="block text-[10px] text-zinc-400 mt-0.5 truncate">Deep Groove</span>
-        </button>
-      </div>
+      <!-- BOTTOM FLOATING DOCK: 7 Guitar Strip + Character Customization (Left) & Enter Stage Pill (Right) -->
+      <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 w-full">
+        <div class="pointer-events-auto flex flex-col gap-2.5 max-w-full lg:max-w-[76%]">
 
-      <!-- Guitarist Appearance + Stage Venue -->
-      <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 w-full">
-        <div class="md:col-span-8 bg-white/[0.02] border border-white/10 rounded-sm p-2.5 flex flex-col gap-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] text-zinc-400 mr-1">Character</span>
-              <button data-char="alex" class="mini-opt active">Alex</button>
-              <button data-char="devon" class="mini-opt">Devon</button>
-              <button data-char="chloe" class="mini-opt">Chloe</button>
-              <button data-char="maya" class="mini-opt">Maya</button>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] text-zinc-400 mr-1">Hair / Hat</span>
-              <button data-headwear="none" class="mini-opt active">Natural</button>
-              <button data-headwear="swept" class="mini-opt">Spiky</button>
-              <button data-headwear="beanie" class="mini-opt">Beanie</button>
-              <button data-headwear="cap" class="mini-opt">Cap</button>
-              <button id="btnToggleShades" class="mini-opt">Shades</button>
-            </div>
+          <!-- Guitar Silhouette Strip -->
+          <div id="guitarChoiceRow" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl bg-zinc-950/70 backdrop-blur-md border border-white/15 p-1.5">
+            <button data-guitar="strat" class="guitar-thumb active" title="Stratocaster Red · Clean">
+              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M4 13c0-4 4-6 8-5 2 .5 3 2 5 2h4c1-1 3-1 5-1v3h30c2 0 4 1 4 2s-2 2-4 2H26c-2 0-4 0-5-1h-4c-2 0-3 2-6 3-4 1-7-1-7-5z" fill="#dc2626"/><rect x="10" y="9" width="9" height="6" rx="2" fill="#f4f4f5"/></svg>
+              <span class="truncate">Strat Red</span>
+            </button>
+            <button data-guitar="sunburst" class="guitar-thumb" title="Les Paul Standard · Crunch">
+              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M4 12c0-5 5-7 9-6 3 .6 4 2 7 2 2 0 3-2 6-1v4h30c2 0 4 1 4 2s-2 2-4 2H26c-2 0-4 0-6-1-3 0-4 3-8 4-5 1-8-1-8-6z" fill="#27272a" stroke="#d4af6a" stroke-width="0.9"/><rect x="16" y="10" width="7" height="4" rx="1" fill="#d4af6a"/></svg>
+              <span class="truncate">Les Paul</span>
+            </button>
+            <button data-guitar="ibanez" class="guitar-thumb" title="Ibanez RG · Metal">
+              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M3 12l5-5 6 2 5-3 6 4h31l4-2v8l-4-2H25l-6 4-5-3-6 2-5-5z" fill="#1e293b" stroke="#94a3b8" stroke-width="0.8"/><rect x="14" y="10" width="8" height="4" fill="#cbd5e1"/></svg>
+              <span class="truncate">Ibanez RG</span>
+            </button>
+            <button data-guitar="acoustic" class="guitar-thumb" title="Acoustic Folk · Acoustic">
+              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M3 12c0-5 4-7 9-6 3 1 5 2 8 1 3-1 5 0 6 3h30c2 0 3 1 3 2s-1 2-3 2H26c-1 3-3 4-6 3-3-1-5 0-8 1-5 1-9-1-9-6z" fill="#b45309"/><circle cx="19" cy="12" r="2.6" fill="#291608"/></svg>
+              <span class="truncate">Acoustic</span>
+            </button>
+            <button data-guitar="12string" class="guitar-thumb" title="12-String Acoustic">
+              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M3 12c0-5 4-7 9-6 3 1 5 2 8 1 3-1 5 0 6 3h30c3 0 5 1 5 2s-2 2-5 2H26c-1 3-3 4-6 3-3-1-5 0-8 1-5 1-9-1-9-6z" fill="#d97706"/><circle cx="19" cy="12" r="2.6" fill="#291608"/></svg>
+              <span class="truncate">12-String</span>
+            </button>
+            <button data-guitar="classical" class="guitar-thumb" title="Classical Nylon">
+              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M4 12c0-5 4-7 8-6 3 1 5 2 8 1 2 0 4 1 5 3h30c2 0 4 1 4 2s-2 2-4 2H25c-1 2-3 3-5 3-3-1-5 0-8 1-4 1-8-1-8-6z" fill="#a16207"/><circle cx="19" cy="12" r="2.8" fill="#1c1208"/></svg>
+              <span class="truncate">Classical</span>
+            </button>
+            <button data-guitar="bass" class="guitar-thumb" title="Jazz Bass · Clean">
+              <svg viewBox="0 0 64 24" class="w-12 h-5 shrink-0"><path d="M2 13c0-4 4-6 8-5 2 .5 4 2 6 2h5c1-1 3-1 4-1v3h33c2 0 4 1 4 2s-2 2-4 2H25c-1 0-3 0-4-1h-5c-2 0-4 2-7 3-4 1-7-1-7-5z" fill="#7c2d12"/><rect x="12" y="10" width="7" height="4" rx="1" fill="#e4e4e7"/></svg>
+              <span class="truncate">Jazz Bass</span>
+            </button>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-white/5">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] text-zinc-400 w-10">Hair</span>
+          <!-- Slim Character & Style Strip -->
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-zinc-300 px-1">
+            <div class="flex items-center gap-1">
+              <span class="text-zinc-400 mr-1">Character</span>
+              <button data-char="alex" class="dock-pill active">Alex</button>
+              <button data-char="devon" class="dock-pill">Devon</button>
+              <button data-char="chloe" class="dock-pill">Chloe</button>
+              <button data-char="maya" class="dock-pill">Maya</button>
+            </div>
+
+            <span class="hidden sm:inline text-white/15">|</span>
+
+            <div class="flex items-center gap-1">
+              <button data-headwear="none" class="dock-pill active">Natural</button>
+              <button data-headwear="swept" class="dock-pill">Spiky</button>
+              <button data-headwear="beanie" class="dock-pill">Beanie</button>
+              <button data-headwear="cap" class="dock-pill">Cap</button>
+              <button id="btnToggleShades" class="dock-pill">Shades</button>
+            </div>
+
+            <span class="hidden sm:inline text-white/15">|</span>
+
+            <div class="flex items-center gap-2">
+              <span class="text-zinc-400">Hair</span>
               <div id="hairColorRow" class="flex items-center gap-1.5"></div>
             </div>
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] text-zinc-400 w-11">Outfit</span>
+
+            <div class="flex items-center gap-2">
+              <span class="text-zinc-400">Outfit</span>
               <div id="outfitColorRow" class="flex items-center gap-1.5"></div>
             </div>
           </div>
         </div>
 
-        <div id="venueChoiceRow" class="md:col-span-4 grid grid-cols-3 md:grid-cols-1 gap-1.5">
-          <button data-venue="hall" class="guitar-pick py-1.5 active">
-            <span class="block text-xs font-medium text-white">Arena Hall</span>
-            <span class="block text-[10px] text-zinc-400">Grand Stage · Tiered</span>
-          </button>
-          <button data-venue="club" class="guitar-pick py-1.5">
-            <span class="block text-xs font-medium text-white">Underground Club</span>
-            <span class="block text-[10px] text-zinc-400">Intimate Brick · Warm</span>
-          </button>
-          <button data-venue="festival" class="guitar-pick py-1.5">
-            <span class="block text-xs font-medium text-white">Open-Air Night</span>
-            <span class="block text-[10px] text-zinc-400">Outdoor Festival Sky</span>
-          </button>
-        </div>
+        <!-- Primary Rounded Ivory Enter Stage Pill CTA -->
+        <button id="btnEnterStage" disabled class="pointer-events-auto hero-cta shrink-0">
+          Loading Stage...
+        </button>
       </div>
-    </div>
-
-    <div class="w-full max-w-sm flex flex-col items-center gap-2">
-      <div class="w-full h-[2px] bg-zinc-800 overflow-hidden">
-        <div id="launchProgressBar" class="h-full bg-zinc-200 transition-all duration-200" style="width: 6%;"></div>
-      </div>
-      <div class="flex items-center justify-between w-full text-xs text-zinc-400">
-        <span id="launchStatus">Preparing models...</span>
-        <span id="launchPct" class="tabular-nums">%6</span>
-      </div>
-      <button id="btnEnterStage" disabled class="w-full py-2.5 rounded-sm bg-zinc-100 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 text-sm font-medium transition">
-        Loading Stage...
-      </button>
     </div>
   </div>
 
