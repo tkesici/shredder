@@ -1,15 +1,24 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Shredder — play guitar on a 3D concert stage: freeplay chords and solos or hit the notes in rhythm mode, right in your browser." />
+  <meta name="theme-color" content="#07080b" />
+  <meta name="color-scheme" content="dark" />
   <title>Shredder — 3D Concert Stage</title>
   <link rel="icon" type="image/png" href="./favicon.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <!-- Web font is optional polish: loaded without blocking first paint, system fonts are used until (or unless) it arrives -->
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'" />
 </head>
 <body class="bg-[#07080b] text-zinc-100 overflow-hidden select-none">
+
+  <noscript>
+    <div style="position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 24px; background: #07080b; color: #d4d4d8; font: 14px system-ui, sans-serif; text-align: center;">
+      Shredder is a WebGL game and needs JavaScript. Please enable JavaScript and reload the page.
+    </div>
+  </noscript>
 
   <!-- Fullscreen Single-Renderer 3D Concert Viewport -->
   <div id="stage-canvas" class="fixed inset-0 w-screen h-screen cursor-grab active:cursor-grabbing"></div>
@@ -35,14 +44,14 @@
           <span class="text-zinc-500 mx-1.5">·</span>
           <span id="hudRhythmCombo">0x</span>
         </div>
-        <button id="btnHudMode" class="hover:text-white transition">Freeplay</button>
-        <button id="btnHudView" class="hover:text-white transition">TPS</button>
-        <button id="btnHudMenu" class="hover:text-white transition">Settings</button>
+        <button type="button" id="btnHudMode" title="Switch game mode" class="hover:text-white transition">Freeplay</button>
+        <button type="button" id="btnHudView" title="Cycle camera [V]" class="hover:text-white transition">TPS</button>
+        <button type="button" id="btnHudMenu" title="Rig &amp; stage settings [Esc]" aria-haspopup="dialog" class="hover:text-white transition">Settings</button>
       </div>
     </div>
 
     <!-- Subtle Transient Notice -->
-    <div id="toastContainer" class="fixed top-6 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex flex-col items-center"></div>
+    <div id="toastContainer" role="status" aria-live="polite" class="fixed top-6 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex flex-col items-center"></div>
 
     <!-- Bottom Area: Quiet Hint Line in Freeplay / Slim Highway in Rhythm -->
     <div class="flex flex-col items-center w-full">
@@ -52,67 +61,67 @@
 
       <div id="rhythmPanel" class="hidden pointer-events-auto flex flex-col items-center gap-2 w-full max-w-[520px]">
         <div class="flex items-center justify-between gap-2 w-full bg-zinc-950/85 border border-white/10 px-3 py-1.5 rounded-sm">
-          <select id="songSelect" class="bg-transparent text-xs text-zinc-200 outline-none flex-1"></select>
-          <button id="btnStartSong" class="px-3 py-1 bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium rounded-sm transition">
+          <select id="songSelect" aria-label="Song" class="bg-transparent text-xs text-zinc-200 flex-1"></select>
+          <button type="button" id="btnStartSong" class="px-3 py-1 bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium rounded-sm transition">
             Play
           </button>
-          <button id="btnStopSong" class="px-2.5 py-1 text-zinc-400 hover:text-white text-xs transition">
+          <button type="button" id="btnStopSong" class="px-2.5 py-1 text-zinc-400 hover:text-white text-xs transition">
             Stop
           </button>
         </div>
-        <div class="w-full h-[2px] bg-white/10">
-          <div id="songProgressBar" class="h-full bg-zinc-200 transition-all duration-100" style="width: 0%;"></div>
+        <div class="w-full h-[2px] bg-white/10 overflow-hidden">
+          <div id="songProgressBar" class="h-full w-full bg-zinc-200 origin-left transition-transform duration-100 ease-linear" style="transform: scaleX(0);"></div>
         </div>
-        <canvas id="rhythmCanvas" width="520" height="210" class="w-full max-w-[520px] h-[185px] sm:h-[210px]"></canvas>
+        <canvas id="rhythmCanvas" width="520" height="210" role="img" aria-label="Rhythm note highway" class="w-full max-w-[520px] h-[185px] sm:h-[210px]"></canvas>
         <div class="grid grid-cols-4 gap-2 w-full max-w-[420px] text-center text-xs text-zinc-400">
-          <button data-lane="0" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm"><span class="lane-key">J</span></button>
-          <button data-lane="1" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm"><span class="lane-key">K</span></button>
-          <button data-lane="2" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm"><span class="lane-key">L</span></button>
-          <button data-lane="3" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm"><span class="lane-key">U</span></button>
+          <button type="button" data-lane="0" aria-label="Lane 1" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm touch-none"><span class="lane-key">J</span></button>
+          <button type="button" data-lane="1" aria-label="Lane 2" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm touch-none"><span class="lane-key">K</span></button>
+          <button type="button" data-lane="2" aria-label="Lane 3" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm touch-none"><span class="lane-key">L</span></button>
+          <button type="button" data-lane="3" aria-label="Lane 4" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm touch-none"><span class="lane-key">U</span></button>
         </div>
       </div>
     </div>
   </div>
 
   <!-- MINIMAL SETTINGS & RIG OVERLAY (Esc / O) -->
-  <div id="rigDrawer" class="hidden fixed inset-0 z-30 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="rigDrawer" role="dialog" aria-modal="true" aria-labelledby="rigDrawerTitle" class="hidden fixed inset-0 z-30 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-[#111113] border border-white/10 w-full max-w-lg p-6 rounded-sm flex flex-col gap-4 text-sm max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-white/10 pb-3">
-        <span class="font-medium text-white">Shredder — Rig &amp; Stage Settings</span>
-        <button id="btnCloseDrawer" class="text-xs text-zinc-400 hover:text-white">Close [Esc]</button>
+        <h2 id="rigDrawerTitle" class="font-medium text-white">Shredder — Rig &amp; Stage Settings</h2>
+        <button type="button" id="btnCloseDrawer" data-autofocus class="text-xs text-zinc-400 hover:text-white">Close [Esc]</button>
       </div>
 
       <div class="flex flex-col gap-2">
         <span class="text-xs text-zinc-400">Guitar (or Mouse Scroll)</span>
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-          <button data-stage-guitar="strat" class="clean-opt">Stratocaster Red</button>
-          <button data-stage-guitar="sunburst" class="clean-opt">Les Paul Standard</button>
-          <button data-stage-guitar="ibanez" class="clean-opt">Ibanez RG</button>
-          <button data-stage-guitar="acoustic" class="clean-opt">Acoustic Folk</button>
-          <button data-stage-guitar="12string" class="clean-opt">12-String Acoustic</button>
-          <button data-stage-guitar="classical" class="clean-opt">Classical Nylon</button>
-          <button data-stage-guitar="bass" class="clean-opt">Jazz Bass</button>
+          <button type="button" data-stage-guitar="strat" class="clean-opt">Stratocaster Red</button>
+          <button type="button" data-stage-guitar="sunburst" class="clean-opt">Les Paul Standard</button>
+          <button type="button" data-stage-guitar="ibanez" class="clean-opt">Ibanez RG</button>
+          <button type="button" data-stage-guitar="acoustic" class="clean-opt">Acoustic Folk</button>
+          <button type="button" data-stage-guitar="12string" class="clean-opt">12-String Acoustic</button>
+          <button type="button" data-stage-guitar="classical" class="clean-opt">Classical Nylon</button>
+          <button type="button" data-stage-guitar="bass" class="clean-opt">Jazz Bass</button>
         </div>
       </div>
 
       <div class="flex flex-col gap-2">
         <span class="text-xs text-zinc-400">Venue</span>
         <div class="grid grid-cols-3 gap-1.5">
-          <button data-stage-venue="hall" class="clean-opt">Arena Hall</button>
-          <button data-stage-venue="club" class="clean-opt">Underground Club</button>
-          <button data-stage-venue="festival" class="clean-opt">Open-Air Night</button>
+          <button type="button" data-stage-venue="hall" class="clean-opt">Arena Hall</button>
+          <button type="button" data-stage-venue="club" class="clean-opt">Underground Club</button>
+          <button type="button" data-stage-venue="festival" class="clean-opt">Open-Air Night</button>
         </div>
       </div>
 
       <div class="flex flex-col gap-2">
         <span class="text-xs text-zinc-400">Amp Tone</span>
         <div class="grid grid-cols-3 gap-1.5">
-          <button data-preset="clean" class="clean-opt">Clean</button>
-          <button data-preset="acoustic" class="clean-opt">Acoustic</button>
-          <button data-preset="crunch" class="clean-opt">Crunch</button>
-          <button data-preset="metal" class="clean-opt">Metal</button>
-          <button data-preset="lead" class="clean-opt">Solo Lead</button>
-          <button id="btnPalmMute" class="clean-opt">Palm Mute [M]</button>
+          <button type="button" data-preset="clean" class="clean-opt">Clean</button>
+          <button type="button" data-preset="acoustic" class="clean-opt">Acoustic</button>
+          <button type="button" data-preset="crunch" class="clean-opt">Crunch</button>
+          <button type="button" data-preset="metal" class="clean-opt">Metal</button>
+          <button type="button" data-preset="lead" class="clean-opt">Solo Lead</button>
+          <button type="button" id="btnPalmMute" class="clean-opt">Palm Mute [M]</button>
         </div>
       </div>
 
@@ -120,25 +129,25 @@
         <div class="flex flex-col gap-1.5">
           <span class="text-xs text-zinc-400">Mode</span>
           <div class="grid grid-cols-2 gap-1.5">
-            <button id="btnModeFreeplay" class="clean-opt">Freeplay</button>
-            <button id="btnModeRhythm" class="clean-opt">Rhythm</button>
+            <button type="button" id="btnModeFreeplay" class="clean-opt">Freeplay</button>
+            <button type="button" id="btnModeRhythm" class="clean-opt">Rhythm</button>
           </div>
         </div>
         <div class="flex flex-col gap-1.5">
           <span class="text-xs text-zinc-400">Camera [V]</span>
           <div class="grid grid-cols-2 gap-1.5">
-            <button data-cam="0" class="clean-opt">TPS</button>
-            <button data-cam="1" class="clean-opt">POV</button>
-            <button data-cam="2" class="clean-opt">Front</button>
-            <button data-cam="3" class="clean-opt">Arena</button>
+            <button type="button" data-cam="0" class="clean-opt">TPS</button>
+            <button type="button" data-cam="1" class="clean-opt">POV</button>
+            <button type="button" data-cam="2" class="clean-opt">Front</button>
+            <button type="button" data-cam="3" class="clean-opt">Arena</button>
           </div>
         </div>
       </div>
 
       <div class="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/10">
-        <button id="btnBackingBand" class="clean-opt">Backing Band [B]</button>
-        <button id="btnChordBank" class="clean-opt">Open Chords [Z]</button>
-        <button id="btnMoveScheme" class="clean-opt"><span id="moveSchemeText">WASD</span></button>
+        <button type="button" id="btnBackingBand" class="clean-opt">Backing Band [B]</button>
+        <button type="button" id="btnChordBank" class="clean-opt">Open Chords [Z]</button>
+        <button type="button" id="btnMoveScheme" class="clean-opt" title="Switch between WASD and Arrow-key controls">Controls: <span id="moveSchemeText">WASD</span></button>
       </div>
     </div>
   </div>
@@ -160,16 +169,16 @@
             <span>Stage Ready · 100%</span>
           </div>
           <div class="hidden md:flex items-center rounded-full bg-zinc-950/75 backdrop-blur-md border border-white/15 p-0.5">
-            <button id="btnPreviewLook" class="preview-tab active">On Stage</button>
-            <button id="btnPreviewGuitar" class="preview-tab">Guitar Close-Up</button>
+            <button type="button" id="btnPreviewLook" class="preview-tab active">On Stage</button>
+            <button type="button" id="btnPreviewGuitar" class="preview-tab">Guitar Close-Up</button>
           </div>
         </div>
 
         <!-- Venue Switcher Capsule -->
-        <div id="venueChoiceRow" class="pointer-events-auto flex items-center gap-1 rounded-lg bg-zinc-950/75 backdrop-blur-md border border-white/15 p-1">
-          <button data-venue="hall" class="venue-tab active">Arena Hall</button>
-          <button data-venue="club" class="venue-tab">Underground Club</button>
-          <button data-venue="festival" class="venue-tab">Open-Air Night</button>
+        <div id="venueChoiceRow" role="group" aria-label="Venue" class="pointer-events-auto flex items-center gap-1 rounded-lg bg-zinc-950/75 backdrop-blur-md border border-white/15 p-1">
+          <button type="button" data-venue="hall" class="venue-tab active">Arena Hall</button>
+          <button type="button" data-venue="club" class="venue-tab">Underground Club</button>
+          <button type="button" data-venue="festival" class="venue-tab">Open-Air Night</button>
         </div>
       </div>
 
@@ -178,32 +187,32 @@
         <div class="pointer-events-auto flex flex-col gap-2.5 max-w-full lg:max-w-[78%]">
 
           <!-- Real-Time Spinning 3D Guitar Selector Strip (Rendered via zero-copy WebGL scissor on #stage-canvas) -->
-          <div id="guitarChoiceRow" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl bg-black/20 border border-white/15 p-1.5">
-            <button data-guitar="strat" class="guitar-thumb active" title="Stratocaster Red · Clean">
+          <div id="guitarChoiceRow" role="group" aria-label="Guitar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl bg-black/20 border border-white/15 p-1.5">
+            <button type="button" data-guitar="strat" class="guitar-thumb active" title="Stratocaster Red · Clean">
               <div data-guitar-thumb="strat" class="guitar-thumb-canvas"></div>
               <span class="truncate text-shadow-clean">Strat Red</span>
             </button>
-            <button data-guitar="sunburst" class="guitar-thumb" title="Les Paul Standard · Crunch">
+            <button type="button" data-guitar="sunburst" class="guitar-thumb" title="Les Paul Standard · Crunch">
               <div data-guitar-thumb="sunburst" class="guitar-thumb-canvas"></div>
               <span class="truncate text-shadow-clean">Les Paul</span>
             </button>
-            <button data-guitar="ibanez" class="guitar-thumb" title="Ibanez RG · Metal">
+            <button type="button" data-guitar="ibanez" class="guitar-thumb" title="Ibanez RG · Metal">
               <div data-guitar-thumb="ibanez" class="guitar-thumb-canvas"></div>
               <span class="truncate text-shadow-clean">Ibanez RG</span>
             </button>
-            <button data-guitar="acoustic" class="guitar-thumb" title="Acoustic Folk · Acoustic">
+            <button type="button" data-guitar="acoustic" class="guitar-thumb" title="Acoustic Folk · Acoustic">
               <div data-guitar-thumb="acoustic" class="guitar-thumb-canvas"></div>
               <span class="truncate text-shadow-clean">Acoustic</span>
             </button>
-            <button data-guitar="12string" class="guitar-thumb" title="12-String Acoustic">
+            <button type="button" data-guitar="12string" class="guitar-thumb" title="12-String Acoustic">
               <div data-guitar-thumb="12string" class="guitar-thumb-canvas"></div>
               <span class="truncate text-shadow-clean">12-String</span>
             </button>
-            <button data-guitar="classical" class="guitar-thumb" title="Classical Nylon">
+            <button type="button" data-guitar="classical" class="guitar-thumb" title="Classical Nylon">
               <div data-guitar-thumb="classical" class="guitar-thumb-canvas"></div>
               <span class="truncate text-shadow-clean">Classical</span>
             </button>
-            <button data-guitar="bass" class="guitar-thumb" title="Jazz Bass · Clean">
+            <button type="button" data-guitar="bass" class="guitar-thumb" title="Jazz Bass · Clean">
               <div data-guitar-thumb="bass" class="guitar-thumb-canvas"></div>
               <span class="truncate text-shadow-clean">Jazz Bass</span>
             </button>
@@ -213,38 +222,38 @@
           <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-zinc-200 bg-zinc-950/80 backdrop-blur-md border border-white/15 rounded-xl px-3 py-1.5 w-fit">
             <div class="flex items-center gap-1">
               <span class="text-zinc-400 mr-1">Character</span>
-              <button data-char="alex" class="dock-pill active">Alex</button>
-              <button data-char="devon" class="dock-pill">Devon</button>
-              <button data-char="chloe" class="dock-pill">Chloe</button>
-              <button data-char="maya" class="dock-pill">Maya</button>
+              <button type="button" data-char="alex" class="dock-pill active">Alex</button>
+              <button type="button" data-char="devon" class="dock-pill">Devon</button>
+              <button type="button" data-char="chloe" class="dock-pill">Chloe</button>
+              <button type="button" data-char="maya" class="dock-pill">Maya</button>
             </div>
 
             <span class="hidden sm:inline text-white/15">|</span>
 
             <div class="flex items-center gap-1">
-              <button data-headwear="none" class="dock-pill active">Natural</button>
-              <button data-headwear="swept" class="dock-pill">Spiky</button>
-              <button data-headwear="beanie" class="dock-pill">Beanie</button>
-              <button data-headwear="cap" class="dock-pill">Cap</button>
-              <button id="btnToggleShades" class="dock-pill">Shades</button>
+              <button type="button" data-headwear="none" class="dock-pill active">Natural</button>
+              <button type="button" data-headwear="swept" class="dock-pill">Spiky</button>
+              <button type="button" data-headwear="beanie" class="dock-pill">Beanie</button>
+              <button type="button" data-headwear="cap" class="dock-pill">Cap</button>
+              <button type="button" id="btnToggleShades" class="dock-pill">Shades</button>
             </div>
 
             <span class="hidden sm:inline text-white/15">|</span>
 
             <div class="flex items-center gap-2">
               <span class="text-zinc-400">Hair</span>
-              <div id="hairColorRow" class="flex items-center gap-1.5"></div>
+              <div id="hairColorRow" role="group" aria-label="Hair colour" class="flex items-center gap-1.5"></div>
             </div>
 
             <div class="flex items-center gap-2">
               <span class="text-zinc-400">Outfit</span>
-              <div id="outfitColorRow" class="flex items-center gap-1.5"></div>
+              <div id="outfitColorRow" role="group" aria-label="Outfit colour" class="flex items-center gap-1.5"></div>
             </div>
           </div>
         </div>
 
         <!-- Primary Rounded Ivory Enter Stage Pill CTA -->
-        <button id="btnEnterStage" class="pointer-events-auto hero-cta shrink-0">
+        <button type="button" id="btnEnterStage" class="pointer-events-auto hero-cta shrink-0">
           Enter Stage
         </button>
       </div>
@@ -254,10 +263,10 @@
   <!-- DEDICATED PRE-GAME 0% -> 100% SPINNING STRATOCASTER LOADING SCREEN -->
   <div id="bootLoaderScreen" class="fixed inset-0 z-[60] bg-[#07080b] flex flex-col items-center justify-center px-6 transition-opacity duration-300">
     <div class="text-xs uppercase tracking-[0.28em] text-zinc-500 font-medium mb-2">Shredder</div>
-    <canvas id="stratLoaderCanvas" width="520" height="300" class="w-[340px] sm:w-[460px] h-[200px] sm:h-[260px] pointer-events-none"></canvas>
+    <canvas id="stratLoaderCanvas" width="520" height="300" aria-hidden="true" class="w-[340px] sm:w-[460px] h-[200px] sm:h-[260px] pointer-events-none"></canvas>
     <div class="w-full max-w-[330px] flex flex-col gap-2.5 mt-2">
       <div class="flex items-baseline justify-between gap-3">
-        <span id="bootLoaderPct" class="text-sm font-semibold tracking-tight text-white tabular-nums">Loading 0%</span>
+        <span id="bootLoaderPct" role="status" class="text-sm font-semibold tracking-tight text-white tabular-nums">Loading 0%</span>
         <span id="bootLoaderStatus" class="text-[11px] text-zinc-400 truncate">Initializing studio...</span>
       </div>
       <div class="w-full h-[3px] bg-white/10 rounded-full overflow-hidden">
@@ -267,20 +276,29 @@
   </div>
 
   <!-- SONG RECAP MODAL -->
-  <div id="recapModal" class="hidden fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="recapModal" role="dialog" aria-modal="true" aria-labelledby="recapSongTitle" class="hidden fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-[#111113] border border-white/10 max-w-sm w-full p-6 rounded-sm flex flex-col gap-4 text-center">
       <h2 id="recapSongTitle" class="text-lg font-medium text-white">Midnight Echoes</h2>
-      <div id="recapStars" class="text-xl tracking-widest text-zinc-200">★★★★★</div>
+      <div id="recapStars" role="img" class="text-xl tracking-widest text-zinc-200">★★★★★</div>
       <div class="grid grid-cols-2 gap-3 border-y border-white/10 py-3 text-left text-xs">
         <div><span class="text-zinc-400 block">Score</span><strong id="recapScore" class="text-white text-base tabular-nums">0</strong></div>
         <div><span class="text-zinc-400 block">Max Combo</span><strong id="recapCombo" class="text-white text-base tabular-nums">0x</strong></div>
-        <div><span class="text-zinc-400 block">Accuracy</span><strong id="recapAccuracy" class="text-white text-base tabular-nums">%0</strong></div>
-        <div><span class="text-zinc-400 block">Crowd Hype</span><strong id="recapHype" class="text-white text-base tabular-nums">%0</strong></div>
+        <div><span class="text-zinc-400 block">Accuracy</span><strong id="recapAccuracy" class="text-white text-base tabular-nums">0%</strong></div>
+        <div><span class="text-zinc-400 block">Crowd Hype</span><strong id="recapHype" class="text-white text-base tabular-nums">0%</strong></div>
       </div>
       <div class="flex gap-2">
-        <button id="btnRecapRetry" class="flex-1 py-2 bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium rounded-sm transition">Replay</button>
-        <button id="btnRecapFreeplay" class="flex-1 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs rounded-sm transition">Freeplay</button>
+        <button type="button" id="btnRecapRetry" class="flex-1 py-2 bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium rounded-sm transition">Replay</button>
+        <button type="button" id="btnRecapFreeplay" class="flex-1 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs rounded-sm transition">Freeplay</button>
       </div>
+    </div>
+  </div>
+
+  <!-- STARTUP FAILURE MESSAGE (WebGL unavailable, assets failed to load) — shown by src/ui/fatalError.ts -->
+  <div id="fatalError" role="alert" class="hidden fixed inset-0 z-[70] bg-[#07080b] flex items-center justify-center p-6">
+    <div class="max-w-md flex flex-col gap-3 text-center">
+      <h2 id="fatalErrorTitle" class="text-lg font-medium text-white">Shredder could not start</h2>
+      <p id="fatalErrorDetail" class="text-sm text-zinc-400 select-text"></p>
+      <button type="button" id="btnFatalReload" class="self-center mt-2 px-4 py-2 bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium rounded-sm transition">Reload</button>
     </div>
   </div>
 

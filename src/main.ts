@@ -2,8 +2,10 @@ import './style.css';
 import * as THREE from 'three';
 import { AudioEngine } from './audio/AudioEngine';
 import { BandAndCrowdAudio } from './audio/BandAndCrowdAudio';
-import { AMP_PRESETS, type PresetKey } from './audio/AmpPresets';
+import { ConcertRenderer } from './engine/ConcertRenderer';
 import {
+  AssetLoadError,
+  CHARACTER_CATALOG,
   GUITAR_CATALOG,
   VENUE_CATALOG,
   loadCompleteStageBundle,
@@ -22,9 +24,10 @@ import {
   type HeadwearId,
   type OutfitColorId,
 } from './game/CharacterCustomizer';
-import { GameController, type HudSnapshot, type SongFinishStats } from './game/GameController';
-import type { LaneIndex } from './game/Songs';
+import { GameController } from './game/GameController';
 import { StageScene } from './game/StageScene';
+import { reportBootFailure } from './ui/fatalError';
+import { GameHud } from './ui/GameHud';
 import { RhythmHighway } from './ui/RhythmHighway';
 
 function getEl<T extends HTMLElement>(id: string): T {
@@ -33,93 +36,147 @@ function getEl<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
-function nextFrame(): Promise<void> {
-  return new Promise((resolve) => {
-    requestAnimationFrame(() => resolve());
-  });
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
- * Lightweight Dedicated 3D Red Stratocaster Spinner shown exclusively during the
- * 0% -> 100% pre-game boot screen, cleanly disposed before gameplay begins.
+ * The spinning red Stratocaster of the boot screen, drawn by the game's own renderer into the
+ * stage canvas behind the (temporarily see-through) boot overlay. Sharing the renderer means a
+ * single WebGL context for the whole session, and the guitar's buffers and textures are already
+ * on the GPU when the stage needs them.
  */
-class StratBootSpinner {
-  private readonly renderer: THREE.WebGLRenderer;
+class BootSpinner {
   private readonly scene = new THREE.Scene();
-  private readonly camera: THREE.PerspectiveCamera;
+  private readonly camera = new THREE.PerspectiveCamera(30, 1, 0.05, 10);
   private readonly pivot = new THREE.Group();
+  private readonly backdrop = new THREE.Color();
+  private readonly slot = new THREE.Vector4();
+  private finished = false;
   private rafId = 0;
-  private disposed = false;
   private lastMs = performance.now();
 
-  constructor(canvas: HTMLCanvasElement) {
-    const w = canvas.clientWidth || 460;
-    const h = canvas.clientHeight || 260;
+  constructor(
+    private readonly engine: ConcertRenderer,
+    /** Reserves the spinner's place in the boot layout; receives the final frame when the spinner stops. */
+    private readonly placeholder: HTMLCanvasElement,
+    private readonly overlay: HTMLElement
+  ) {
+    this.backdrop.setStyle(getComputedStyle(overlay).backgroundColor);
+    overlay.style.backgroundColor = 'transparent';
+    placeholder.style.visibility = 'hidden';
 
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      alpha: true,
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
-    this.renderer.setSize(w, h, false);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.38;
-
-    this.camera = new THREE.PerspectiveCamera(30, w / h, 0.05, 10);
     this.camera.position.set(0, 0.02, 1.32);
     this.camera.lookAt(0, 0, 0);
 
-    const amb = new THREE.HemisphereLight(0xfff6eb, 0x262936, 1.65);
+    const ambient = new THREE.HemisphereLight(0xfff6eb, 0x262936, 1.65);
     const keyFront = new THREE.DirectionalLight(0xfff4e2, 2.7);
     keyFront.position.set(1.4, 2.2, 2.8);
     const keyBack = new THREE.DirectionalLight(0xffe0c4, 2.1);
     keyBack.position.set(-1.5, 1.6, -2.5);
     const rim = new THREE.DirectionalLight(0x9ec5ff, 1.6);
     rim.position.set(-2.4, 1.2, 1.4);
-    this.scene.add(amb, keyFront, keyBack, rim);
+    this.scene.add(ambient, keyFront, keyBack, rim);
 
     this.pivot.rotation.order = 'YXZ';
     this.pivot.rotation.x = -0.32;
     this.pivot.rotation.z = 0.24;
     this.scene.add(this.pivot);
 
-    const tick = (now: number): void => {
-      if (this.disposed) return;
-      const dt = Math.min(0.05, (now - this.lastMs) / 1000);
-      this.lastMs = now;
-      this.pivot.rotation.y = (this.pivot.rotation.y + dt * 1.35) % (Math.PI * 2);
-      this.pivot.rotation.x = -0.32 + Math.sin(now * 0.0016) * 0.08;
-      this.renderer.render(this.scene, this.camera);
-      this.rafId = requestAnimationFrame(tick);
-    };
-    this.rafId = requestAnimationFrame(tick);
+    this.rafId = requestAnimationFrame(this.tick);
   }
 
-  public setStrat(strat: NormalizedGuitarAsset): void {
-    if (this.disposed) return;
-    this.pivot.clear();
+  /** Shows the guitar once its shaders are linked and textures uploaded, so its first frame costs nothing. */
+  public async setStrat(strat: NormalizedGuitarAsset): Promise<void> {
     const model = strat.root.clone();
     model.scale.setScalar(1.06);
+    await this.engine.renderer.compileAsync(model, this.camera, this.scene);
+    await this.engine.uploadTextures([model]);
+    if (this.finished) return;
+    this.pivot.clear();
     this.pivot.add(model);
   }
 
-  public stopLoop(): void {
+  /**
+   * Stops spinning and hands the picture back to the DOM: the last frame is copied into the
+   * placeholder canvas and the overlay becomes opaque again, so it can fade out over the stage.
+   */
+  public finish(): void {
+    if (this.finished) return;
+    this.finished = true;
     cancelAnimationFrame(this.rafId);
+
+    // Drawn in this same task: the WebGL drawing buffer is only guaranteed to be readable until the next composite
+    this.layout();
+    this.draw();
+    const source = this.engine.getDomElement();
+    const scale = source.width / source.clientWidth;
+    const rect = this.placeholder.getBoundingClientRect();
+    this.placeholder.width = Math.round(rect.width * scale);
+    this.placeholder.height = Math.round(rect.height * scale);
+    this.placeholder
+      .getContext('2d')
+      ?.drawImage(
+        source,
+        rect.left * scale,
+        rect.top * scale,
+        rect.width * scale,
+        rect.height * scale,
+        0,
+        0,
+        this.placeholder.width,
+        this.placeholder.height
+      );
+    this.placeholder.style.visibility = '';
+    this.overlay.style.backgroundColor = '';
   }
 
-  public dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    cancelAnimationFrame(this.rafId);
-    this.renderer.dispose();
-    try {
-      this.renderer.forceContextLoss();
-    } catch {
-      // Ignore if context already released
+  /**
+   * Tracks the placeholder every frame: the boot panel re-centres itself when its content changes
+   * (status text, the retry button) and no event reports that. Nothing else touches layout during
+   * boot, so the read is served from the browser's cached layout.
+   */
+  private layout(): void {
+    const canvas = this.engine.getDomElement();
+    const container = canvas.parentElement;
+    if (container && (container.clientWidth !== canvas.clientWidth || container.clientHeight !== canvas.clientHeight)) {
+      this.engine.resize(container.clientWidth, container.clientHeight);
     }
+    const rect = this.placeholder.getBoundingClientRect();
+    this.slot.set(rect.left, canvas.clientHeight - rect.bottom, rect.width, rect.height);
+    const aspect = rect.width / Math.max(1, rect.height);
+    if (this.camera.aspect !== aspect) {
+      this.camera.aspect = aspect;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private readonly tick = (now: number): void => {
+    this.rafId = requestAnimationFrame(this.tick);
+    const dt = Math.min(0.05, (now - this.lastMs) / 1000);
+    this.lastMs = now;
+    this.pivot.rotation.y = (this.pivot.rotation.y + dt * 1.35) % (Math.PI * 2);
+    this.pivot.rotation.x = -0.32 + Math.sin(now * 0.0016) * 0.08;
+    this.layout();
+    this.draw();
+  };
+
+  private draw(): void {
+    const renderer = this.engine.renderer;
+    const canvas = renderer.domElement;
+    const stageExposure = renderer.toneMappingExposure;
+
+    renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight);
+    renderer.setClearColor(this.backdrop, 1);
+    renderer.clear();
+
+    renderer.setViewport(this.slot);
+    renderer.toneMappingExposure = 1.38;
+    renderer.autoClear = false;
+    renderer.render(this.scene, this.camera);
+    renderer.autoClear = true;
+    renderer.toneMappingExposure = stageExposure;
+    renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight);
   }
 }
 
@@ -127,7 +184,6 @@ async function bootstrap(): Promise<void> {
   const stageContainer = getEl<HTMLDivElement>('stage-canvas');
   const rhythmCanvas = getEl<HTMLCanvasElement>('rhythmCanvas');
   const reticleDot = getEl<HTMLDivElement>('reticleDot');
-  const hudRoot = getEl<HTMLDivElement>('hudRoot');
 
   const bootLoaderScreen = getEl<HTMLDivElement>('bootLoaderScreen');
   const stratLoaderCanvas = getEl<HTMLCanvasElement>('stratLoaderCanvas');
@@ -144,33 +200,71 @@ async function bootstrap(): Promise<void> {
   let selectedVenueId: VenueId = 'hall';
   const appearance: CharacterAppearance = { ...DEFAULT_APPEARANCE };
 
+  let bootPct = 0;
   const setBootProgress = (pct: number, status: string): void => {
-    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-    bootLoaderPct.textContent = `Loading ${clamped}%`;
+    bootPct = Math.max(bootPct, Math.min(100, Math.round(pct)));
+    bootLoaderPct.textContent = `Loading ${bootPct}%`;
     bootLoaderStatus.textContent = status;
-    bootLoaderBar.style.width = `${clamped}%`;
+    bootLoaderBar.style.width = `${bootPct}%`;
   };
 
-  // 1. Run dedicated 0% -> 100% pre-game loader with spinning 3D Red Stratocaster
-  const stratSpinner = new StratBootSpinner(stratLoaderCanvas);
+  // Boot progress bar: asset download + preparation, then stage construction, then GPU warm-up
+  const ASSETS_DONE_PCT = 60;
+  const STAGE_BUILT_PCT = 64;
 
-  const assets: StageAssets = await loadCompleteStageBundle(
-    selectedGuitarId,
-    selectedVenueId,
-    appearance.charId,
-    (strat) => stratSpinner.setStrat(strat),
-    (pct, status) => setBootProgress(pct, status)
-  );
+  const engine = new ConcertRenderer(stageContainer);
+  const bootSpinner = new BootSpinner(engine, stratLoaderCanvas, bootLoaderScreen);
 
-  setBootProgress(91, 'Initializing 3D concert stage...');
-  await nextFrame();
+  /** Shows a failed download on the boot screen and resolves when the player asks to try again. */
+  const waitForRetry = (failure: AssetLoadError): Promise<void> =>
+    new Promise((resolve) => {
+      console.error(failure);
+      bootLoaderPct.textContent = 'Download failed';
+      bootLoaderStatus.textContent = `Could not download ${failure.file}`;
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = 'Try again';
+      retry.className =
+        'self-center mt-2 px-4 py-2 bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium rounded-sm transition';
+      retry.addEventListener('click', () => {
+        retry.remove();
+        resolve();
+      });
+      bootLoaderBar.parentElement?.after(retry);
+      retry.focus();
+    });
+
+  const loadAssets = async (): Promise<StageAssets> => {
+    for (;;) {
+      // Downloads that outlive a failed attempt keep reporting; they must not overwrite the error message
+      let attemptFailed = false;
+      try {
+        return await loadCompleteStageBundle(
+          selectedGuitarId,
+          selectedVenueId,
+          appearance.charId,
+          (strat) => void bootSpinner.setStrat(strat),
+          (pct, status) => {
+            if (!attemptFailed) setBootProgress((pct / 100) * ASSETS_DONE_PCT, status);
+          }
+        );
+      } catch (err) {
+        if (!(err instanceof AssetLoadError)) throw err;
+        attemptFailed = true;
+        await waitForRetry(err);
+      }
+    }
+  };
+  const assets = await loadAssets();
+
+  setBootProgress(ASSETS_DONE_PCT, 'Building the stage...');
+  await delay(0);
 
   const audioEngine = new AudioEngine();
   const bandAndCrowdAudio = new BandAndCrowdAudio(audioEngine);
   const highway = new RhythmHighway(rhythmCanvas);
 
   let controller!: GameController;
-  let hudHidden = false;
 
   const guitarPickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-guitar]'));
   const venuePickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-venue]'));
@@ -219,7 +313,7 @@ async function bootstrap(): Promise<void> {
     switchActiveGuitar(GUITAR_CATALOG[nextIdx].id, true, true);
   };
 
-  const stageScene = new StageScene(stageContainer, assets, {
+  const stageScene = new StageScene(stageContainer, assets, engine, {
     onPadPreset: (preset) => controller?.applyPreset(preset, true),
     onZoneChange: (nearCrowd) => controller?.triggerZoneChange(nearCrowd),
     onPointerLockChange: (locked) => reticleDot.classList.toggle('hidden', !locked),
@@ -227,25 +321,77 @@ async function bootstrap(): Promise<void> {
   });
   stageScene.bindThumbElements(thumbElements);
 
-  setBootProgress(96, 'Compiling GPU shaders & textures...');
-  await nextFrame();
+  if (import.meta.env.DEV) {
+    // Dev-only inspection handle used by the visual regression harness (stripped from production builds)
+    (window as unknown as Record<string, unknown>).__shredder = { stageScene, assets, THREE };
+  }
 
-  stageScene.warmupFullPipeline();
-
+  await stageScene.warmupFullPipeline((fraction) =>
+    setBootProgress(STAGE_BUILT_PCT + fraction * (100 - STAGE_BUILT_PCT), 'Preparing shaders & textures...')
+  );
   setBootProgress(100, 'Ready to shred');
-  await nextFrame();
 
-  // Start the single unified stage renderer & reveal customization overlay cleanly
+  // Hand the canvas over from the boot spinner to the stage and reveal the launch screen
+  bootSpinner.finish();
   stageScene.start();
   launchScreen.classList.remove('hidden');
-
-  stratSpinner.stopLoop();
   bootLoaderScreen.style.opacity = '0';
   bootLoaderScreen.style.pointerEvents = 'none';
-  setTimeout(() => {
-    stratSpinner.dispose();
-    bootLoaderScreen.remove();
-  }, 320);
+  setTimeout(() => bootLoaderScreen.remove(), 320);
+
+  // The other characters and venues stream in behind the launch screen. Their buttons stay
+  // disabled until the asset is resident and GPU-ready, so every switch remains instantaneous.
+  let streamQueue: Promise<void> = Promise.resolve();
+  const inTurn = (job: () => Promise<void>): Promise<void> => {
+    const run = streamQueue.then(job);
+    streamQueue = run.catch(() => undefined);
+    return run;
+  };
+
+  const streamIn = async (selector: string, prepare: () => Promise<void>): Promise<void> => {
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(selector));
+    for (const btn of buttons) {
+      btn.disabled = true;
+      btn.style.opacity = '0.45';
+      btn.style.cursor = 'progress';
+    }
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await inTurn(prepare);
+        break;
+      } catch (err) {
+        if (attempt === 3) {
+          console.error(err);
+          for (const btn of buttons) btn.title = 'Could not be downloaded. Reload to try again.';
+          return;
+        }
+        await delay(2000 * attempt);
+      }
+    }
+    for (const btn of buttons) {
+      btn.disabled = false;
+      btn.style.opacity = '';
+      btn.style.cursor = '';
+    }
+  };
+
+  // The dock already shows every guitar; this readies them under the stage lighting as well.
+  // No button waits for it: a guitar picked before its turn simply prepares itself on the spot.
+  for (const guitar of assets.allGuitars.values()) {
+    if (guitar !== assets.initialGuitar) void inTurn(() => stageScene.prewarmAsset(guitar.root));
+  }
+  for (const { id } of CHARACTER_CATALOG) {
+    if (assets.allCharacters.has(id)) continue;
+    void streamIn(`[data-char="${id}"]`, async () =>
+      stageScene.prewarmAsset((await assets.getCharacter(id)).template)
+    );
+  }
+  for (const { id } of VENUE_CATALOG) {
+    if (assets.allVenueEnvs.has(id)) continue;
+    void streamIn(`[data-venue="${id}"], [data-stage-venue="${id}"]`, async () =>
+      stageScene.prewarmVenue(id, await assets.getVenueEnv(id))
+    );
+  }
 
   // Wire Launch Customization Controls (0ms synchronous updates on the single preloaded StageScene)
   const setPreviewTab = (mode: 'look' | 'guitar'): void => {
@@ -368,232 +514,46 @@ async function bootstrap(): Promise<void> {
     refreshLookPreview();
   });
 
-  // In-Game HUD & Controller Wiring
-  const hudChord = getEl<HTMLDivElement>('hudChord');
-  const hudRigSub = getEl<HTMLDivElement>('hudRigSub');
-  const hudRhythmStats = getEl<HTMLDivElement>('hudRhythmStats');
-  const hudRhythmScore = getEl<HTMLSpanElement>('hudRhythmScore');
-  const hudRhythmCombo = getEl<HTMLSpanElement>('hudRhythmCombo');
-  const btnHudMode = getEl<HTMLButtonElement>('btnHudMode');
-  const btnHudView = getEl<HTMLButtonElement>('btnHudView');
-  const btnHudMenu = getEl<HTMLButtonElement>('btnHudMenu');
-
-  const freeplayHint = getEl<HTMLDivElement>('freeplayHint');
-  const rhythmPanel = getEl<HTMLDivElement>('rhythmPanel');
-  const rigDrawer = getEl<HTMLDivElement>('rigDrawer');
-  const btnCloseDrawer = getEl<HTMLButtonElement>('btnCloseDrawer');
-
-  const btnModeFreeplay = getEl<HTMLButtonElement>('btnModeFreeplay');
-  const btnModeRhythm = getEl<HTMLButtonElement>('btnModeRhythm');
-  const btnMoveScheme = getEl<HTMLButtonElement>('btnMoveScheme');
-  const moveSchemeText = getEl<HTMLSpanElement>('moveSchemeText');
-  const btnPalmMute = getEl<HTMLButtonElement>('btnPalmMute');
-  const btnBackingBand = getEl<HTMLButtonElement>('btnBackingBand');
-  const btnChordBank = getEl<HTMLButtonElement>('btnChordBank');
-
-  const songSelect = getEl<HTMLSelectElement>('songSelect');
-  const btnStartSong = getEl<HTMLButtonElement>('btnStartSong');
-  const btnStopSong = getEl<HTMLButtonElement>('btnStopSong');
-  const songProgressBar = getEl<HTMLDivElement>('songProgressBar');
-
-  const recapModal = getEl<HTMLDivElement>('recapModal');
-  const recapSongTitle = getEl<HTMLHeadingElement>('recapSongTitle');
-  const recapStars = getEl<HTMLDivElement>('recapStars');
-  const recapScore = getEl<HTMLElement>('recapScore');
-  const recapCombo = getEl<HTMLElement>('recapCombo');
-  const recapAccuracy = getEl<HTMLElement>('recapAccuracy');
-  const recapHype = getEl<HTMLElement>('recapHype');
-  const btnRecapRetry = getEl<HTMLButtonElement>('btnRecapRetry');
-  const btnRecapFreeplay = getEl<HTMLButtonElement>('btnRecapFreeplay');
-
-  const stageGuitarBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-stage-guitar]'));
-  const stageVenueBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-stage-venue]'));
-  const presetBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-preset]'));
-  const camBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-cam]'));
-  const laneButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-lane]'));
-
-  const renderHud = (snap: HudSnapshot): void => {
-    const gEntry = GUITAR_CATALOG.find((g) => g.id === snap.guitarId) ?? GUITAR_CATALOG[0];
-    const vEntry = VENUE_CATALOG.find((v) => v.id === snap.venueId) ?? VENUE_CATALOG[0];
-    hudChord.textContent = snap.lastReadout;
-    hudRigSub.textContent = `${gEntry.name} · ${AMP_PRESETS[snap.preset].label} · ${vEntry.name}`;
-
-    btnHudMode.textContent = snap.mode === 'freeplay' ? 'Freeplay' : 'Rhythm';
-    btnHudView.textContent = ['TPS', 'POV', 'Front', 'Arena'][stageScene.getCameraMode()] ?? 'TPS';
-
-    hudRhythmStats.classList.toggle('hidden', snap.mode !== 'rhythm');
-    hudRhythmScore.textContent = snap.score.toLocaleString('en-US');
-    hudRhythmCombo.textContent = `${snap.combo}x`;
-
-    freeplayHint.classList.toggle('hidden', snap.mode !== 'freeplay');
-    freeplayHint.textContent =
-      snap.moveScheme === 'wasd'
-        ? 'WASD Move · Mouse Look · Y–P / J–N Chord · 1–6 String · Space Strum · Scroll Guitar · V Camera · Esc Settings'
-        : 'Arrow Keys Move · Q–G Chord · 1–6 String · Space Strum · Scroll Guitar · V Camera · Esc Settings';
-    rhythmPanel.classList.toggle('hidden', snap.mode !== 'rhythm');
-
-    btnModeFreeplay.classList.toggle('active', snap.mode === 'freeplay');
-    btnModeRhythm.classList.toggle('active', snap.mode === 'rhythm');
-    moveSchemeText.textContent = snap.moveScheme === 'arrows' ? 'Arrow Keys' : 'WASD';
-
-    for (const btn of stageGuitarBtns) {
-      btn.classList.toggle('active', btn.dataset.stageGuitar === snap.guitarId);
-    }
-    for (const btn of stageVenueBtns) {
-      btn.classList.toggle('active', btn.dataset.stageVenue === snap.venueId);
-    }
-    for (const btn of presetBtns) {
-      btn.classList.toggle('active', btn.dataset.preset === snap.preset);
-    }
-    const camMode = String(stageScene.getCameraMode());
-    for (const btn of camBtns) {
-      btn.classList.toggle('active', btn.dataset.cam === camMode);
-    }
-
-    btnPalmMute.classList.toggle('active', snap.palmMute);
-    btnBackingBand.classList.toggle('active', snap.backingBandOn);
-    btnChordBank.classList.toggle('active', snap.chordBank === 'power');
-    btnChordBank.textContent = snap.chordBank === 'open' ? 'Open Chords [Z]' : 'Power Chords [Z]';
-
-    songProgressBar.style.width = `${snap.songProgressPct}%`;
-    btnStartSong.textContent = snap.rhythmPlaying ? 'Restart' : 'Play';
-
-    const laneKeys = snap.moveScheme === 'arrows' ? ['A', 'S', 'D', 'F'] : ['J', 'K', 'L', 'U'];
-    laneButtons.forEach((btn, idx) => {
-      const span = btn.querySelector('.lane-key');
-      if (span) span.textContent = laneKeys[idx];
-    });
-  };
-
-  const toggleDrawer = (): void => {
-    const opening = rigDrawer.classList.contains('hidden');
-    rigDrawer.classList.toggle('hidden', !opening);
-    if (opening) document.exitPointerLock?.();
-  };
-
-  const showSongRecap = (stats: SongFinishStats): void => {
-    document.exitPointerLock?.();
-    recapSongTitle.textContent = stats.songTitle;
-    recapStars.textContent = '★'.repeat(stats.stars) + '☆'.repeat(5 - stats.stars);
-    recapScore.textContent = stats.score.toLocaleString('en-US');
-    recapCombo.textContent = `${stats.maxCombo}x`;
-    recapAccuracy.textContent = `%${stats.accuracyPct}`;
-    recapHype.textContent = `%${stats.hypePct}`;
-    recapModal.classList.remove('hidden');
-  };
+  // In-game HUD and controller wiring
+  const hud = new GameHud();
 
   controller = new GameController(audioEngine, bandAndCrowdAudio, stageScene, highway, {
-    onHudUpdate: renderHud,
-    onSongFinished: showSongRecap,
+    onHudUpdate: (snap) => hud.render(snap),
+    onSongFinished: (stats) => hud.showRecap(stats),
     onToast: showToast,
     onCycleGuitar: cycleStageGuitar,
-    onToggleMinimalHud: () => {
-      hudHidden = !hudHidden;
-      hudRoot.style.opacity = hudHidden ? '0' : '1';
-      hudRoot.style.pointerEvents = hudHidden ? 'none' : '';
-    },
-    onToggleRigDrawer: toggleDrawer,
+    onToggleMinimalHud: () => hud.toggleMinimal(),
+    onToggleRigDrawer: () => hud.toggleDrawer(),
   });
 
-  for (const song of controller.songs) {
-    const opt = document.createElement('option');
-    opt.value = song.id;
-    opt.textContent = `${song.title} (${song.bpm} BPM)`;
-    songSelect.appendChild(opt);
+  if (import.meta.env.DEV) {
+    // Extends the dev-only inspection handle so automated checks can observe game state
+    const devWindow = window as unknown as { __shredder?: object };
+    devWindow.__shredder = { ...devWindow.__shredder, controller, audioEngine };
   }
 
-  // Zero-lag transition into live TPS gameplay — 100% of assets & shaders are already resident
+  hud.bindControls(controller, {
+    onSelectGuitar: (id) => switchActiveGuitar(id, true, true),
+    onSelectVenue: (id) => switchActiveVenue(id, true),
+  });
+
   btnEnterStage.addEventListener('click', () => {
     launchScreen.classList.add('hidden');
-    hudRoot.classList.remove('hidden');
+    hud.show();
     stageContainer.classList.remove('cursor-grab', 'active:cursor-grabbing');
     stageContainer.classList.add('cursor-crosshair');
 
-    const item = GUITAR_CATALOG.find((g) => g.id === selectedGuitarId) ?? GUITAR_CATALOG[0];
     controller.setGuitarId(selectedGuitarId);
     controller.setVenueId(selectedVenueId);
-    controller.applyPreset(item.defaultPreset, false);
 
     stageScene.setPreviewMode('off');
+    // This click is the user gesture that unlocks audio
     audioEngine.init();
     audioEngine.prewarmCommonNotes();
     controller.start();
-    window.focus?.();
-  });
-
-  btnHudMode.addEventListener('click', () =>
-    controller.setMode(btnHudMode.textContent === 'Freeplay' ? 'rhythm' : 'freeplay')
-  );
-  btnHudView.addEventListener('click', () => controller.cycleCamera());
-  btnHudMenu.addEventListener('click', toggleDrawer);
-  btnCloseDrawer.addEventListener('click', () => rigDrawer.classList.add('hidden'));
-
-  for (const btn of stageGuitarBtns) {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.stageGuitar as GuitarId | undefined;
-      if (id) switchActiveGuitar(id, true, true);
-    });
-  }
-  for (const btn of stageVenueBtns) {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.stageVenue as VenueId | undefined;
-      if (id) switchActiveVenue(id, true);
-    });
-  }
-  for (const btn of presetBtns) {
-    btn.addEventListener('click', () => {
-      const p = btn.dataset.preset as PresetKey | undefined;
-      if (p) controller.applyPreset(p, true);
-    });
-  }
-  for (const btn of camBtns) {
-    btn.addEventListener('click', () => {
-      const m = Number(btn.dataset.cam) as 0 | 1 | 2 | 3;
-      controller.setCameraMode(m);
-    });
-  }
-
-  btnModeFreeplay.addEventListener('click', () => controller.setMode('freeplay'));
-  btnModeRhythm.addEventListener('click', () => controller.setMode('rhythm'));
-  btnMoveScheme.addEventListener('click', () => controller.toggleMoveScheme());
-  btnPalmMute.addEventListener('click', () => controller.togglePalmMute());
-  btnBackingBand.addEventListener('click', () => controller.toggleBackingBand());
-  btnChordBank.addEventListener('click', () => controller.toggleChordBank());
-
-  for (const btn of laneButtons) {
-    btn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      controller.hitRhythmLane(Number(btn.dataset.lane) as LaneIndex);
-    });
-  }
-
-  songSelect.addEventListener('change', () => {
-    controller.selectSong(songSelect.value);
-    songSelect.blur();
-  });
-  btnStartSong.addEventListener('click', () => {
-    recapModal.classList.add('hidden');
-    controller.startOrRestartSong();
-  });
-  btnStopSong.addEventListener('click', () => controller.stopSong());
-
-  btnRecapRetry.addEventListener('click', () => {
-    recapModal.classList.add('hidden');
-    controller.startOrRestartSong();
-  });
-  btnRecapFreeplay.addEventListener('click', () => {
-    recapModal.classList.add('hidden');
-    controller.setMode('freeplay');
-  });
-
-  document.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement | null)?.closest('button');
-    if (btn) btn.blur();
+    window.focus();
   });
 }
 
-if (document.readyState === 'loading') {
-  window.addEventListener('DOMContentLoaded', () => void bootstrap());
-} else {
-  void bootstrap();
-}
+// Module scripts run after the document is parsed, so the DOM is ready here.
+bootstrap().catch(reportBootFailure);

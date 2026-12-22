@@ -3,7 +3,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { PresetKey } from '../audio/AmpPresets';
 import { ConcertRenderer } from '../engine/ConcertRenderer';
 import { alignBoneBasisYZ, solveTwoBoneArmIK } from '../engine/HumanIK';
-import { buildConcertArena } from './ArenaBuilder';
+import { buildConcertArena, type ArenaBuildResult } from './ArenaBuilder';
 import {
   GUITAR_CATALOG,
   type GuitarGeometrySpec,
@@ -16,11 +16,12 @@ import {
 } from './AssetLoader';
 import type { CharacterAppearance } from './CharacterCustomizer';
 import { buildDetailedDrumKit, type DrumKitTargets } from './DrumKitBuilder';
+import { StandingGuitarHold, type GuitarHoldState } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
-import { PovViewmodel } from './PovViewmodel';
+import { createGuitarPickMesh, PovViewmodel } from './PovViewmodel';
 import { RealisticCrowd } from './RealisticCrowd';
-import { getStageCurtainTextures } from './StageTextures';
+import { StageLightRig } from './StageLighting';
 
 export type CameraMode = 0 | 1 | 2 | 3;
 export type PreviewMode = 'off' | 'look' | 'guitar';
@@ -37,15 +38,6 @@ interface PedalPad {
   x: number;
   z: number;
   led: THREE.Mesh;
-}
-
-interface BassistBoneCache {
-  lArm: THREE.Object3D | undefined;
-  lFore: THREE.Object3D | undefined;
-  lHand: THREE.Object3D | undefined;
-  rArm: THREE.Object3D | undefined;
-  rFore: THREE.Object3D | undefined;
-  rHand: THREE.Object3D | undefined;
 }
 
 interface DrummerBoneCache {
@@ -75,9 +67,32 @@ interface ThumbSlot {
   el: HTMLElement;
   pivot: THREE.Group;
   phase: number;
+  /** Cached canvas-space viewport of the card (CSS px, origin bottom-left); `onScreen` is false when clipped away. */
+  viewport: THREE.Vector4;
+  aspect: number;
+  onScreen: boolean;
 }
 
+interface CachedVenue {
+  root: THREE.Group;
+  arena: ArenaBuildResult;
+}
+
+/** The thumbnail cards are re-measured at least this often, to follow layout changes no event reports. */
+const THUMB_REMEASURE_INTERVAL_S = 0.5;
+
 const STAGE_Y = 1.25;
+/** First-person eye above the stage floor and ahead of the player's vertical axis. */
+const POV_EYE_HEIGHT = 1.63;
+const POV_EYE_FORWARD = 0.04;
+
+// Drummer performance (riser-local metres). The stick is a 0.34 m rod whose tip sits 0.315 m
+// from the wrist, so wrist offsets of 0.29 back / 0.13 up put the tip on the head at contact.
+const DRUMMER_SEAT_Z = -0.58;
+const DRUM_BEATS_PER_SECOND = 2.1;
+const DRUM_WRIST_BACK = 0.29;
+const DRUM_WRIST_RISE = 0.13;
+const DRUM_TIP_CLEARANCE = 0.008;
 
 export interface StageSceneCallbacks {
   onPadPreset?: (preset: PresetKey) => void;
@@ -125,6 +140,17 @@ export class StageScene {
   private readonly thumbCamera = new THREE.PerspectiveCamera(29, 216 / 104, 0.05, 10);
   private readonly thumbPivots = new Map<GuitarId, THREE.Group>();
   private thumbSlots: ThumbSlot[] = [];
+  private thumbLayoutAgeS = Number.POSITIVE_INFINITY;
+
+  private readonly venueCache = new Map<VenueId, CachedVenue>();
+  private activeVenueId: VenueId;
+  /** Aborted on dispose to drop this scene's own DOM listeners. */
+  private readonly lifetime = new AbortController();
+
+  /** World-space box around the whole audience, padded for their sway; used to skip it when off-screen. */
+  private readonly crowdBounds = new THREE.Box3();
+  private readonly viewFrustum = new THREE.Frustum();
+  private readonly viewProjection = new THREE.Matrix4();
 
   private cameraMode: CameraMode = 0;
   private zoomOffset = 0;
@@ -135,18 +161,21 @@ export class StageScene {
   private readonly camLookCurrent = new THREE.Vector3(0, STAGE_Y + 1.05, 1.85);
   private povWalkBob = 0;
 
-  private spotLights: THREE.SpotLight[] = [];
+  private readonly lightRig = new StageLightRig(STAGE_Y);
+  private arena: ArenaBuildResult;
   private pedalPads: PedalPad[] = [];
   private activePadPreset: PresetKey | null = null;
 
   private bassistMixer: THREE.AnimationMixer | null = null;
   private bassistModel: THREE.Group | null = null;
-  private bassistBones: BassistBoneCache | null = null;
+  private bassistHold: StandingGuitarHold | null = null;
   private bassistStrap: DynamicGuitarStrap | null = null;
   private bassPivot: THREE.Group | null = null;
+  private bassMount: THREE.Group | null = null;
+  private bassPick: THREE.Mesh | null = null;
   private bassSpec: GuitarGeometrySpec | null = null;
-  private readonly bassAnchorL = new THREE.Object3D();
-  private readonly bassAnchorR = new THREE.Object3D();
+  private readonly bassHoldState: GuitarHoldState = { fretX: 0, chordShapeIndex: 4, strumOffset: 0 };
+  private bassLineTime = 0;
 
   private drummerMixer: THREE.AnimationMixer | null = null;
   private drummerModel: THREE.Group | null = null;
@@ -170,8 +199,6 @@ export class StageScene {
   private readonly tmpV4 = new THREE.Vector3();
   private readonly tmpV5 = new THREE.Vector3();
   private readonly tmpV6 = new THREE.Vector3();
-  private readonly tmpPoleL = new THREE.Vector3();
-  private readonly tmpPoleR = new THREE.Vector3();
   private readonly tmpCamDesired = new THREE.Vector3();
   private readonly tmpCamLook = new THREE.Vector3();
   private readonly drumFootFwd = new THREE.Vector3(0, -0.35, 0.94).normalize();
@@ -181,15 +208,24 @@ export class StageScene {
   private readonly drumArmPoleL = new THREE.Vector3(0.68, -0.45, -0.42);
   private readonly drumArmPoleR = new THREE.Vector3(-0.68, -0.45, -0.42);
   private readonly drumPalmDown = new THREE.Vector3(0, -0.96, 0.28).normalize();
+  private readonly tmpV7 = new THREE.Vector3();
+  private readonly drumHiHatEdgeOffset = new THREE.Vector3(0.02, 0.016, 0.06);
+  private readonly drumCrashEdgeOffset = new THREE.Vector3(-0.12, -0.005, -0.2);
+  private readonly drumLeftHit = new THREE.Vector3();
+  private readonly drumRightHit = new THREE.Vector3();
+  private drumLastElapsed = 0;
+  private drumHitsInitialised = false;
 
   constructor(
     container: HTMLElement,
     assets: StageAssets,
+    engine: ConcertRenderer,
     callbacks: StageSceneCallbacks = {}
   ) {
     this.container = container;
     this.assets = assets;
     this.callbacks = callbacks;
+    this.activeVenueId = assets.initialVenueId;
 
     this.scene = new THREE.Scene();
 
@@ -200,19 +236,21 @@ export class StageScene {
     this.camera.lookAt(this.camLookCurrent);
     this.scene.add(this.camera);
 
-    this.engine = new ConcertRenderer(container, this.scene, assets.envTexture);
+    this.engine = engine;
+    engine.attachScene(this.scene);
+    engine.setEnvironmentTexture(assets.envTexture);
 
     this.setupLights();
     this.scene.add(this.venueRoot);
     const arena = buildConcertArena(this.venueRoot, STAGE_Y, assets, assets.initialVenueId);
-    this.spotLights = arena.spotLights;
+    this.arena = arena;
     this.pedalPads = arena.pedalPads;
     this.scene.background = new THREE.Color(arena.backgroundHex);
     this.scene.fog = new THREE.FogExp2(arena.backgroundHex, arena.fogDensity);
+    this.scene.environmentIntensity = arena.environmentIntensity;
 
     this.buildDrumKitRiser();
     this.buildMicStand();
-    this.buildMinimalBackdrop();
 
     this.guitarist = new GuitaristCharacter(assets);
     this.guitarist.root.position.set(this.playerX, STAGE_Y, this.playerZ);
@@ -291,36 +329,23 @@ export class StageScene {
         el,
         pivot,
         phase: 0.28 + idx * 0.16,
+        viewport: new THREE.Vector4(),
+        aspect: 1,
+        onScreen: false,
       });
+    });
+    this.thumbLayoutAgeS = Number.POSITIVE_INFINITY;
+    // Scrolling the guitar strip moves the cards without resizing anything
+    document.addEventListener('scroll', this.invalidateThumbLayout, {
+      capture: true,
+      passive: true,
+      signal: this.lifetime.signal,
     });
   }
 
   private setupLights(): void {
-    const hemi = new THREE.HemisphereLight(0x52483e, 0x161412, 0.5);
-    this.scene.add(hemi);
-
-    const keyDir = new THREE.DirectionalLight(0xfff0d8, 1.42);
-    keyDir.position.set(4.5, 13, 7);
-    keyDir.castShadow = true;
-    keyDir.shadow.mapSize.set(1024, 1024);
-    keyDir.shadow.camera.near = 2;
-    keyDir.shadow.camera.far = 36;
-    keyDir.shadow.camera.left = -12;
-    keyDir.shadow.camera.right = 12;
-    keyDir.shadow.camera.top = 12;
-    keyDir.shadow.camera.bottom = -12;
-    keyDir.shadow.bias = -0.0004;
-    this.scene.add(keyDir);
-
-    const warmRim = new THREE.DirectionalLight(0xffcb96, 0.9);
-    warmRim.position.set(-5, 6.5, -8);
-    const coolEdge = new THREE.DirectionalLight(0xb8c4d4, 0.28);
-    coolEdge.position.set(6, 5.5, -6);
-    this.scene.add(warmRim, coolEdge);
-
-    const stageFrontWarm = new THREE.PointLight(0xffe0b5, 4.4, 18, 1.45);
-    stageFrontWarm.position.set(0, STAGE_Y + 2.6, 4.8);
-    this.scene.add(stageFrontWarm);
+    this.lightRig.setVenue(this.assets.initialVenueId);
+    this.scene.add(this.lightRig.root);
   }
 
   private buildDrumKitRiser(): void {
@@ -364,48 +389,6 @@ export class StageScene {
     micBall.position.set(0, 1.53, 0.25);
     group.add(pole, clutch, boom, micHandle, micBall);
     this.scene.add(group);
-  }
-
-  private buildMinimalBackdrop(): void {
-    const curtainMaps = getStageCurtainTextures();
-    const curtainMat = new THREE.MeshStandardMaterial({
-      map: curtainMaps.map,
-      normalMap: curtainMaps.normalMap,
-      normalScale: new THREE.Vector2(1.4, 1.4),
-      roughnessMap: curtainMaps.roughnessMap,
-      color: 0x262321,
-      roughness: 0.9,
-      metalness: 0.04,
-    });
-    const ribMat = new THREE.MeshStandardMaterial({ color: 0x2b2d33, roughness: 0.48, metalness: 0.65 });
-    const curtain = new THREE.Mesh(new THREE.PlaneGeometry(16.4, 5.0), curtainMat);
-    curtain.position.set(0, 3.8, -5.2);
-    curtain.receiveShadow = true;
-    this.scene.add(curtain);
-
-    for (let x = -7.2; x <= 7.2; x += 2.4) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, 5.0, 0.16), ribMat);
-      rib.position.set(x, 3.8, -5.12);
-      this.scene.add(rib);
-    }
-
-    const lampMat = new THREE.MeshStandardMaterial({
-      color: 0xffe4b8,
-      emissive: 0xffa64d,
-      emissiveIntensity: 1.6,
-      roughness: 0.25,
-    });
-    for (let x = -5.4; x <= 5.4; x += 1.8) {
-      const pod = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 10), lampMat);
-      pod.position.set(x, 6.1, -4.45);
-      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 0.14), ribMat);
-      housing.position.set(x, STAGE_Y + 0.035, -4.96);
-      housing.rotation.x = -0.25;
-      const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.04), lampMat);
-      lens.position.set(x, STAGE_Y + 0.055, -4.9);
-      lens.rotation.x = -Math.PI / 3;
-      this.scene.add(pod, housing, lens);
-    }
   }
 
   public attachSecondaryAssets(secondary: SecondaryStageAssets): void {
@@ -471,32 +454,29 @@ export class StageScene {
     this.bassistMixer = new THREE.AnimationMixer(bassist);
     this.bassistMixer.clipAction(secondary.bassistClip).play();
 
+    // Measured before the mixer first runs, while the clone is still in its bind pose.
+    this.bassistHold = new StandingGuitarHold(bassist);
+
     const bassPivot = new THREE.Group();
-    bassPivot.position.set(0.025, 1.18, 0.22);
-    bassPivot.rotation.set(-0.08, -0.16, 0.34);
-    const bassMesh = secondary.bassGuitar.root.clone();
-    bassPivot.add(bassMesh);
+    const bassMount = new THREE.Group();
+    // Strings tipped up, headstock forward, neck raised a little steeper than the lead's guitar.
+    bassMount.rotation.order = 'ZYX';
+    bassMount.rotation.set(-0.1, -0.2, 0.42);
+    bassMount.add(secondary.bassGuitar.root.clone());
+    bassPivot.add(bassMount);
+    bassist.add(bassPivot);
 
     const bs = secondary.bassGuitar.spec;
     this.bassPivot = bassPivot;
+    this.bassMount = bassMount;
     this.bassSpec = bs;
-    this.bassAnchorL.position.set(bs.nutX * 0.92, bs.neckBottomY - 0.018, bs.neckBackZ + 0.002);
-    this.bassAnchorR.position.set(bs.pickupX - 0.02, 0.068, bs.frontZ + 0.036);
-    bassPivot.add(this.bassAnchorL, this.bassAnchorR);
-    bassist.add(bassPivot);
+    const bassPick = createGuitarPickMesh();
+    bassist.add(bassPick);
+    this.bassPick = bassPick;
 
-    this.bassistStrap = new DynamicGuitarStrap(bassPivot);
-    this.bassistStrap.setGuitarSpec(bs);
+    this.bassistStrap = new DynamicGuitarStrap();
     bassist.add(this.bassistStrap.group);
 
-    this.bassistBones = {
-      lArm: bassist.getObjectByName('LeftArm'),
-      lFore: bassist.getObjectByName('LeftForeArm'),
-      lHand: bassist.getObjectByName('LeftHand'),
-      rArm: bassist.getObjectByName('RightArm'),
-      rFore: bassist.getObjectByName('RightForeArm'),
-      rHand: bassist.getObjectByName('RightHand'),
-    };
     this.bassistModel = bassist;
     this.scene.add(bassist);
 
@@ -504,30 +484,47 @@ export class StageScene {
   }
 
   /**
-   * Pre-compiles all 3 venue HDRI PMREM maps, uploads every GPU texture, and compiles + renders
-   * both stage-facing and crowd-facing views during the loading screen so gameplay has 0ms first-turn lag.
+   * Prepares the GPU for everything the stage can show, without ever blocking the main thread:
+   * shader programs are created up front and linked by the driver in parallel while textures are
+   * uploaded in slices, then every object (including the hidden POV rig, close-up guitar and dock
+   * thumbnails) is drawn once off-view so the first real frame of any mode has nothing left to set up.
+   * `onProgress` receives a 0..1 fraction that only ever increases.
    */
-  public warmupFullPipeline(): void {
-    this.engine.precompileEnvironments(this.assets.allVenueEnvs.values());
+  public async warmupFullPipeline(onProgress: (fraction: number) => void = () => {}): Promise<void> {
     this.update(0.016);
 
-    for (const p of this.thumbPivots.values()) p.visible = true;
-
-    const stageViewPos = new THREE.Vector3(0, STAGE_Y + 1.5, 5.2);
-    const stageViewTarget = new THREE.Vector3(0, STAGE_Y + 1.1, -2.0);
-    const crowdViewPos = new THREE.Vector3(0, STAGE_Y + 1.85, -1.2);
-    const crowdViewTarget = new THREE.Vector3(0, STAGE_Y + 1.3, 7.5);
-
-    this.engine.warmupScene(
-      this.camera,
-      stageViewPos,
-      stageViewTarget,
-      crowdViewPos,
-      crowdViewTarget,
-      [{ scene: this.thumbScene, camera: this.thumbCamera }]
+    const engine = this.engine;
+    await engine.createPrograms([this.scene], this.camera, this.scene, (done, total) =>
+      onProgress(0.3 * (done / total))
     );
+    await engine.createPrograms([this.thumbScene], this.thumbCamera, this.thumbScene, (done, total) =>
+      onProgress(0.3 + 0.1 * (done / total))
+    );
+    await engine.uploadTextures([this.scene, this.thumbScene], (done, total) =>
+      onProgress(0.4 + 0.15 * (done / total))
+    );
+    await engine.whenProgramsLinked((linked, total) => onProgress(0.55 + 0.15 * (linked / total)));
+    await engine.warmDraw(this.scene, this.camera, (done, total) => onProgress(0.7 + 0.25 * (done / total)));
+    await engine.warmDraw(this.thumbScene, this.thumbCamera, (done, total) =>
+      onProgress(0.95 + 0.05 * (done / total))
+    );
+  }
 
-    for (const p of this.thumbPivots.values()) p.visible = false;
+  /**
+   * Readies a character or guitar template that is not on stage (programs linked, textures
+   * uploaded), so that switching to it later does not compile or upload anything on the spot.
+   */
+  public async prewarmAsset(template: THREE.Object3D): Promise<void> {
+    await this.engine.createPrograms([template], this.camera, this.scene);
+    await this.engine.uploadTextures([template]);
+    await this.engine.whenProgramsLinked();
+  }
+
+  /** Builds a venue off-stage and readies its reflections, programs and textures for an instant switch. */
+  public async prewarmVenue(venueId: VenueId, envTexture: THREE.Texture): Promise<void> {
+    const venue = this.getOrBuildVenue(venueId);
+    this.engine.getEnvironmentMap(envTexture);
+    if (venueId !== this.activeVenueId) await this.prewarmAsset(venue.root);
   }
 
   private setCloseUpGuitarMesh(guitar: NormalizedGuitarAsset): void {
@@ -568,19 +565,46 @@ export class StageScene {
     this.povViewmodel.setAppearance(appearance);
   }
 
+  /**
+   * Venues are built once and kept, so switching back and forth is a scene-graph swap: nothing is
+   * rebuilt, re-uploaded or recompiled. Only the active venue is attached (and therefore updated).
+   */
+  private getOrBuildVenue(venueId: VenueId): CachedVenue {
+    if (this.venueCache.size === 0) {
+      // Adopt the arena the constructor built straight into the venue root
+      const root = new THREE.Group();
+      root.add(...this.venueRoot.children);
+      this.venueRoot.add(root);
+      this.venueCache.set(this.activeVenueId, { root, arena: this.arena });
+    }
+    let venue = this.venueCache.get(venueId);
+    if (!venue) {
+      const root = new THREE.Group();
+      venue = { root, arena: buildConcertArena(root, STAGE_Y, this.assets, venueId) };
+      this.venueCache.set(venueId, venue);
+    }
+    return venue;
+  }
+
   public setVenue(venueId: VenueId, envTexture: THREE.Texture): void {
+    const venue = this.getOrBuildVenue(venueId);
+    this.activeVenueId = venueId;
     this.venueRoot.clear();
-    const arena = buildConcertArena(this.venueRoot, STAGE_Y, this.assets, venueId);
-    this.spotLights = arena.spotLights;
-    this.pedalPads = arena.pedalPads;
-    this.scene.background = new THREE.Color(arena.backgroundHex);
-    this.scene.fog = new THREE.FogExp2(arena.backgroundHex, arena.fogDensity);
-    this.engine.setEnvironmentTexture(envTexture);
+    this.venueRoot.add(venue.root);
+    this.arena = venue.arena;
+    this.lightRig.setVenue(venueId);
+    this.pedalPads = venue.arena.pedalPads;
+    (this.scene.background as THREE.Color).setHex(venue.arena.backgroundHex);
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.setHex(venue.arena.backgroundHex);
+    fog.density = venue.arena.fogDensity;
+    this.engine.setEnvironmentTexture(envTexture, venue.arena.environmentIntensity);
     this.thumbScene.environment = this.engine.getEnvironmentMap(envTexture);
   }
 
   private bindPointerAndResize(): void {
     const dom = this.engine.getDomElement();
+    const listenerOptions = { signal: this.lifetime.signal };
 
     dom.addEventListener('click', () => {
       if (this.previewMode !== 'off') return;
@@ -591,12 +615,12 @@ export class StageScene {
           // Ignore pointer lock blocks in embedded contexts
         }
       }
-    });
+    }, listenerOptions);
 
     document.addEventListener('pointerlockchange', () => {
       const locked = document.pointerLockElement === dom;
       this.callbacks.onPointerLockChange?.(locked);
-    });
+    }, listenerOptions);
 
     window.addEventListener('pointerdown', (e) => {
       const target = e.target as HTMLElement | null;
@@ -605,7 +629,7 @@ export class StageScene {
       this.isDraggingCam = true;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-    });
+    }, listenerOptions);
 
     window.addEventListener('pointermove', (e) => {
       let dx = 0;
@@ -634,11 +658,11 @@ export class StageScene {
       if (this.cameraMode === 1) {
         this.povViewmodel.addLookInertia(-dx * sens, -dy * sens);
       }
-    });
+    }, listenerOptions);
 
     window.addEventListener('pointerup', () => {
       this.isDraggingCam = false;
-    });
+    }, listenerOptions);
 
     dom.addEventListener(
       'wheel',
@@ -651,16 +675,21 @@ export class StageScene {
         this.lastWheelSwitchMs = now;
         this.callbacks.onScrollGuitar?.(e.deltaY > 0 ? 1 : -1);
       },
-      { passive: false }
+      { passive: false, signal: this.lifetime.signal }
     );
 
-    window.addEventListener('resize', () => {
-      const w = this.container.clientWidth || window.innerWidth;
-      const h = this.container.clientHeight || window.innerHeight;
-      this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
-      this.engine.resize(w, h);
-    });
+    window.addEventListener(
+      'resize',
+      () => {
+        const w = this.container.clientWidth || window.innerWidth;
+        const h = this.container.clientHeight || window.innerHeight;
+        this.camera.aspect = w / h;
+        this.camera.updateProjectionMatrix();
+        this.engine.resize(w, h);
+        this.invalidateThumbLayout();
+      },
+      listenerOptions
+    );
   }
 
   private applyCameraModeVisibility(): void {
@@ -741,14 +770,40 @@ export class StageScene {
     return this.guitarist.triggerRockJump();
   }
 
-  private renderThumbOverlay(): void {
+  private readonly invalidateThumbLayout = (): void => {
+    this.thumbLayoutAgeS = Number.POSITIVE_INFINITY;
+  };
+
+  /** Reads the dock cards' positions once, so the per-frame overlay never forces a layout. */
+  private measureThumbSlots(canvasW: number, canvasH: number): void {
+    this.thumbLayoutAgeS = 0;
+    for (const slot of this.thumbSlots) {
+      const rect = slot.el.getBoundingClientRect();
+      const x = Math.max(0, rect.left);
+      const y = Math.max(0, canvasH - rect.bottom);
+      const w = Math.min(rect.right, canvasW) - x;
+      const h = Math.min(canvasH - rect.top, canvasH) - y;
+      slot.onScreen = rect.width >= 6 && rect.height >= 6 && w >= 4 && h >= 4;
+      if (!slot.onScreen) continue;
+      // The viewport keeps the card's full size even when the card is partly scrolled out of the
+      // canvas, so the guitar slides out of view instead of being squeezed; the scissor clips it.
+      slot.viewport.set(rect.left, canvasH - rect.bottom, rect.width, rect.height);
+      slot.aspect = rect.width / rect.height;
+    }
+  }
+
+  /** Draws the spinning guitar of every visible dock card straight into the stage canvas. */
+  private renderThumbOverlay(dt: number): void {
     if (this.previewMode === 'off' || this.thumbSlots.length === 0) return;
 
     const renderer = this.engine.renderer;
     const dom = renderer.domElement;
-    const fullW = dom.clientWidth || window.innerWidth;
-    const fullH = dom.clientHeight || window.innerHeight;
+    const fullW = dom.clientWidth;
+    const fullH = dom.clientHeight;
     if (fullW < 10 || fullH < 10) return;
+
+    this.thumbLayoutAgeS += dt;
+    if (this.thumbLayoutAgeS > THUMB_REMEASURE_INTERVAL_S) this.measureThumbSlots(fullW, fullH);
 
     const prevAutoClear = renderer.autoClear;
     renderer.autoClear = false;
@@ -757,24 +812,25 @@ export class StageScene {
     const t = this.elapsed * 0.85;
     for (let i = 0; i < this.thumbSlots.length; i++) {
       const slot = this.thumbSlots[i];
-      const rect = slot.el.getBoundingClientRect();
-      if (rect.width < 6 || rect.height < 6 || rect.right <= 0 || rect.left >= fullW) continue;
+      if (!slot.onScreen) continue;
 
-      const vx = Math.max(0, rect.left);
-      const vy = Math.max(0, fullH - rect.bottom);
-      const vw = Math.min(rect.width, fullW - vx);
-      const vh = Math.min(rect.height, fullH - vy);
-      if (vw < 4 || vh < 4) continue;
-
-      this.thumbCamera.aspect = rect.width / rect.height;
-      this.thumbCamera.updateProjectionMatrix();
+      if (this.thumbCamera.aspect !== slot.aspect) {
+        this.thumbCamera.aspect = slot.aspect;
+        this.thumbCamera.updateProjectionMatrix();
+      }
 
       slot.pivot.visible = true;
       slot.pivot.rotation.y = t + slot.phase;
       slot.pivot.rotation.x = -0.45 + Math.sin(t * 1.4 + slot.phase) * 0.12;
 
-      renderer.setViewport(vx, vy, vw, vh);
-      renderer.setScissor(vx, vy, vw, vh);
+      const v = slot.viewport;
+      renderer.setViewport(v);
+      renderer.setScissor(
+        Math.max(0, v.x),
+        Math.max(0, v.y),
+        Math.min(v.x + v.z, fullW) - Math.max(0, v.x),
+        Math.min(v.y + v.w, fullH) - Math.max(0, v.y)
+      );
       renderer.clearDepth();
       renderer.render(this.thumbScene, this.thumbCamera);
 
@@ -786,24 +842,72 @@ export class StageScene {
     renderer.autoClear = prevAutoClear;
   }
 
+  private readonly renderFrame = (now: number): void => {
+    this.animFrameId = requestAnimationFrame(this.renderFrame);
+    const dt = Math.min(0.05, Math.max(0, now - this.lastTimeMs) / 1000);
+    this.lastTimeMs = now;
+    this.update(dt);
+    this.cullCrowd();
+    this.engine.render(this.camera, now);
+    this.renderThumbOverlay(dt);
+  };
+
+  /**
+   * The audience is a third of the scene's triangles, drawn as instanced batches that cannot be
+   * culled individually (their instances move), so the whole crowd is skipped whenever its bounds
+   * fall outside the view, e.g. on the launch screen and the front camera, which face the stage.
+   */
+  private cullCrowd(): void {
+    this.camera.updateWorldMatrix(true, false);
+    this.viewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.viewFrustum.setFromProjectionMatrix(this.viewProjection);
+    this.crowd.root.visible = this.viewFrustum.intersectsBox(this.crowdBounds);
+  }
+
+  /** A hidden tab gets no animation frames anyway; stopping cleanly keeps the gap out of the frame timing. */
+  private readonly handleVisibilityChange = (): void => {
+    if (!this.running) return;
+    cancelAnimationFrame(this.animFrameId);
+    if (document.hidden) return;
+    this.lastTimeMs = performance.now();
+    this.engine.resetFrameTiming();
+    this.animFrameId = requestAnimationFrame(this.renderFrame);
+  };
+
   public start(): void {
     if (this.running) return;
     this.running = true;
     this.lastTimeMs = performance.now();
-    const loop = (now: number): void => {
-      const dt = Math.min(0.05, (now - this.lastTimeMs) / 1000);
-      this.lastTimeMs = now;
-      this.update(dt);
-      this.engine.render(this.camera);
-      this.renderThumbOverlay();
-      this.animFrameId = requestAnimationFrame(loop);
-    };
-    this.animFrameId = requestAnimationFrame(loop);
+    this.engine.resetFrameTiming();
+    this.crowd.root.updateWorldMatrix(true, true);
+    this.crowdBounds.setFromObject(this.crowd.root).expandByScalar(0.75);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange, { signal: this.lifetime.signal });
+    this.animFrameId = requestAnimationFrame(this.renderFrame);
   }
 
+  /** Stops rendering and releases every GPU resource and listener owned by the stage. */
   public dispose(): void {
     this.running = false;
     cancelAnimationFrame(this.animFrameId);
+    this.lifetime.abort();
+
+    this.getOrBuildVenue(this.activeVenueId);
+    for (const venue of this.venueCache.values()) venue.arena.dispose();
+    this.venueCache.clear();
+
+    for (const root of [this.scene, this.thumbScene]) {
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.geometry.dispose();
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+          for (const value of Object.values(material)) {
+            if ((value as THREE.Texture | null)?.isTexture) (value as THREE.Texture).dispose();
+          }
+          material.dispose();
+        }
+      });
+    }
     this.engine.dispose();
   }
 
@@ -863,34 +967,21 @@ export class StageScene {
     this.guitarist.root.position.set(this.playerX, STAGE_Y, this.playerZ);
     this.guitarist.root.rotation.y = this.playerYaw;
     this.guitarist.update(dt, speedRatio, this.isSprinting, this.beatPulse, this.hype);
-    if (!inPreview && this.cameraMode === 1) {
-      this.povViewmodel.update(dt, speedRatio, this.beatPulse);
-    }
-
-    if (this.bassistMixer && this.bassistModel && this.bassistBones) {
+    if (this.bassistMixer && this.bassistModel && this.bassistHold && this.bassPivot && this.bassMount && this.bassSpec) {
       this.bassistMixer.update(dt);
       this.bassistModel.updateMatrixWorld(true);
-      const b = this.bassistBones;
-      const q = this.bassistModel.quaternion;
+      const spec = this.bassSpec;
+      this.bassistHold.hangGuitar(this.bassistModel, this.bassPivot, this.bassMount, spec);
 
-      this.bassAnchorL.getWorldPosition(this.tmpV1);
-      this.tmpPoleL.set(0.4, -1, -0.2).applyQuaternion(q);
-      solveTwoBoneArmIK(b.lArm, b.lFore, b.lHand, this.tmpV1, this.tmpPoleL);
-      if (b.lHand) {
-        this.tmpV2.set(0.18, 0.94, 0.28).applyQuaternion(q);
-        this.tmpV3.set(-0.1, 0.3, -0.94).applyQuaternion(q);
-        alignBoneBasisYZ(b.lHand, this.tmpV2, this.tmpV3);
-      }
+      // Walks a slow root-note line between the 3rd and 7th fret and picks on the beat.
+      this.bassLineTime += dt;
+      const linePhase = 0.5 + 0.5 * Math.sin(this.bassLineTime * 0.45);
+      const hold = this.bassHoldState;
+      hold.fretX = spec.nutX - spec.scaleLength * THREE.MathUtils.lerp(0.19, 0.31, linePhase);
+      hold.strumOffset = -0.55 + this.beatPulse * 0.35;
+      this.bassistHold.poseArms(this.bassistModel, this.bassMount, spec, hold, this.bassPick ?? undefined);
 
-      this.bassAnchorR.getWorldPosition(this.tmpV1);
-      this.tmpPoleR.set(-0.76, 0.34, -0.32).applyQuaternion(q);
-      solveTwoBoneArmIK(b.rArm, b.rFore, b.rHand, this.tmpV1, this.tmpPoleR);
-      if (b.rHand) {
-        this.tmpV2.set(0.35, -0.9, -0.2).applyQuaternion(q);
-        this.tmpV3.set(-0.1, -0.28, -0.95).applyQuaternion(q);
-        alignBoneBasisYZ(b.rHand, this.tmpV2, this.tmpV3);
-      }
-      this.bassistStrap?.update(this.bassistModel, this.bassistModel, this.bassPivot ?? undefined, this.bassSpec ?? undefined);
+      this.bassistStrap?.update(this.bassistModel, this.bassistModel, this.bassMount, spec);
     }
 
     if (this.drummerMixer && this.drummerModel && this.drumTargets) {
@@ -920,13 +1011,8 @@ export class StageScene {
       }
     }
 
-    for (let i = 0; i < this.spotLights.length; i++) {
-      const s = this.spotLights[i];
-      if (i === 1) {
-        s.target.position.set(this.playerX * 0.7, STAGE_Y + 0.5, this.playerZ * 0.7);
-      }
-      s.intensity = 26 + this.beatPulse * 5;
-    }
+    this.lightRig.update(dt, this.elapsed, this.beatPulse, this.hype, this.playerX, this.playerZ);
+    this.arena.update(this.elapsed, this.beatPulse, this.hype);
 
     this.crowd.update(dt, this.elapsed, this.playerX, this.playerZ, this.hype, this.beatPulse);
     this.updateCamera(dt, speedRatio);
@@ -959,15 +1045,25 @@ export class StageScene {
     const yaw = this.lookYaw;
 
     if (this.cameraMode === 1) {
-      this.povWalkBob += dt * (speedRatio > 0.05 ? 9.0 : 1.6);
-      const bobY = speedRatio > 0.05 ? Math.sin(this.povWalkBob * 2) * 0.025 * speedRatio : 0;
-      this.camera.position.set(this.playerX, STAGE_Y + 1.63 + bobY, this.playerZ + 0.04);
+      const walking = speedRatio > 0.05;
+      this.povWalkBob += dt * (walking ? 9.0 : 1.6);
+      const bobY = walking ? Math.sin(this.povWalkBob * 2) * 0.025 * speedRatio : 0;
+      // The eye sits slightly ahead of the body's axis, along the facing direction.
+      this.camera.position.set(
+        this.playerX + Math.sin(yaw) * POV_EYE_FORWARD,
+        STAGE_Y + POV_EYE_HEIGHT + bobY,
+        this.playerZ + Math.cos(yaw) * POV_EYE_FORWARD
+      );
+      const cosPitch = Math.cos(this.lookPitch);
+      this.camera.lookAt(
+        this.camera.position.x + Math.sin(yaw) * cosPitch,
+        this.camera.position.y + Math.sin(this.lookPitch),
+        this.camera.position.z + Math.cos(yaw) * cosPitch
+      );
 
-      const lookDist = 8.0;
-      const lx = this.camera.position.x + Math.sin(yaw) * Math.cos(this.lookPitch) * lookDist;
-      const ly = this.camera.position.y + Math.sin(this.lookPitch) * lookDist;
-      const lz = this.camera.position.z + Math.cos(yaw) * Math.cos(this.lookPitch) * lookDist;
-      this.camera.lookAt(lx, ly, lz);
+      // Solved after the camera is placed so the arms never trail the view by a frame.
+      this.povViewmodel.setLookPitch(this.lookPitch);
+      this.povViewmodel.update(dt, speedRatio, this.beatPulse);
       return;
     }
 
@@ -1019,16 +1115,56 @@ export class StageScene {
     this.camera.lookAt(this.camLookCurrent);
   }
 
+  /**
+   * Places one drumstick hand so the stick tip lands exactly on `hit` at the bottom of the stroke.
+   * `stroke` is 0 (stick raised) .. 1 (contact); all positions are riser-local.
+   */
+  private poseDrummerHand(
+    hit: THREE.Vector3,
+    shoulderX: number,
+    stroke: number,
+    arm: THREE.Object3D | undefined,
+    fore: THREE.Object3D | undefined,
+    hand: THREE.Object3D | undefined,
+    pole: THREE.Vector3
+  ): void {
+    if (!arm || !fore || !hand) return;
+    const lift = 1 - stroke;
+    // Horizontal direction from the contact point back toward the player's shoulder
+    const back = this.tmpV3.set(shoulderX - hit.x, 0, DRUMMER_SEAT_Z - hit.z).normalize();
+    const wrist = this.tmpV1
+      .copy(hit)
+      .addScaledVector(back, DRUM_WRIST_BACK)
+      .setY(hit.y + DRUM_WRIST_RISE + lift * 0.05);
+    const aim = this.tmpV2.copy(hit).setY(hit.y + lift * 0.2);
+    this.bandRiserGroup.localToWorld(wrist);
+    this.bandRiserGroup.localToWorld(aim);
+
+    solveTwoBoneArmIK(arm, fore, hand, wrist, pole);
+
+    fore.getWorldPosition(this.tmpV5);
+    hand.getWorldPosition(this.tmpV6);
+    alignBoneBasisYZ(fore, this.tmpV6.sub(this.tmpV5).normalize(), this.drumPalmDown);
+    // The stick runs along the hand's +Y, so aiming the hand aims the stick
+    hand.getWorldPosition(this.tmpV6);
+    alignBoneBasisYZ(hand, aim.sub(this.tmpV6).normalize(), this.drumPalmDown);
+  }
+
   private updateDrummerPose(): void {
     const drummer = this.drummerModel;
     const targets = this.drumTargets;
     const db = this.drummerBones;
     if (!drummer || !targets || !db) return;
 
+    const beat = this.elapsed * DRUM_BEATS_PER_SECOND;
+    const beatFrac = beat - Math.floor(beat);
+    const isFillBar = Math.floor(beat / 4) % 4 === 3;
+    const isBarStart = Math.floor(beat) % 4 === 0;
+
     drummer.position.y = 0.015;
     if (db.spine) db.spine.rotation.x = 0.1 + this.beatPulse * 0.04;
     if (db.spine1) db.spine1.rotation.x = 0.07;
-    if (db.head) db.head.rotation.x = 0.06 + Math.sin(this.elapsed * 6.2) * 0.05;
+    if (db.head) db.head.rotation.x = 0.06 + Math.sin(beat * Math.PI) * 0.05;
 
     drummer.updateMatrixWorld(true);
 
@@ -1044,46 +1180,34 @@ export class StageScene {
     if (db.lFoot) alignBoneBasisYZ(db.lFoot, this.drumFootFwd, this.drumFootUp);
     if (db.rFoot) alignBoneBasisYZ(db.rFoot, this.drumFootFwd, this.drumFootUp);
 
-    const beatPhase = this.elapsed * 3.1;
-    const leftStroke = Math.pow(Math.max(0, Math.sin(beatPhase)), 3);
-    const rightStroke = Math.pow(Math.max(0, Math.sin(beatPhase * 2.0 + 0.6)), 2.5);
-    const useFill = (Math.floor(this.elapsed * 0.45) % 4) === 3;
+    // Open-handed groove (arms never cross): left hand rides the hi-hat on every beat, right hand
+    // plays the snare backbeat. Every fourth bar is a tom fill, and bar starts get a crash.
+    const leftStroke = Math.pow(0.5 + 0.5 * Math.cos(beatFrac * Math.PI * 2), 3);
+    const rightPhase = isFillBar ? beatFrac + 0.5 : beat * 0.5 + 0.5;
+    const rightStroke = Math.pow(0.5 + 0.5 * Math.cos(rightPhase * Math.PI * 2), 3);
 
-    const lDrumSrc = useFill ? targets.tom1Pos : targets.snarePos;
-    const rDrumSrc = useFill ? targets.floorTomPos : targets.ridePos;
-
-    // tmpV1 = lTargetWorld, tmpV2 = rTargetWorld, tmpV3 = lDrumWorld, tmpV4 = rDrumWorld
-    this.tmpV1.set(lDrumSrc.x - 0.015, lDrumSrc.y + 0.14 - leftStroke * 0.11, lDrumSrc.z - 0.23);
-    this.tmpV2.set(rDrumSrc.x + 0.015, rDrumSrc.y + 0.11 - rightStroke * 0.09, rDrumSrc.z - 0.25);
-    this.tmpV3.copy(lDrumSrc);
-    this.tmpV4.copy(rDrumSrc);
-
-    this.bandRiserGroup.localToWorld(this.tmpV1);
-    this.bandRiserGroup.localToWorld(this.tmpV2);
-    this.bandRiserGroup.localToWorld(this.tmpV3);
-    this.bandRiserGroup.localToWorld(this.tmpV4);
-
-    solveTwoBoneArmIK(db.lArm, db.lFore, db.lHand, this.tmpV1, this.drumArmPoleL);
-    solveTwoBoneArmIK(db.rArm, db.rFore, db.rHand, this.tmpV2, this.drumArmPoleR);
-
-    if (db.lFore && db.lHand) {
-      db.lFore.getWorldPosition(this.tmpV5);
-      db.lHand.getWorldPosition(this.tmpV6);
-      this.tmpV6.sub(this.tmpV5).normalize();
-      alignBoneBasisYZ(db.lFore, this.tmpV6, this.drumPalmDown);
-
-      this.tmpV3.sub(this.tmpV1).normalize();
-      alignBoneBasisYZ(db.lHand, this.tmpV3, this.drumPalmDown);
+    const leftHit = this.tmpV4;
+    if (isFillBar) {
+      leftHit.copy(targets.tom1Pos).y += DRUM_TIP_CLEARANCE;
+    } else if (isBarStart && beatFrac < 0.5) {
+      // Near edge of the crash, on top of the bow
+      leftHit.copy(targets.crashLPos).add(this.drumCrashEdgeOffset);
+    } else {
+      leftHit.copy(targets.hiHatPos).add(this.drumHiHatEdgeOffset);
     }
-    if (db.rFore && db.rHand) {
-      db.rFore.getWorldPosition(this.tmpV5);
-      db.rHand.getWorldPosition(this.tmpV6);
-      this.tmpV6.sub(this.tmpV5).normalize();
-      alignBoneBasisYZ(db.rFore, this.tmpV6, this.drumPalmDown);
+    const rightHit = this.tmpV7;
+    rightHit.copy(isFillBar ? targets.floorTomPos : targets.snarePos).y += DRUM_TIP_CLEARANCE;
 
-      this.tmpV4.sub(this.tmpV2).normalize();
-      alignBoneBasisYZ(db.rHand, this.tmpV4, this.drumPalmDown);
-    }
+    // Glide between drums instead of teleporting when the pattern changes target
+    const dt = Math.min(0.05, Math.max(0, this.elapsed - this.drumLastElapsed));
+    this.drumLastElapsed = this.elapsed;
+    const glide = this.drumHitsInitialised ? Math.min(1, dt * 16) : 1;
+    this.drumHitsInitialised = true;
+    this.drumLeftHit.lerp(leftHit, glide);
+    this.drumRightHit.lerp(rightHit, glide);
+
+    this.poseDrummerHand(this.drumLeftHit, 0.19, leftStroke, db.lArm, db.lFore, db.lHand, this.drumArmPoleL);
+    this.poseDrummerHand(this.drumRightHit, -0.19, rightStroke, db.rArm, db.rFore, db.rHand, this.drumArmPoleR);
 
     for (let i = 0; i < db.fingerJ1.length; i++) {
       db.fingerJ1[i].rotation.set(0.95, 0, 0);

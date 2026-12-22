@@ -1,16 +1,26 @@
 import { AMP_PRESETS, type PresetKey } from '../audio/AmpPresets';
-import type { AudioEngine } from '../audio/AudioEngine';
+import type { AudioEngine, StrumDirection } from '../audio/AudioEngine';
 import type { BandAndCrowdAudio } from '../audio/BandAndCrowdAudio';
 import { CHORD_BANKS, type ChordBankKey, type ChordDefinition } from '../theory/chords';
-import { midiToNoteName, TUNINGS } from '../theory/tunings';
-import type { RhythmHighway } from '../ui/RhythmHighway';
+import { midiToNoteName, STANDARD_TUNING, STRING_COUNT } from '../theory/tunings';
+import type { LaneKeyLabels, RhythmHighway } from '../ui/RhythmHighway';
 import { GUITAR_CATALOG, type GuitarId, type VenueId } from './AssetLoader';
-import { createConcertSongs, type ConcertSong, type LaneIndex, type RhythmNote } from './Songs';
-import { CAMERA_MODE_LABELS, type StageScene } from './StageScene';
+import {
+  createConcertSongs,
+  LANE_COUNT,
+  NOTE_HIT,
+  NOTE_MISSED,
+  NOTE_PENDING,
+  type BackingStep,
+  type ConcertSong,
+  type LaneIndex,
+} from './Songs';
+import { CAMERA_MODE_LABELS, type CameraMode, type StageScene } from './StageScene';
 
 export type GameMode = 'freeplay' | 'rhythm';
 export type MoveScheme = 'arrows' | 'wasd';
 
+/** Everything the HUD shows. Emitted at most once per frame, and only after something changed. */
 export interface HudSnapshot {
   mode: GameMode;
   moveScheme: MoveScheme;
@@ -20,16 +30,13 @@ export interface HudSnapshot {
   chordBank: ChordBankKey;
   palmMute: boolean;
   backingBandOn: boolean;
-  activeChordName: string;
   lastReadout: string;
   score: number;
   combo: number;
-  maxCombo: number;
-  hypePct: number;
   selectedSongId: string;
   rhythmPlaying: boolean;
   songProgressPct: number;
-  cameraLabel: string;
+  cameraMode: CameraMode;
 }
 
 export interface SongFinishStats {
@@ -44,29 +51,96 @@ export interface SongFinishStats {
 export interface GameControllerCallbacks {
   onHudUpdate: (snap: HudSnapshot) => void;
   onSongFinished: (stats: SongFinishStats) => void;
-  onToast: (msg: string, accent?: string) => void;
+  onToast: (msg: string) => void;
   onCycleGuitar?: (dir: 1 | -1) => void;
   onToggleMinimalHud?: () => void;
   onToggleRigDrawer?: () => void;
 }
 
-const PERFECT_WINDOW = 0.09;
-const GOOD_WINDOW = 0.175;
-const RHYTHM_KEYS_ARROWS = ['a', 's', 'd', 'f'] as const;
-const RHYTHM_KEYS_WASD = ['j', 'k', 'l', 'u'] as const;
+/** Lane keys per control scheme, as physical key codes so they survive any keyboard layout. */
+const LANE_CODES: Record<MoveScheme, readonly string[]> = {
+  arrows: ['KeyA', 'KeyS', 'KeyD', 'KeyF'],
+  wasd: ['KeyJ', 'KeyK', 'KeyL', 'KeyU'],
+};
+export const LANE_KEY_LABELS: Record<MoveScheme, LaneKeyLabels> = {
+  arrows: ['A', 'S', 'D', 'F'],
+  wasd: ['J', 'K', 'L', 'U'],
+};
+const MOVE_CODES: Record<MoveScheme, { left: string; right: string; forward: string; back: string }> = {
+  arrows: { left: 'ArrowLeft', right: 'ArrowRight', forward: 'ArrowUp', back: 'ArrowDown' },
+  wasd: { left: 'KeyA', right: 'KeyD', forward: 'KeyW', back: 'KeyS' },
+};
+/** Keys whose browser default (scrolling, activating the focused element) must not fire in-game. */
+const DEFAULT_PREVENTED_CODES: ReadonlySet<string> = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'PageUp',
+  'PageDown',
+  'Space',
+  'Enter',
+]);
+
+const PERFECT_WINDOW_SEC = 0.09;
+const GOOD_WINDOW_SEC = 0.175;
+const SONG_START_DELAY_SEC = 0.08;
+/**
+ * How far ahead of the audio clock backing hits are scheduled. Frames longer than this make the
+ * band stumble, so it is generous enough to ride out slow frames and short hitches.
+ */
+const SCHEDULE_AHEAD_SEC = 0.2;
+/** Backing hits that are already this late (after a long stall) are dropped, not played in a burst. */
+const MAX_LATE_SEC = 0.12;
+const FREEPLAY_EIGHTH_SEC = 60 / 110 / 2;
+const FREEPLAY_BASS_SEC = 0.34;
+const HYPE_FLOOR_FREEPLAY = 0.24;
+const HYPE_FLOOR_RHYTHM = 0.08;
+const NEAR_CROWD_BONUS = 1.25;
+const CHEER_COMBO_INTERVAL = 12;
+const CHEER_COOLDOWN_MS = 2600;
+const PROGRESS_HUD_INTERVAL_SEC = 0.1;
+const MAX_FRAME_DT_SEC = 0.05;
+const BEAT_QUEUE_SIZE = 16;
+/** Minimum accuracy (%) for 5, 4, 3 and 2 stars. */
+const STAR_THRESHOLDS = [92, 80, 65, 45] as const;
+
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || target.isContentEditable;
+}
+
+function isActivatableTarget(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && (target.tagName === 'BUTTON' || target.tagName === 'A');
+}
+
+/** 1-9 for the digit row and the numpad, 0 for any other key. */
+function digitFromCode(code: string): number {
+  if (code.length === 6 && code.startsWith('Digit')) return code.charCodeAt(5) - 48;
+  if (code.length === 7 && code.startsWith('Numpad')) {
+    const n = code.charCodeAt(6) - 48;
+    return n >= 1 && n <= 9 ? n : 0;
+  }
+  return 0;
+}
 
 /**
- * Coordinates Freeplay Concert, Rhythm Mode, Backing Groove, Scoring, Crowd Hype,
- * and keyboard/UI actions across AudioEngine, BandAndCrowdAudio, StageScene, and RhythmHighway.
+ * Game rules and input: freeplay, rhythm mode, backing groove, scoring and crowd hype.
+ * Translates keyboard/UI actions into calls on AudioEngine, BandAndCrowdAudio, StageScene and
+ * RhythmHighway, and reports state to the HUD through callbacks.
+ *
+ * Timing: everything musical runs on the AudioContext clock. The frame loop only looks a short
+ * way ahead and schedules; it never accumulates frame deltas into musical time.
  */
 export class GameController {
+  public readonly songs: readonly ConcertSong[] = createConcertSongs();
+
   private readonly audio: AudioEngine;
   private readonly bandAudio: BandAndCrowdAudio;
   private readonly stage: StageScene;
   private readonly highway: RhythmHighway;
   private readonly callbacks: GameControllerCallbacks;
-
-  public readonly songs: ConcertSong[] = createConcertSongs();
 
   private mode: GameMode = 'freeplay';
   private moveScheme: MoveScheme = 'wasd';
@@ -77,9 +151,9 @@ export class GameController {
   private palmMute = false;
   private backingBandOn = true;
 
-  private activeChord: ChordDefinition = CHORD_BANKS.open[1]; // Em default
+  private activeChord: ChordDefinition = CHORD_BANKS.open[1];
   private activeChordIdx = 1;
-  private lastReadout = 'Em';
+  private lastReadout = this.activeChord.name;
 
   private score = 0;
   private combo = 0;
@@ -88,28 +162,37 @@ export class GameController {
   private hitsCount = 0;
   private missesCount = 0;
   private nearCrowd = false;
+  private lastCheerMs = 0;
 
-  // Rhythm mode state
-  private selectedSongIdx = 0;
+  // Rhythm mode
+  private song: ConcertSong = this.songs[0];
+  private noteStates = new Uint8Array(this.song.notes.length);
+  /** Index of the first note that can still be hit; everything before it is resolved. */
+  private noteCursor = 0;
+  private nextBackingIdx = 0;
   private rhythmPlaying = false;
   private songStartAudioTime = 0;
   private songElapsed = 0;
-  private activeNotes: RhythmNote[] = [];
-  private nextBackingIdx = 0;
 
-  // Freeplay backing groove state
-  private freeplayBeatInterval = 60 / 110 / 2; // 8th notes at 110 BPM
-  private freeplayBeatAccum = 0;
-  private freeplayStep = 0;
-  private lastFreeplayRootMidi = 40; // E2
+  // Freeplay backing groove (eighth-note steps of a one-bar pattern)
+  private nextGrooveTime = 0;
+  private grooveStep = 0;
+  private grooveRootMidi = STANDARD_TUNING[5];
 
-  // Key movement state
-  private readonly pressedKeys = new Set<string>();
-  private readonly pressedKeysLower = new Set<string>();
-  private lastCheerAt = 0;
-  private lastLoopMs = performance.now();
+  // Stage beat pulses are scheduled with the audio and fired when their time arrives
+  private readonly beatTimes = new Float64Array(BEAT_QUEUE_SIZE);
+  private readonly beatDownbeats = new Uint8Array(BEAT_QUEUE_SIZE);
+  private beatHead = 0;
+  private beatCount = 0;
+
+  private readonly pressedCodes = new Set<string>();
+  private playInputEnabled = true;
+
+  private running = false;
   private rafId = 0;
-  private hudThrottle = 0;
+  private lastFrameMs = 0;
+  private hudDirty = false;
+  private progressHudTimer = 0;
 
   constructor(
     audio: AudioEngine,
@@ -124,562 +207,580 @@ export class GameController {
     this.highway = highway;
     this.callbacks = callbacks;
 
-    this.applyPreset(this.preset, false);
+    this.audio.applyPreset(this.preset);
   }
 
+  /** Starts the frame loop and input handling. Safe to call more than once. */
   public start(): void {
-    this.bindKeyboard();
-    this.lastLoopMs = performance.now();
-    const tick = (now: number): void => {
-      const dt = Math.min(0.05, (now - this.lastLoopMs) / 1000);
-      this.lastLoopMs = now;
-      this.update(dt);
-      this.rafId = requestAnimationFrame(tick);
-    };
-    this.rafId = requestAnimationFrame(tick);
-    this.emitHud();
+    if (this.running) return;
+    this.running = true;
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    this.lastFrameMs = performance.now();
+    this.rafId = requestAnimationFrame(this.onFrame);
+    this.flushHud();
   }
 
   public dispose(): void {
+    if (!this.running) return;
+    this.running = false;
     cancelAnimationFrame(this.rafId);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    this.releaseAllInput();
   }
 
   public setMode(mode: GameMode): void {
     if (this.mode === mode) return;
     this.mode = mode;
-    this.rhythmPlaying = false;
-    this.combo = 0;
+    this.resetSongProgress();
+    this.resetScore();
+    this.highway.releaseAllLanes();
     if (mode === 'rhythm') {
-      this.selectSong(this.songs[this.selectedSongIdx].id);
+      this.setPreset(this.song.preset);
     } else {
-      this.emitHud();
+      this.restartGroove();
     }
-    this.emitHud();
+    this.markHudDirty();
+  }
+
+  public toggleMode(): void {
+    this.setMode(this.mode === 'freeplay' ? 'rhythm' : 'freeplay');
+  }
+
+  /**
+   * Gates the keys that play or move (strum, chords, strings, lanes, jump, walking), e.g. while
+   * a dialog covers the stage. Shortcuts such as Esc, camera or palm mute keep working.
+   */
+  public setPlayInputEnabled(enabled: boolean): void {
+    if (this.playInputEnabled === enabled) return;
+    this.playInputEnabled = enabled;
+    if (!enabled) this.releaseAllInput();
   }
 
   public toggleMoveScheme(): void {
     this.moveScheme = this.moveScheme === 'arrows' ? 'wasd' : 'arrows';
-    const label = this.moveScheme === 'arrows' ? 'Arrow Keys (↑↓←→)' : 'WASD Movement';
-    this.callbacks.onToast(`Controls: ${label}`, '#38bdf8');
-    this.emitHud();
+    this.releaseAllInput();
+    this.callbacks.onToast(`Controls: ${this.moveScheme === 'arrows' ? 'Arrow Keys' : 'WASD Movement'}`);
+    this.markHudDirty();
   }
 
   public toggleChordBank(): void {
     this.chordBank = this.chordBank === 'open' ? 'power' : 'open';
+    this.activeChordIdx = 0;
     this.activeChord = CHORD_BANKS[this.chordBank][0];
-    this.callbacks.onToast(
-      this.chordBank === 'open' ? 'Open Chords Selected' : 'Rock Power Chords Selected',
-      '#fb923c'
-    );
-    this.emitHud();
+    this.callbacks.onToast(this.chordBank === 'open' ? 'Open Chords Selected' : 'Rock Power Chords Selected');
+    this.markHudDirty();
   }
 
   public togglePalmMute(): void {
     this.palmMute = !this.palmMute;
     this.audio.setPalmMute(this.palmMute);
-    this.callbacks.onToast(this.palmMute ? 'Palm Mute: ON' : 'Palm Mute: OFF', '#ef4444');
-    this.emitHud();
+    this.callbacks.onToast(this.palmMute ? 'Palm Mute: ON' : 'Palm Mute: OFF');
+    this.markHudDirty();
   }
 
   public toggleBackingBand(): void {
     this.backingBandOn = !this.backingBandOn;
-    this.callbacks.onToast(
-      this.backingBandOn ? 'Live Drums & Bass: ON' : 'Live Drums & Bass: OFF',
-      '#22c55e'
-    );
-    this.emitHud();
+    if (this.backingBandOn) this.restartGroove();
+    this.callbacks.onToast(this.backingBandOn ? 'Live Drums & Bass: ON' : 'Live Drums & Bass: OFF');
+    this.markHudDirty();
   }
 
   public applyPreset(preset: PresetKey, notify = true): void {
-    this.preset = preset;
-    this.audio.applyPreset(preset);
-    if (notify) {
-      this.callbacks.onToast(`${AMP_PRESETS[preset].label}`, '#e4e4e7');
-    }
-    this.emitHud();
+    this.setPreset(preset);
+    if (notify) this.callbacks.onToast(AMP_PRESETS[preset].label);
   }
 
-  public togglePovTps(): string {
-    const modeIdx = this.stage.togglePovTps();
-    const name = CAMERA_MODE_LABELS[modeIdx];
-    this.callbacks.onToast(`View: ${name}`, '#38bdf8');
-    this.emitHud();
-    return name;
+  public cycleCamera(): void {
+    const mode = this.stage.cycleCameraMode();
+    this.callbacks.onToast(`Camera: ${CAMERA_MODE_LABELS[mode]}`);
+    this.markHudDirty();
   }
 
-  public cycleCamera(): string {
-    const modeIdx = this.stage.cycleCameraMode();
-    const name = CAMERA_MODE_LABELS[modeIdx];
-    this.callbacks.onToast(`Camera: ${name}`, '#38bdf8');
-    this.emitHud();
-    return name;
-  }
-
-  public selectSong(songId: string): void {
-    const idx = this.songs.findIndex((s) => s.id === songId);
-    if (idx === -1) return;
-    this.selectedSongIdx = idx;
-    const song = this.songs[idx];
-    this.applyPreset(song.preset, false);
-    this.rhythmPlaying = false;
-    this.songElapsed = 0;
-    this.activeNotes = song.notes.map((n) => ({ ...n, hit: false, missed: false }));
-    this.nextBackingIdx = 0;
-    this.emitHud();
-  }
-
-  public startOrRestartSong(): void {
-    this.audio.init();
-    this.mode = 'rhythm';
-    const song = this.songs[this.selectedSongIdx];
-    this.applyPreset(song.preset, false);
-
-    this.activeNotes = song.notes.map((n) => ({ ...n, hit: false, missed: false }));
-    this.nextBackingIdx = 0;
-    this.score = 0;
-    this.combo = 0;
-    this.maxCombo = 0;
-    this.hitsCount = 0;
-    this.missesCount = 0;
-    this.hype = Math.max(0.35, this.hype);
-
-    this.songStartAudioTime = this.audio.getCurrentTime() + 0.08;
-    this.songElapsed = -0.08;
-    this.rhythmPlaying = true;
-    this.emitHud();
-  }
-
-  public stopSong(): void {
-    this.rhythmPlaying = false;
-    this.songElapsed = 0;
-    this.emitHud();
+  public setCameraMode(mode: CameraMode): void {
+    this.stage.setCameraMode(mode);
+    this.markHudDirty();
   }
 
   public setGuitarId(id: GuitarId): void {
     this.guitarId = id;
-    const item = GUITAR_CATALOG.find((g) => g.id === id);
-    this.audio.setPitchOffset(item?.pitchOffset ?? 0);
-    this.emitHud();
+    this.audio.setPitchOffset(GUITAR_CATALOG.find((g) => g.id === id)?.pitchOffset ?? 0);
+    this.markHudDirty();
   }
 
   public setVenueId(id: VenueId): void {
     this.venueId = id;
-    this.emitHud();
-  }
-
-  public setCameraMode(mode: 0 | 1 | 2 | 3): void {
-    this.stage.setCameraMode(mode);
-    this.emitHud();
+    this.markHudDirty();
   }
 
   public triggerZoneChange(nearCrowd: boolean): void {
     this.nearCrowd = nearCrowd;
   }
 
-  public strumActiveChord(direction: 'down' | 'up' = 'down'): void {
-    this.selectAndStrumChord(this.activeChord, direction);
+  public selectSong(songId: string): void {
+    const song = this.songs.find((s) => s.id === songId);
+    if (!song) return;
+    this.song = song;
+    this.noteStates = new Uint8Array(song.notes.length);
+    this.resetSongProgress();
+    this.setPreset(song.preset);
+    this.markHudDirty();
   }
 
-  public selectAndStrumChord(chord: ChordDefinition, direction: 'down' | 'up' = 'down'): void {
+  public startOrRestartSong(): void {
     this.audio.init();
-    this.activeChord = chord;
-    const bankIdx = CHORD_BANKS[this.chordBank].findIndex((c) => c.name === chord.name);
-    this.activeChordIdx = bankIdx >= 0 ? bankIdx : 0;
-    this.lastReadout = chord.name;
-    this.audio.strum(chord.frets, direction);
-    const firstFret = chord.frets.find((f) => f > 0) ?? 2;
-    this.stage.triggerGuitarHit(direction, undefined, Math.min(1, firstFret / 10), this.activeChordIdx);
+    if (!this.audio.isReady) {
+      this.callbacks.onToast('Audio is unavailable in this browser');
+      return;
+    }
+    this.mode = 'rhythm';
+    this.setPreset(this.song.preset);
+    this.resetSongProgress();
+    this.resetScore();
+    this.hype = Math.max(0.35, this.hype);
 
-    for (let s = 5; s >= 0; s--) {
+    this.songStartAudioTime = this.audio.getCurrentTime() + SONG_START_DELAY_SEC;
+    this.songElapsed = -SONG_START_DELAY_SEC;
+    this.rhythmPlaying = true;
+    this.markHudDirty();
+  }
+
+  public stopSong(): void {
+    this.resetSongProgress();
+    this.markHudDirty();
+  }
+
+  private selectAndStrumChord(chord: ChordDefinition, direction: StrumDirection = 'down'): void {
+    const bankIdx = CHORD_BANKS[this.chordBank].indexOf(chord);
+    this.activeChord = chord;
+    this.activeChordIdx = Math.max(0, bankIdx);
+    this.lastReadout = chord.name;
+
+    this.audio.strum(chord.frets, direction);
+    this.stage.triggerGuitarHit(direction, undefined, this.fretRatio(chord.frets), this.activeChordIdx);
+
+    // The backing bass follows the lowest sounding string of the last chord
+    for (let s = STRING_COUNT - 1; s >= 0; s--) {
       if (chord.frets[s] >= 0) {
-        this.lastFreeplayRootMidi = TUNINGS.standard[s] + chord.frets[s];
+        this.grooveRootMidi = STANDARD_TUNING[s] + chord.frets[s];
         break;
       }
     }
 
-    if (this.mode === 'freeplay') {
-      this.rewardFreeplayHit(16, 0.032);
-    }
-    this.emitHud();
+    if (this.mode === 'freeplay') this.rewardFreeplayHit(16, 0.032);
+    this.markHudDirty();
   }
 
-  public pluckSingleString(stringIdx: number): void {
-    this.audio.init();
+  private pluckSingleString(stringIdx: number): void {
     const fret = Math.max(0, this.activeChord.frets[stringIdx]);
     this.audio.pluckString(stringIdx, fret);
-    const midi = TUNINGS.standard[stringIdx] + fret;
-    this.lastReadout = `${midiToNoteName(midi)} · ${this.activeChord.name}`;
+    this.lastReadout = `${midiToNoteName(STANDARD_TUNING[stringIdx] + fret)} · ${this.activeChord.name}`;
     this.stage.triggerGuitarHit('down', stringIdx, Math.min(1, fret / 10), this.activeChordIdx);
 
-    if (this.mode === 'freeplay') {
-      this.rewardFreeplayHit(8, 0.018);
-    }
-    this.emitHud();
+    if (this.mode === 'freeplay') this.rewardFreeplayHit(8, 0.018);
+    this.markHudDirty();
   }
 
-  public triggerRockShowJump(): void {
-    this.audio.init();
-    if (this.stage.triggerRockJump()) {
-      this.audio.strum(this.activeChord.frets, 'down', 1.1);
-      this.hype = Math.min(1, this.hype + 0.05);
-      this.emitHud();
-    }
+  private triggerRockShowJump(): void {
+    if (!this.stage.triggerRockJump()) return;
+    this.audio.strum(this.activeChord.frets, 'down', 1.1);
+    this.hype = Math.min(1, this.hype + 0.05);
   }
 
   public hitRhythmLane(lane: LaneIndex): void {
-    this.audio.init();
+    this.highway.triggerLaneFlash(lane);
+
     if (this.mode !== 'rhythm' || !this.rhythmPlaying) {
-      // Allow testing guitar chord sound even before song starts
-      const fallback = CHORD_BANKS[this.chordBank][lane];
-      this.selectAndStrumChord(fallback);
-      this.highway.triggerLaneFlash(lane);
+      // No song running: the lanes simply play the first four chords of the bank
+      this.selectAndStrumChord(CHORD_BANKS[this.chordBank][lane]);
       return;
     }
 
-    // Find earliest unhit, unmissed note on this lane inside GOOD_WINDOW
-    let candidate: RhythmNote | null = null;
-    let bestAbsDiff = Infinity;
-    for (const note of this.activeNotes) {
-      if (note.hit || note.missed || note.lane !== lane) continue;
-      const diff = Math.abs(note.timeSec - this.songElapsed);
-      if (diff <= GOOD_WINDOW && diff < bestAbsDiff) {
-        bestAbsDiff = diff;
-        candidate = note;
+    // Judge against the audio clock at the moment of the key press, not the last frame's
+    // snapshot, so accuracy does not depend on the frame rate.
+    const elapsed = this.audio.getCurrentTime() - this.songStartAudioTime;
+
+    // Closest pending note on this lane inside the GOOD window
+    const notes = this.song.notes;
+    let candidate = -1;
+    let bestDiff = Infinity;
+    for (let i = this.noteCursor; i < notes.length; i++) {
+      const offset = notes[i].timeSec - elapsed;
+      if (offset > GOOD_WINDOW_SEC) break;
+      if (this.noteStates[i] !== NOTE_PENDING || notes[i].lane !== lane) continue;
+      const diff = Math.abs(offset);
+      if (diff <= GOOD_WINDOW_SEC && diff < bestDiff) {
+        bestDiff = diff;
+        candidate = i;
       }
     }
 
-    if (!candidate) {
-      this.combo = 0;
-      this.missesCount++;
-      this.hype = Math.max(0.08, this.hype - 0.025);
+    if (candidate === -1) {
+      this.registerMiss('WRONG NOTE', 0.025);
       this.audio.playMissScratch();
-      this.highway.showMissFeedback('WRONG NOTE');
-      this.emitHud();
       return;
     }
 
-    candidate.hit = true;
-    const isPerfect = bestAbsDiff <= PERFECT_WINDOW;
+    const note = notes[candidate];
+    this.noteStates[candidate] = NOTE_HIT;
+    const isPerfect = bestDiff <= PERFECT_WINDOW_SEC;
     this.combo++;
     this.maxCombo = Math.max(this.maxCombo, this.combo);
     this.hitsCount++;
 
-    this.lastReadout = candidate.label;
-    this.audio.strum(candidate.frets, 'down', isPerfect ? 1.05 : 0.88);
-    const firstFret = candidate.frets.find((f) => f > 0) ?? 2;
-    this.stage.triggerGuitarHit('down', undefined, Math.min(1, firstFret / 10), lane);
+    this.lastReadout = note.label;
+    this.audio.strum(note.frets, 'down', isPerfect ? 1.05 : 0.88);
+    this.stage.triggerGuitarHit('down', undefined, this.fretRatio(note.frets), lane);
 
-    const comboMul = Math.min(4, 1 + Math.floor(this.combo / 8));
-    const basePts = isPerfect ? 150 : 90;
-    const starBonus = candidate.isStar ? 100 : 0;
-    this.score += (basePts + starBonus) * comboMul;
+    const comboMultiplier = Math.min(4, 1 + Math.floor(this.combo / 8));
+    const points = ((isPerfect ? 150 : 90) + (note.isStar ? 100 : 0)) * comboMultiplier;
+    this.score += points;
 
-    const hypeGain = (isPerfect ? 0.045 : 0.026) * (this.nearCrowd ? 1.25 : 1);
+    const hypeGain = (isPerfect ? 0.045 : 0.026) * (this.nearCrowd ? NEAR_CROWD_BONUS : 1);
     this.hype = Math.min(1, this.hype + hypeGain);
 
-    if (candidate.isStar || this.combo % 12 === 0) {
-      this.triggerMilestoneCheer();
+    if (note.isStar || this.combo % CHEER_COMBO_INTERVAL === 0) this.triggerMilestoneCheer();
+
+    this.highway.showFeedback(`${isPerfect ? 'PERFECT' : 'GOOD'} +${points}`, isPerfect ? '#fbbf24' : '#e4e4e7');
+    this.markHudDirty();
+  }
+
+  // --- Frame loop -------------------------------------------------------------------------
+
+  private readonly onFrame = (nowMs: number): void => {
+    const dt = Math.min(MAX_FRAME_DT_SEC, Math.max(0, (nowMs - this.lastFrameMs) / 1000));
+    this.lastFrameMs = nowMs;
+    this.update(dt);
+    this.rafId = requestAnimationFrame(this.onFrame);
+  };
+
+  private update(dt: number): void {
+    this.applyMovement();
+    const audioNow = this.audio.getCurrentTime();
+
+    if (this.mode === 'rhythm') {
+      if (this.rhythmPlaying) {
+        this.advanceSong(audioNow);
+        this.progressHudTimer += dt;
+        if (this.progressHudTimer >= PROGRESS_HUD_INTERVAL_SEC) {
+          this.progressHudTimer = 0;
+          this.hudDirty = true;
+        }
+      }
+      this.highway.render(dt, this.songElapsed, this.song.notes, this.noteStates, LANE_KEY_LABELS[this.moveScheme]);
+    } else {
+      if (this.backingBandOn && this.audio.isReady) this.scheduleGroove(audioNow);
+      this.hype = Math.max(HYPE_FLOOR_FREEPLAY, this.hype - dt * 0.012);
     }
 
-    const label = isPerfect ? `PERFECT +${(basePts + starBonus) * comboMul}` : `GOOD +${(basePts + starBonus) * comboMul}`;
-    this.highway.triggerLaneFlash(lane, label, isPerfect ? '#fbbf24' : '#e4e4e7');
-    this.emitHud();
+    this.fireDueBeats(audioNow);
+    this.stage.setHype(this.hype);
+    if (this.hudDirty) this.flushHud();
   }
+
+  private advanceSong(audioNow: number): void {
+    const song = this.song;
+    this.songElapsed = audioNow - this.songStartAudioTime;
+
+    const horizon = this.songElapsed + SCHEDULE_AHEAD_SEC;
+    while (this.nextBackingIdx < song.backing.length && song.backing[this.nextBackingIdx].timeSec <= horizon) {
+      const step = song.backing[this.nextBackingIdx++];
+      if (step.timeSec >= this.songElapsed - MAX_LATE_SEC) {
+        this.playBackingStep(step, this.songStartAudioTime + step.timeSec);
+      }
+    }
+
+    while (
+      this.noteCursor < song.notes.length &&
+      this.songElapsed - song.notes[this.noteCursor].timeSec > GOOD_WINDOW_SEC
+    ) {
+      if (this.noteStates[this.noteCursor] === NOTE_PENDING) {
+        this.noteStates[this.noteCursor] = NOTE_MISSED;
+        this.registerMiss('MISSED', 0.03);
+      }
+      this.noteCursor++;
+    }
+
+    if (this.songElapsed >= song.durationSec) this.finishSong();
+  }
+
+  private playBackingStep(step: BackingStep, when: number): void {
+    if (step.kick) this.bandAudio.playKick(when);
+    if (step.snare) this.bandAudio.playSnare(when);
+    if (step.hat) this.bandAudio.playHiHat(false, when);
+    if (step.openHat) this.bandAudio.playHiHat(true, when);
+    if (step.crash) this.bandAudio.playCrash(when);
+    if (step.bassMidi !== undefined) this.bandAudio.playBassNote(step.bassMidi, step.bassDur, when);
+    if (step.kick || step.snare) this.queueBeat(when, step.isDownbeat);
+  }
+
+  private scheduleGroove(audioNow: number): void {
+    // After a stall or a paused tab, pick the groove up from "now" instead of replaying the gap
+    if (this.nextGrooveTime < audioNow) this.nextGrooveTime = audioNow + 0.03;
+
+    while (this.nextGrooveTime < audioNow + SCHEDULE_AHEAD_SEC) {
+      const when = this.nextGrooveTime;
+      const step = this.grooveStep;
+      const kick = step === 0 || step === 3 || step === 4;
+      const snare = step === 2 || step === 6;
+
+      if (kick) this.bandAudio.playKick(when);
+      if (snare) this.bandAudio.playSnare(when);
+      this.bandAudio.playHiHat(step === 7, when);
+      if (step % 2 === 0) this.bandAudio.playBassNote(this.grooveRootMidi, FREEPLAY_BASS_SEC, when);
+      if (kick || snare) this.queueBeat(when, step === 0);
+
+      this.grooveStep = (step + 1) % 8;
+      this.nextGrooveTime += FREEPLAY_EIGHTH_SEC;
+    }
+  }
+
+  private restartGroove(): void {
+    this.grooveStep = 0;
+    this.nextGrooveTime = 0;
+  }
+
+  private queueBeat(audioTime: number, isDownbeat: boolean): void {
+    if (this.beatCount === BEAT_QUEUE_SIZE) {
+      this.beatHead = (this.beatHead + 1) % BEAT_QUEUE_SIZE;
+      this.beatCount--;
+    }
+    const tail = (this.beatHead + this.beatCount) % BEAT_QUEUE_SIZE;
+    this.beatTimes[tail] = audioTime;
+    this.beatDownbeats[tail] = isDownbeat ? 1 : 0;
+    this.beatCount++;
+  }
+
+  private fireDueBeats(audioNow: number): void {
+    while (this.beatCount > 0 && this.beatTimes[this.beatHead] <= audioNow) {
+      this.stage.triggerBeat(this.beatDownbeats[this.beatHead] === 1);
+      this.beatHead = (this.beatHead + 1) % BEAT_QUEUE_SIZE;
+      this.beatCount--;
+    }
+  }
+
+  // --- Scoring ----------------------------------------------------------------------------
 
   private rewardFreeplayHit(basePoints: number, hypeGain: number): void {
     this.combo++;
     this.maxCombo = Math.max(this.maxCombo, this.combo);
-    const fanMul = this.nearCrowd ? 1.25 : 1;
-    this.score += Math.round(basePoints * fanMul);
-    this.hype = Math.min(1, this.hype + hypeGain * fanMul);
+    const crowdBonus = this.nearCrowd ? NEAR_CROWD_BONUS : 1;
+    this.score += Math.round(basePoints * crowdBonus);
+    this.hype = Math.min(1, this.hype + hypeGain * crowdBonus);
+    if (this.combo % CHEER_COMBO_INTERVAL === 0) this.triggerMilestoneCheer();
+  }
 
-    if (this.combo % 12 === 0) {
-      this.triggerMilestoneCheer();
-    }
+  private registerMiss(feedback: string, hypePenalty: number): void {
+    this.combo = 0;
+    this.missesCount++;
+    this.hype = Math.max(HYPE_FLOOR_RHYTHM, this.hype - hypePenalty);
+    this.highway.showFeedback(feedback, '#ef4444');
+    this.markHudDirty();
   }
 
   private triggerMilestoneCheer(): void {
-    const now = performance.now();
-    if (now - this.lastCheerAt > 2600) {
-      this.lastCheerAt = now;
-      this.bandAudio.playCrowdCheer(Math.max(0.55, this.hype));
-    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastCheerMs < CHEER_COOLDOWN_MS) return;
+    this.lastCheerMs = nowMs;
+    this.bandAudio.playCrowdCheer(Math.max(0.55, this.hype));
   }
 
-  private update(dt: number): void {
-    this.updateMovementVector();
-
-    if (this.mode === 'rhythm' && this.rhythmPlaying) {
-      const song = this.songs[this.selectedSongIdx];
-      this.songElapsed = this.audio.getCurrentTime() - this.songStartAudioTime;
-
-      // Trigger backing track beats synchronized to AudioContext time
-      while (
-        this.nextBackingIdx < song.backing.length &&
-        song.backing[this.nextBackingIdx].timeSec <= this.songElapsed + 0.08
-      ) {
-        const b = song.backing[this.nextBackingIdx];
-        const exactAudioTime = this.songStartAudioTime + b.timeSec;
-        if (b.kick) this.bandAudio.playKick(exactAudioTime);
-        if (b.snare) this.bandAudio.playSnare(exactAudioTime);
-        if (b.hat) this.bandAudio.playHiHat(false, exactAudioTime);
-        if (b.openHat) this.bandAudio.playHiHat(true, exactAudioTime);
-        if (b.crash) this.bandAudio.playCrash(exactAudioTime);
-        if (b.bassMidi !== undefined) {
-          this.bandAudio.playBassNote(b.bassMidi, b.bassDur ?? 0.35, exactAudioTime);
-        }
-        if (b.kick || b.snare) {
-          this.stage.triggerBeat(Boolean(b.isDownbeat));
-        }
-        this.nextBackingIdx++;
-      }
-
-      // Check missed notes
-      for (const note of this.activeNotes) {
-        if (!note.hit && !note.missed && this.songElapsed - note.timeSec > GOOD_WINDOW) {
-          note.missed = true;
-          this.combo = 0;
-          this.missesCount++;
-          this.hype = Math.max(0.08, this.hype - 0.03);
-          this.highway.showMissFeedback('MISSED');
-        }
-      }
-
-      // Render highway
-      const keyLabels =
-        this.moveScheme === 'arrows' ? (['A', 'S', 'D', 'F'] as const) : (['J', 'K', 'L', 'U'] as const);
-      this.highway.render(dt, this.songElapsed, this.activeNotes, keyLabels, false);
-
-      // End of song check
-      if (this.songElapsed >= song.durationSec) {
-        this.finishSong(song);
-      }
-    } else if (this.mode === 'rhythm') {
-      const keyLabels =
-        this.moveScheme === 'arrows' ? (['A', 'S', 'D', 'F'] as const) : (['J', 'K', 'L', 'U'] as const);
-      this.highway.render(dt, 0, this.activeNotes, keyLabels, false);
-    } else {
-      // Freeplay mode: optional live drum & bass groove
-      if (this.backingBandOn && this.audio.isReady) {
-        this.freeplayBeatAccum += dt;
-        if (this.freeplayBeatAccum >= this.freeplayBeatInterval) {
-          this.freeplayBeatAccum -= this.freeplayBeatInterval;
-          const step = this.freeplayStep % 8;
-          if (step === 0 || step === 3 || step === 4) {
-            this.bandAudio.playKick();
-            this.stage.triggerBeat(step === 0);
-          }
-          if (step === 2 || step === 6) {
-            this.bandAudio.playSnare();
-            this.stage.triggerBeat(false);
-          }
-          this.bandAudio.playHiHat(step === 7);
-          if (step % 2 === 0) {
-            this.bandAudio.playBassNote(this.lastFreeplayRootMidi, 0.34);
-          }
-          this.freeplayStep++;
-        }
-      }
-      // Gentle crowd hype decay if idle in freeplay, keeping warm arena floor (0.24)
-      this.hype = Math.max(0.24, this.hype - dt * 0.012);
-    }
-
-    this.stage.setHype(this.hype);
-
-    this.hudThrottle += dt;
-    if (this.hudThrottle >= 0.1) {
-      this.hudThrottle = 0;
-      this.emitHud();
-    }
-  }
-
-  private finishSong(song: ConcertSong): void {
+  private finishSong(): void {
     this.rhythmPlaying = false;
+    this.songElapsed = this.song.durationSec;
+    this.beatCount = 0;
     this.bandAudio.playCrowdCheer(0.95);
 
-    const total = Math.max(1, this.hitsCount + this.missesCount);
-    const accuracyPct = Math.round((this.hitsCount / total) * 100);
-    let stars = 1;
-    if (accuracyPct >= 92) stars = 5;
-    else if (accuracyPct >= 80) stars = 4;
-    else if (accuracyPct >= 65) stars = 3;
-    else if (accuracyPct >= 45) stars = 2;
+    const judged = this.hitsCount + this.missesCount;
+    const accuracyPct = judged === 0 ? 0 : Math.round((this.hitsCount / judged) * 100);
+    const tier = STAR_THRESHOLDS.findIndex((min) => accuracyPct >= min);
 
     this.callbacks.onSongFinished({
-      songTitle: song.title,
+      songTitle: this.song.title,
       score: this.score,
       maxCombo: this.maxCombo,
       accuracyPct,
       hypePct: Math.round(this.hype * 100),
-      stars,
+      stars: tier === -1 ? 1 : 5 - tier,
     });
-    this.emitHud();
+    this.markHudDirty();
   }
 
-  private updateMovementVector(): void {
-    let mx = 0;
-    let my = 0;
+  private resetSongProgress(): void {
+    this.rhythmPlaying = false;
+    this.songElapsed = 0;
+    this.noteStates.fill(NOTE_PENDING);
+    this.noteCursor = 0;
+    this.nextBackingIdx = 0;
+    this.beatCount = 0;
+    this.progressHudTimer = 0;
+  }
 
-    if (this.moveScheme === 'arrows') {
-      if (this.pressedKeys.has('ArrowLeft')) mx -= 1;
-      if (this.pressedKeys.has('ArrowRight')) mx += 1;
-      if (this.pressedKeys.has('ArrowUp')) my += 1;
-      if (this.pressedKeys.has('ArrowDown')) my -= 1;
-    } else {
-      if (this.pressedKeys.has('KeyA') || this.pressedKeysLower.has('a')) mx -= 1;
-      if (this.pressedKeys.has('KeyD') || this.pressedKeysLower.has('d')) mx += 1;
-      if (this.pressedKeys.has('KeyW') || this.pressedKeysLower.has('w')) my += 1;
-      if (this.pressedKeys.has('KeyS') || this.pressedKeysLower.has('s')) my -= 1;
+  private resetScore(): void {
+    this.score = 0;
+    this.combo = 0;
+    this.maxCombo = 0;
+    this.hitsCount = 0;
+    this.missesCount = 0;
+  }
+
+  private setPreset(preset: PresetKey): void {
+    if (this.preset !== preset) this.markHudDirty();
+    this.preset = preset;
+    this.audio.applyPreset(preset);
+  }
+
+  /** Normalised hand position on the neck (0 = nut) for the fretting-hand animation. */
+  private fretRatio(frets: readonly number[]): number {
+    for (const fret of frets) {
+      if (fret > 0) return Math.min(1, fret / 10);
     }
-
-    const sprinting = this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight');
-    this.stage.setMoveInput(mx, my, sprinting);
+    return 0.2;
   }
 
-  private bindKeyboard(): void {
-    window.addEventListener('keydown', (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.tagName === 'INPUT' || target?.tagName === 'SELECT') return;
+  // --- Input ------------------------------------------------------------------------------
 
-      const key = e.key.toLowerCase();
-      this.pressedKeys.add(e.code);
-      this.pressedKeysLower.add(key);
-      this.updateMovementVector();
+  private applyMovement(): void {
+    const keys = MOVE_CODES[this.moveScheme];
+    const pressed = this.pressedCodes;
+    const x = (pressed.has(keys.right) ? 1 : 0) - (pressed.has(keys.left) ? 1 : 0);
+    const y = (pressed.has(keys.forward) ? 1 : 0) - (pressed.has(keys.back) ? 1 : 0);
+    this.stage.setMoveInput(x, y, pressed.has('ShiftLeft') || pressed.has('ShiftRight'));
+  }
 
-      // Prevent arrow / page / space page scrolling
-      if (
-        e.code === 'ArrowUp' ||
-        e.code === 'ArrowDown' ||
-        e.code === 'ArrowLeft' ||
-        e.code === 'ArrowRight' ||
-        e.code === 'PageUp' ||
-        e.code === 'PageDown' ||
-        e.code === 'Space' ||
-        e.code === 'Enter'
-      ) {
-        e.preventDefault();
+  private releaseAllInput(): void {
+    this.pressedCodes.clear();
+    this.highway.releaseAllLanes();
+    this.stage.setMoveInput(0, 0, false);
+  }
+
+  private laneFromCode(code: string): LaneIndex | -1 {
+    const byKey = LANE_CODES[this.moveScheme].indexOf(code);
+    if (byKey !== -1) return byKey as LaneIndex;
+    const digit = digitFromCode(code);
+    return digit >= 1 && digit <= LANE_COUNT ? ((digit - 1) as LaneIndex) : -1;
+  }
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    if (e.ctrlKey || e.metaKey || e.altKey || isTextEntryTarget(e.target)) return;
+    const code = e.code;
+    // A keyboard-focused button or link keeps its native Space/Enter activation
+    if ((code === 'Space' || code === 'Enter') && isActivatableTarget(e.target)) return;
+    if (DEFAULT_PREVENTED_CODES.has(code)) e.preventDefault();
+    if (e.repeat) return;
+
+    if (this.handleShortcut(code) || !this.playInputEnabled) return;
+
+    this.pressedCodes.add(code);
+    this.audio.init();
+
+    if (code === 'Enter') {
+      this.triggerRockShowJump();
+    } else if (code === 'Space') {
+      this.selectAndStrumChord(this.activeChord, e.shiftKey ? 'up' : 'down');
+    } else if (this.mode === 'rhythm') {
+      const lane = this.laneFromCode(code);
+      if (lane !== -1) {
+        this.highway.setLaneHeld(lane, true);
+        this.hitRhythmLane(lane);
       }
+    } else {
+      this.handleFreeplayKey(code);
+    }
+  };
 
-      if (e.repeat) return;
-
-      // Scroll keys / shortcuts for cycling guitars
-      if (e.code === 'PageUp') {
+  /** Shortcuts that work in every mode, including while a dialog is open. */
+  private handleShortcut(code: string): boolean {
+    switch (code) {
+      case 'PageUp':
         this.callbacks.onCycleGuitar?.(-1);
-        return;
-      }
-      if (e.code === 'PageDown') {
+        return true;
+      case 'PageDown':
         this.callbacks.onCycleGuitar?.(1);
-        return;
-      }
-
-      // Global shortcuts (Tab intentionally unbound so Alt+Tab never disables WASD)
-      if (key === 'v' || key === 'c') {
+        return true;
+      case 'KeyV':
+      case 'KeyC':
         this.cycleCamera();
-        return;
-      }
-      if (key === 'h') {
+        return true;
+      case 'KeyH':
         this.callbacks.onToggleMinimalHud?.();
-        return;
-      }
-      if (e.code === 'Escape') {
-        if (!document.pointerLockElement) {
-          this.callbacks.onToggleRigDrawer?.();
-        }
-        return;
-      }
-      if (key === 'o') {
+        return true;
+      case 'Escape':
+        // While the pointer is locked the browser uses Esc to release it
+        if (!document.pointerLockElement) this.callbacks.onToggleRigDrawer?.();
+        return true;
+      case 'KeyO':
         this.callbacks.onToggleRigDrawer?.();
-        return;
-      }
-      if (key === 'm') {
+        return true;
+      case 'KeyM':
         this.togglePalmMute();
-        return;
-      }
-      if (key === 'b') {
+        return true;
+      case 'KeyB':
         this.toggleBackingBand();
-        return;
-      }
-      if (key === 'z' && this.mode === 'freeplay') {
-        this.toggleChordBank();
-        return;
-      }
-      if (e.code === 'Enter') {
-        this.triggerRockShowJump();
-        return;
-      }
-
-      // Rhythm mode lane triggers
-      if (this.mode === 'rhythm') {
-        const laneKeys = this.moveScheme === 'arrows' ? RHYTHM_KEYS_ARROWS : RHYTHM_KEYS_WASD;
-        const laneIdx = (laneKeys as readonly string[]).indexOf(key);
-        if (laneIdx !== -1) {
-          this.highway.setLaneHeld(laneIdx as LaneIndex, true);
-          this.hitRhythmLane(laneIdx as LaneIndex);
-          return;
-        }
-        if (key >= '1' && key <= '4') {
-          const numLane = (Number(key) - 1) as LaneIndex;
-          this.highway.setLaneHeld(numLane, true);
-          this.hitRhythmLane(numLane);
-          return;
-        }
-        if (e.code === 'Space') {
-          this.selectAndStrumChord(this.activeChord, e.shiftKey ? 'up' : 'down');
-          return;
-        }
-        return;
-      }
-
-      // Freeplay mode controls
-      if (e.code === 'Space') {
-        this.selectAndStrumChord(this.activeChord, e.shiftKey ? 'up' : 'down');
-        return;
-      }
-
-      if (key >= '1' && key <= '6') {
-        const strIdx = Number(key) - 1;
-        this.pluckSingleString(strIdx);
-        return;
-      }
-
-      const chords = CHORD_BANKS[this.chordBank];
-      const chordMatch = chords.find((c) =>
-        this.moveScheme === 'arrows' ? c.key.toLowerCase() === key : c.altKey.toLowerCase() === key
-      );
-      if (chordMatch) {
-        this.selectAndStrumChord(chordMatch);
-      }
-    });
-
-    window.addEventListener('keyup', (e: KeyboardEvent) => {
-      this.pressedKeys.delete(e.code);
-      const key = e.key.toLowerCase();
-      this.pressedKeysLower.delete(key);
-      this.updateMovementVector();
-      if (this.mode === 'rhythm') {
-        const laneKeys = this.moveScheme === 'arrows' ? RHYTHM_KEYS_ARROWS : RHYTHM_KEYS_WASD;
-        const idx = (laneKeys as readonly string[]).indexOf(key);
-        if (idx !== -1) this.highway.setLaneHeld(idx as LaneIndex, false);
-        if (key >= '1' && key <= '4') {
-          this.highway.setLaneHeld((Number(key) - 1) as LaneIndex, false);
-        }
-      }
-    });
-
-    window.addEventListener('blur', () => {
-      this.pressedKeys.clear();
-      this.pressedKeysLower.clear();
-      this.updateMovementVector();
-    });
+        return true;
+      case 'KeyZ':
+        if (this.mode === 'freeplay') this.toggleChordBank();
+        return true;
+      default:
+        return false;
+    }
   }
 
-  private emitHud(): void {
-    const song = this.songs[this.selectedSongIdx];
-    const progressPct =
-      this.mode === 'rhythm' && song.durationSec > 0
-        ? Math.max(0, Math.min(100, (this.songElapsed / song.durationSec) * 100))
-        : 0;
+  private handleFreeplayKey(code: string): void {
+    const digit = digitFromCode(code);
+    if (digit >= 1 && digit <= STRING_COUNT) {
+      this.pluckSingleString(digit - 1);
+      return;
+    }
+    const useAlt = this.moveScheme === 'wasd';
+    for (const chord of CHORD_BANKS[this.chordBank]) {
+      if ((useAlt ? chord.altCode : chord.code) === code) {
+        this.selectAndStrumChord(chord);
+        return;
+      }
+    }
+  }
 
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    this.pressedCodes.delete(e.code);
+    const lane = this.laneFromCode(e.code);
+    if (lane !== -1) this.highway.setLaneHeld(lane, false);
+  };
+
+  private readonly onWindowBlur = (): void => {
+    this.releaseAllInput();
+  };
+
+  /**
+   * A hidden tab gets no animation frames, so nothing could be scheduled or judged there.
+   * Freezing the audio clock pauses a running song exactly where it is until the tab is back.
+   */
+  private readonly onVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.releaseAllInput();
+      this.audio.suspend();
+    } else {
+      this.audio.resume();
+      this.lastFrameMs = performance.now();
+    }
+  };
+
+  // --- HUD --------------------------------------------------------------------------------
+
+  private markHudDirty(): void {
+    this.hudDirty = true;
+    // Without a running loop (launch screen) nothing would flush the flag later
+    if (!this.running) this.flushHud();
+  }
+
+  private flushHud(): void {
+    this.hudDirty = false;
+    const duration = this.song.durationSec;
     this.callbacks.onHudUpdate({
       mode: this.mode,
       moveScheme: this.moveScheme,
@@ -689,16 +790,14 @@ export class GameController {
       chordBank: this.chordBank,
       palmMute: this.palmMute,
       backingBandOn: this.backingBandOn,
-      activeChordName: this.activeChord.name,
       lastReadout: this.lastReadout,
       score: this.score,
       combo: this.combo,
-      maxCombo: this.maxCombo,
-      hypePct: Math.round(this.hype * 100),
-      selectedSongId: song.id,
+      selectedSongId: this.song.id,
       rhythmPlaying: this.rhythmPlaying,
-      songProgressPct: progressPct,
-      cameraLabel: CAMERA_MODE_LABELS[this.stage.getCameraMode()],
+      songProgressPct:
+        this.mode === 'rhythm' && duration > 0 ? Math.max(0, Math.min(100, (this.songElapsed / duration) * 100)) : 0,
+      cameraMode: this.stage.getCameraMode(),
     });
   }
 }

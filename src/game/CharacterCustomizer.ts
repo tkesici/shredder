@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { getStageCurtainTextures } from './StageTextures';
 
 export type CharacterId = 'alex' | 'devon' | 'chloe' | 'maya';
 export type HairColorId = 'default' | 'black' | 'brown' | 'auburn' | 'blonde' | 'crimson' | 'silver';
@@ -57,7 +59,7 @@ function getNormalizedAlbedoTexture(sourceMap: THREE.Texture, tintHex: number): 
   const cached = tintedTextureCache.get(key);
   if (cached) return cached;
 
-  const size = Math.min(256, img.width);
+  const size = Math.min(512, img.width);
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -75,16 +77,17 @@ function getNormalizedAlbedoTexture(sourceMap: THREE.Texture, tintHex: number): 
     for (let i = 0; i < data.length; i += 16) {
       lumSum += (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
     }
-    const avgLum = Math.max(0.08, lumSum / Math.max(1, pixelCount / 4));
-    const boost = avgLum < 0.45 ? 0.58 / avgLum : 1.0;
+    const avgLum = Math.max(0.04, lumSum / Math.max(1, pixelCount / 4));
 
-    const c = new THREE.Color(tintHex);
+    // Dye = tint x the source's shading relative to its own average, so folds, seams and strand
+    // highlights survive at full contrast whether the original fabric was black or white.
+    const tint = new THREE.Color(tintHex).convertLinearToSRGB();
     for (let i = 0; i < data.length; i += 4) {
       const lum = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
-      const shade = THREE.MathUtils.clamp(lum * boost * 0.85 + 0.25, 0.22, 1.15);
-      data[i] = Math.min(255, Math.round(c.r * 255 * shade));
-      data[i + 1] = Math.min(255, Math.round(c.g * 255 * shade));
-      data[i + 2] = Math.min(255, Math.round(c.b * 255 * shade));
+      const shade = THREE.MathUtils.clamp(0.3 + 0.7 * (lum / avgLum), 0.25, 1.9);
+      data[i] = Math.min(255, tint.r * 255 * shade);
+      data[i + 1] = Math.min(255, tint.g * 255 * shade);
+      data[i + 2] = Math.min(255, tint.b * 255 * shade);
     }
     ctx.putImageData(imgData, 0, 0);
   } catch {
@@ -216,40 +219,74 @@ function analyzeHeadFit(root: THREE.Object3D, headBone: THREE.Object3D): HeadFit
   return fit;
 }
 
+let knitNormalMap: THREE.Texture | null = null;
+
+/** Vertical-rib normal map for knitwear: the drape pleat map re-tiled finely (shares its GPU image). */
+function getKnitNormalMap(): THREE.Texture {
+  if (!knitNormalMap) {
+    knitNormalMap = getStageCurtainTextures().normalMap.clone();
+    knitNormalMap.repeat.set(9, 1);
+    knitNormalMap.needsUpdate = true;
+  }
+  return knitNormalMap;
+}
+
+/** Half-ellipsoid skull cap fitted to the measured cranium; `wrap` > 0.5 extends it below its equator. */
+function createCrownGeometry(fit: HeadFit, wrap: number, inflate = 1): THREE.BufferGeometry {
+  return new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI * wrap).scale(
+    fit.rx * inflate,
+    fit.domeH * inflate,
+    fit.rz * inflate
+  );
+}
+
+function mergeAndDispose(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(parts);
+  for (const part of parts) part.dispose();
+  return merged;
+}
+
+/**
+ * Spiky rocker hair: a fitted scalp shell bristling with outward spikes that sweep up and back.
+ */
 function createRockerHairMesh(colorHex: number, fit: HeadFit): THREE.Group {
   const grp = new THREE.Group();
   grp.name = 'CustomHairAttachment';
 
-  const hairMat = new THREE.MeshStandardMaterial({
-    color: colorHex,
-    roughness: 0.72,
-    metalness: 0.04,
-  });
+  const SPIKE_COUNT = 96;
+  const GOLDEN_ANGLE = 2.39996;
+  const parts: THREE.BufferGeometry[] = [createCrownGeometry(fit, 0.58, 1.02)];
+  const up = new THREE.Vector3(0, 1, 0);
+  const dir = new THREE.Vector3();
+  const base = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const matrix = new THREE.Matrix4();
+  const unitScale = new THREE.Vector3(1, 1, 1);
 
-  const crown = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
-  crown.scale.set(fit.rx * 0.96, fit.domeH * 0.92, fit.rz * 0.96);
-  crown.castShadow = true;
-  grp.add(crown);
-
-  for (let i = -3; i <= 3; i++) {
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.095, 7), hairMat);
-    spike.position.set(
-      i * 0.022,
-      fit.domeH * 0.72 - Math.abs(i) * 0.008,
-      fit.rz * 0.45 - Math.abs(i) * 0.008
-    );
-    spike.rotation.x = 0.58 - Math.abs(i) * 0.06;
-    spike.rotation.z = -i * 0.22;
-    grp.add(spike);
+  for (let k = 0; k < SPIKE_COUNT; k++) {
+    const polar = Math.acos(1 - ((k + 0.5) / SPIKE_COUNT) * 0.92);
+    const azimuth = k * GOLDEN_ANGLE;
+    const sx = Math.sin(polar) * Math.cos(azimuth);
+    const sy = Math.cos(polar);
+    const sz = Math.sin(polar) * Math.sin(azimuth);
+    base.set(sx * fit.rx, sy * fit.domeH, sz * fit.rz);
+    // Ellipsoid normal, biased up and toward the back of the head for a windswept look
+    dir.set(sx / fit.rx, sy / fit.domeH + 5.0, sz / fit.rz - 3.0).normalize();
+    const length = 0.03 + 0.035 * Math.abs(Math.sin(k * 12.9898));
+    const spike = new THREE.ConeGeometry(0.013, length, 5, 1, true);
+    quat.setFromUnitVectors(up, dir);
+    matrix.compose(base.addScaledVector(dir, length * 0.5 - 0.008), quat, unitScale);
+    parts.push(spike.applyMatrix4(matrix));
   }
 
-  for (let i = -2; i <= 2; i++) {
-    const backLock = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.13, 7), hairMat);
-    backLock.position.set(i * 0.026, -0.025, -fit.rz * 0.88);
-    backLock.rotation.x = -2.42;
-    backLock.rotation.z = -i * 0.12;
-    grp.add(backLock);
-  }
+  const hair = new THREE.Mesh(
+    mergeAndDispose(parts),
+    new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.62, metalness: 0.0, side: THREE.DoubleSide })
+  );
+  // Tilt so the shell follows the hairline: high on the forehead, low on the nape
+  hair.rotation.x = -0.3;
+  hair.castShadow = true;
+  grp.add(hair);
   return grp;
 }
 
@@ -259,23 +296,27 @@ function createBeanieMesh(accentHex: number, fit: HeadFit): THREE.Group {
 
   const knitMat = new THREE.MeshStandardMaterial({
     color: accentHex === 0x16161a || accentHex === 0x3f2d21 ? 0x1d1f24 : accentHex,
-    roughness: 0.92,
-    metalness: 0.02,
+    roughness: 0.95,
+    metalness: 0.0,
+    normalMap: getKnitNormalMap(),
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    side: THREE.DoubleSide,
   });
 
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), knitMat);
-  dome.scale.set(fit.rx, fit.domeH, fit.rz);
-  dome.rotation.x = -0.16;
-  dome.castShadow = true;
+  // Folded cuff: a slightly wider band hugging the lower edge of the dome
+  const CUFF_HEIGHT = 0.042;
+  const cuff = new THREE.CylinderGeometry(1, 1, CUFF_HEIGHT, 28, 1, true)
+    .scale(fit.rx * 1.035, 1, fit.rz * 1.035)
+    .translate(0, CUFF_HEIGHT * 0.5 - 0.012, 0);
+  const cuffLip = new THREE.TorusGeometry(1, 0.006, 6, 28)
+    .rotateX(Math.PI / 2)
+    .scale(fit.rx * 1.03, 1, fit.rz * 1.03)
+    .translate(0, CUFF_HEIGHT - 0.012, 0);
 
-  // Slim flat ribbed knit fold hugging brow cleanly without colliding into shades
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(1.01, 1.03, 0.028, 28, 1, false), knitMat);
-  band.scale.set(fit.rx, 1, fit.rz);
-  band.rotation.x = -0.16;
-  band.position.set(0, 0.008, 0);
-  band.castShadow = true;
-
-  grp.add(dome, band);
+  const beanie = new THREE.Mesh(mergeAndDispose([createCrownGeometry(fit, 0.56), cuff, cuffLip]), knitMat);
+  beanie.rotation.x = -0.16;
+  beanie.castShadow = true;
+  grp.add(beanie);
   return grp;
 }
 
@@ -285,55 +326,95 @@ function createCapMesh(accentHex: number, fit: HeadFit): THREE.Group {
 
   const fabricMat = new THREE.MeshStandardMaterial({
     color: accentHex === 0x3f2d21 ? 0x18181b : accentHex,
-    roughness: 0.86,
-    metalness: 0.03,
+    roughness: 0.84,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
   });
 
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), fabricMat);
-  shell.scale.set(fit.rx, fit.domeH * 0.92, fit.rz);
-  shell.rotation.x = -0.12;
-  shell.castShadow = true;
+  const BRIM_REACH = 0.078;
+  // Visor: a flat sector sharing the crown's centre, so it always meets the front rim; the part
+  // inside the skull is hidden by the head itself.
+  const brim = new THREE.CylinderGeometry(1, 1, 0.007, 24, 1, false, -0.95, 1.9)
+    .scale(fit.rx * 0.97, 1, fit.rz + BRIM_REACH)
+    // Dip the visor about the front rim (not the crown centre) so it stays attached to the crown
+    .translate(0, 0, -fit.rz)
+    .rotateX(0.12)
+    .translate(0, 0.004, fit.rz);
+  const button = new THREE.SphereGeometry(0.009, 8, 6).translate(0, fit.domeH, 0);
+  const sweatband = new THREE.CylinderGeometry(1, 1, 0.018, 28, 1, true)
+    .scale(fit.rx * 1.012, 1, fit.rz * 1.012)
+    .translate(0, 0.006, 0);
 
-  const brim = new THREE.Mesh(new THREE.CylinderGeometry(fit.rx * 0.94, fit.rx * 0.98, 0.006, 20, 1, false, -0.92, 1.84), fabricMat);
-  brim.position.set(0, 0.004, fit.rz * 0.72);
-  brim.rotation.x = 0.06;
-  brim.scale.set(1.0, 1.0, 1.18);
-  brim.castShadow = true;
-
-  grp.add(shell, brim);
+  const cap = new THREE.Mesh(mergeAndDispose([createCrownGeometry(fit, 0.52), brim, button, sweatband]), fabricMat);
+  cap.rotation.x = -0.05;
+  cap.castShadow = true;
+  grp.add(cap);
   return grp;
 }
 
 function createShadesMesh(fit: HeadFit): THREE.Group {
   const grp = new THREE.Group();
   grp.name = 'CustomShadesAttachment';
-  const widthScale = THREE.MathUtils.clamp((fit.rx - 0.008) / 0.092, 0.96, 1.1);
-  grp.scale.set(widthScale, 1, 1);
 
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.24, metalness: 0.65 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x0d0d10, roughness: 0.3, metalness: 0.6 });
   const lensMat = new THREE.MeshPhysicalMaterial({
     color: 0x050507,
-    roughness: 0.08,
-    metalness: 0.3,
+    roughness: 0.06,
+    metalness: 0.4,
     clearcoat: 1.0,
     clearcoatRoughness: 0.05,
   });
 
-  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.004, 0.005), frameMat);
-  const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.124, 0.004, 0.005), frameMat);
-  topBar.position.set(0, 0.011, 0);
+  const LENS_RADIUS = 0.0225;
+  const LENS_X = 0.0315;
+  const WRAP = 0.16;
+  const frameParts: THREE.BufferGeometry[] = [new THREE.BoxGeometry(0.018, 0.0045, 0.004).translate(0, 0.005, 0.001)];
+  const lensParts: THREE.BufferGeometry[] = [];
+  const hinge = new THREE.Vector3();
+  const ear = new THREE.Vector3();
+  const lookMatrix = new THREE.Matrix4();
+  const up = new THREE.Vector3(0, 1, 0);
 
-  for (const sx of [-0.032, 0.032]) {
-    const rim = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.023, 0.004), frameMat);
-    rim.position.set(sx, 0, 0);
-    const lens = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.018, 0.005), lensMat);
-    lens.position.set(sx, 0, 0.001);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.004, 0.105), frameMat);
-    arm.position.set(sx * 1.9, 0.004, -0.05);
-    grp.add(rim, lens, arm);
+  for (const side of [-1, 1]) {
+    // Slightly wide, flattened lenses that wrap around the face
+    lensParts.push(
+      new THREE.CylinderGeometry(LENS_RADIUS, LENS_RADIUS, 0.002, 22)
+        .rotateX(Math.PI / 2)
+        .scale(1.14, 0.84, 1)
+        .rotateY(side * WRAP)
+        .translate(side * LENS_X, 0, -0.003)
+    );
+    frameParts.push(
+      new THREE.TorusGeometry(LENS_RADIUS, 0.0024, 6, 24)
+        .scale(1.14, 0.84, 1)
+        .rotateY(side * WRAP)
+        .translate(side * LENS_X, 0, -0.003)
+    );
+    // Temple arm from the hinge straight back to just above the ear
+    hinge.set(side * (LENS_X + LENS_RADIUS * 1.14), 0.004, -0.007);
+    ear.set(side * Math.max(fit.rx - 0.006, hinge.x * side + 0.004), 0.006, -0.105);
+    const armLength = hinge.distanceTo(ear);
+    lookMatrix.lookAt(ear, hinge, up).setPosition(hinge.clone().lerp(ear, 0.5));
+    frameParts.push(new THREE.BoxGeometry(0.003, 0.0045, armLength).applyMatrix4(lookMatrix));
   }
-  grp.add(bridge, topBar);
+
+  grp.add(new THREE.Mesh(mergeAndDispose(frameParts), frameMat), new THREE.Mesh(mergeAndDispose(lensParts), lensMat));
   return grp;
+}
+
+/** Detaches previously generated head accessories and frees their GPU resources. */
+function removeHeadAccessories(headBone: THREE.Object3D): void {
+  for (let i = headBone.children.length - 1; i >= 0; i--) {
+    const child = headBone.children[i];
+    if (!child.name.startsWith('Custom')) continue;
+    headBone.remove(child);
+    child.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    });
+  }
 }
 
 /**
@@ -357,8 +438,8 @@ export function applyCharacterAppearance(
 
     const tag = `${mat.name} ${mesh.name}`.toLowerCase();
 
-    // Keep ponytail/scalp base on Maya visible under hats/beanies so sides/nape stay covered naturally;
-    // hide wide bulky Avaturn hair on Chloe/Devon whenever covered by beanie/cap/spiky
+    // Bulky Avaturn hair cards would pierce any headwear, so they are tucked away. The MakeHuman
+    // ponytail mesh also carries the whole scalp, so it must stay or the head goes bald under the rim.
     if (!options.skipHeadAccessories && /hair/i.test(tag) && !/(eyebrow|eyelash|head|body|ponytail)/i.test(tag)) {
       mesh.visible = style.headwear === 'none';
     }
@@ -406,12 +487,7 @@ export function applyCharacterAppearance(
   const headBone = root.getObjectByName('Head');
   if (!headBone) return;
 
-  for (let i = headBone.children.length - 1; i >= 0; i--) {
-    const ch = headBone.children[i];
-    if (ch.name.startsWith('Custom')) {
-      headBone.remove(ch);
-    }
-  }
+  removeHeadAccessories(headBone);
 
   const fit = analyzeHeadFit(root, headBone);
 

@@ -16,6 +16,18 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
   return [c, ctx];
 }
 
+/** Deterministic PRNG so procedural surfaces look identical on every load. */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function finalizeTexture(
   canvas: HTMLCanvasElement,
   isColor: boolean,
@@ -32,37 +44,48 @@ function finalizeTexture(
   return tex;
 }
 
+function makeTileable(tex: THREE.CanvasTexture): THREE.CanvasTexture {
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
 /**
  * Generates radial height-derived normal map directly from an intensity grayscale canvas.
  */
-function buildNormalFromHeight(heightData: Uint8ClampedArray, w: number, h: number, strength: number): THREE.CanvasTexture {
+function buildNormalFromHeight(
+  heightData: Uint8ClampedArray,
+  w: number,
+  h: number,
+  strength: number,
+  tileable = false,
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(w, h);
   const out = ctx.createImageData(w, h);
   const d = out.data;
-
-  const sample = (x: number, y: number): number => {
-    const cx = Math.max(0, Math.min(w - 1, x));
-    const cy = Math.max(0, Math.min(h - 1, y));
-    return heightData[(cy * w + cx) * 4] / 255;
-  };
+  const k = strength / 255;
 
   for (let y = 0; y < h; y++) {
+    // Tileable maps sample across the seam; clamped maps repeat the edge texel
+    const yUp = y > 0 ? y - 1 : tileable ? h - 1 : 0;
+    const yDn = y < h - 1 ? y + 1 : tileable ? 0 : h - 1;
     for (let x = 0; x < w; x++) {
-      const dx = (sample(x + 1, y) - sample(x - 1, y)) * strength;
-      const dy = (sample(x, y + 1) - sample(x, y - 1)) * strength;
-      const nx = -dx;
-      const ny = -dy;
-      const nz = 1.0;
-      const invLen = 1 / Math.hypot(nx, ny, nz);
+      const xL = x > 0 ? x - 1 : tileable ? w - 1 : 0;
+      const xR = x < w - 1 ? x + 1 : tileable ? 0 : w - 1;
+      const nx = (heightData[(y * w + xL) * 4] - heightData[(y * w + xR) * 4]) * k;
+      const ny = (heightData[(yUp * w + x) * 4] - heightData[(yDn * w + x) * 4]) * k;
+      const invLen = 127.5 / Math.sqrt(nx * nx + ny * ny + 1);
       const idx = (y * w + x) * 4;
-      d[idx] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
-      d[idx + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
-      d[idx + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
+      d[idx] = nx * invLen + 127.5;
+      d[idx + 1] = ny * invLen + 127.5;
+      d[idx + 2] = invLen + 127.5;
       d[idx + 3] = 255;
     }
   }
   ctx.putImageData(out, 0, 0);
-  return finalizeTexture(c, false);
+  return finalizeTexture(c, false, repeatX, repeatY);
 }
 
 /**
@@ -240,7 +263,8 @@ export function getKickFrontHeadTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Stitched full-grain leather strap texture + normal map.
+ * Stitched saddle-leather strap. U runs across the strap and V along it; the texture tiles along V
+ * (one tile covers a length of two strap widths), so the stitch pitch divides the tile height.
  */
 export function getLeatherStrapTextures(): PbrMaterialMaps {
   const key = 'leather_strap';
@@ -249,60 +273,98 @@ export function getLeatherStrapTextures(): PbrMaterialMaps {
 
   const W = 256;
   const H = 512;
-  const [c, ctx] = makeCanvas(W, H);
-  const [, hCtx] = makeCanvas(W, H);
-  const [rC, rCtx] = makeCanvas(W, H);
+  const EDGE = 26;
+  const STITCH_X = 21;
+  const STITCH_PITCH = 32;
+  const STITCH_LENGTH = 19;
+  const random = seededRandom(0x57a9);
+  const [colorCanvas, colorCtx] = makeCanvas(W, H);
+  const [, heightCtx] = makeCanvas(W, H);
+  const [roughCanvas, roughCtx] = makeCanvas(W, H);
 
-  ctx.fillStyle = '#68381c';
-  ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#3a1e0e';
-  ctx.fillRect(0, 0, 18, H);
-  ctx.fillRect(W - 18, 0, 18, H);
-  hCtx.fillStyle = '#787878';
-  hCtx.fillRect(0, 0, W, H);
-  rCtx.fillStyle = '#9c9c9c';
-  rCtx.fillRect(0, 0, W, H);
-
-  // Subtle leather pebble grain
-  const img = ctx.getImageData(0, 0, W, H);
-  const hImg = hCtx.getImageData(0, 0, W, H);
+  const color = colorCtx.createImageData(W, H);
+  const height = heightCtx.createImageData(W, H);
+  const rough = roughCtx.createImageData(W, H);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
-      const idx = (y * W + x) * 4;
-      const cell = Math.sin(x * 0.45) * Math.cos(y * 0.45) * 6 + (Math.random() - 0.5) * 10;
-      img.data[idx] = Math.max(0, Math.min(255, img.data[idx] + cell));
-      img.data[idx + 1] = Math.max(0, Math.min(255, img.data[idx + 1] + cell * 0.8));
-      img.data[idx + 2] = Math.max(0, Math.min(255, img.data[idx + 2] + cell * 0.7));
-      const hv = Math.round(120 + cell * 3);
-      hImg.data[idx] = hImg.data[idx + 1] = hImg.data[idx + 2] = Math.max(0, Math.min(255, hv));
+      const i = (y * W + x) * 4;
+      const fromEdge = Math.min(x, W - 1 - x);
+      // Burnished, slightly rounded edges and a faint centre wear band.
+      const edge = Math.max(0, 1 - fromEdge / EDGE);
+      const wear = Math.exp(-(((x - W / 2) / (W * 0.28)) ** 2));
+      const grain = random() - 0.5;
+      const shade = 1 - 0.42 * edge * edge + 0.07 * wear + 0.1 * grain;
+      color.data[i] = 104 * shade;
+      color.data[i + 1] = 58 * shade;
+      color.data[i + 2] = 30 * shade;
+      color.data[i + 3] = 255;
+      const h = 150 - 70 * edge * edge * edge + 26 * grain;
+      height.data[i] = height.data[i + 1] = height.data[i + 2] = h;
+      height.data[i + 3] = 255;
+      const r = 178 - 50 * edge - 22 * wear + 30 * grain;
+      rough.data[i] = rough.data[i + 1] = rough.data[i + 2] = r;
+      rough.data[i + 3] = 255;
     }
   }
-  ctx.putImageData(img, 0, 0);
-  hCtx.putImageData(hImg, 0, 0);
+  colorCtx.putImageData(color, 0, 0);
+  heightCtx.putImageData(height, 0, 0);
+  roughCtx.putImageData(rough, 0, 0);
 
-  // Contrast saddle-stitch seams down both left & right edges
-  for (const sx of [22, W - 22]) {
-    ctx.strokeStyle = '#c49a6c';
-    ctx.lineWidth = 4;
-    ctx.setLineDash([16, 12]);
-    ctx.beginPath();
-    ctx.moveTo(sx, 0);
-    ctx.lineTo(sx, H);
-    ctx.stroke();
-
-    hCtx.strokeStyle = '#e0e0e0';
-    hCtx.lineWidth = 4;
-    hCtx.setLineDash([16, 12]);
-    hCtx.beginPath();
-    hCtx.moveTo(sx, 0);
-    hCtx.lineTo(sx, H);
-    hCtx.stroke();
+  // Pores and short creases; wrapped vertically so the tile seam stays invisible.
+  for (let n = 0; n < 900; n++) {
+    const x = random() * W;
+    const y = random() * H;
+    const size = 0.6 + random() * 1.3;
+    for (const wrap of [0, -H, H]) {
+      colorCtx.fillStyle = 'rgba(30, 14, 6, 0.28)';
+      colorCtx.fillRect(x, y + wrap, size, size);
+      heightCtx.fillStyle = 'rgba(70, 70, 70, 0.5)';
+      heightCtx.fillRect(x, y + wrap, size, size);
+    }
+  }
+  for (let n = 0; n < 70; n++) {
+    const x = EDGE + random() * (W - 2 * EDGE);
+    const y = random() * H;
+    const dx = (random() - 0.5) * 46;
+    const dy = (random() - 0.5) * 12;
+    for (const wrap of [0, -H, H]) {
+      for (const ctx of [colorCtx, heightCtx]) {
+        ctx.strokeStyle = ctx === colorCtx ? 'rgba(40, 18, 8, 0.2)' : 'rgba(96, 96, 96, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y + wrap);
+        ctx.quadraticCurveTo(x + dx * 0.5, y + wrap + dy * 2, x + dx, y + wrap + dy);
+        ctx.stroke();
+      }
+    }
   }
 
+  // Saddle stitching in a pressed groove along both edges.
+  for (const x of [STITCH_X, W - STITCH_X]) {
+    colorCtx.fillStyle = 'rgba(28, 12, 5, 0.45)';
+    colorCtx.fillRect(x - 3.5, 0, 7, H);
+    heightCtx.fillStyle = 'rgba(84, 84, 84, 0.85)';
+    heightCtx.fillRect(x - 3.5, 0, 7, H);
+    for (let y = (STITCH_PITCH - STITCH_LENGTH) / 2; y < H; y += STITCH_PITCH) {
+      colorCtx.fillStyle = '#d2b483';
+      colorCtx.fillRect(x - 2, y, 4, STITCH_LENGTH);
+      colorCtx.fillStyle = 'rgba(90, 60, 30, 0.5)';
+      colorCtx.fillRect(x + 0.8, y, 1.2, STITCH_LENGTH);
+      heightCtx.fillStyle = '#e4e4e4';
+      heightCtx.fillRect(x - 2, y + 1, 4, STITCH_LENGTH - 2);
+      roughCtx.fillStyle = '#d8d8d8';
+      roughCtx.fillRect(x - 2, y, 4, STITCH_LENGTH);
+    }
+  }
+
+  const tileAlong = (texture: THREE.CanvasTexture): THREE.CanvasTexture => {
+    texture.wrapT = THREE.RepeatWrapping;
+    return texture;
+  };
   const maps: PbrMaterialMaps = {
-    map: finalizeTexture(c, true, 1, 6),
-    normalMap: buildNormalFromHeight(hCtx.getImageData(0, 0, W, H).data, W, H, 2.2),
-    roughnessMap: finalizeTexture(rC, false, 1, 6),
+    map: tileAlong(finalizeTexture(colorCanvas, true)),
+    normalMap: tileAlong(buildNormalFromHeight(heightCtx.getImageData(0, 0, W, H).data, W, H, 1.6, true)),
+    roughnessMap: tileAlong(finalizeTexture(roughCanvas, false)),
   };
   cache.set(key, maps);
   return maps;
@@ -354,7 +416,7 @@ export function getSpeakerGrilleTextures(): PbrMaterialMaps {
 
   const maps: PbrMaterialMaps = {
     map: finalizeTexture(c, true, 5, 3),
-    normalMap: buildNormalFromHeight(hCtx.getImageData(0, 0, S, S).data, S, S, 2.5),
+    normalMap: buildNormalFromHeight(hCtx.getImageData(0, 0, S, S).data, S, S, 2.5, true, 5, 3),
     roughnessMap: finalizeTexture(rC, false, 5, 3),
   };
   cache.set(key, maps);
@@ -362,53 +424,219 @@ export function getSpeakerGrilleTextures(): PbrMaterialMaps {
 }
 
 /**
- * Rich pleated acoustic backstage velvet drape texture + normal map.
+ * Pleated backstage velvet drape. The folds only vary horizontally, so the maps are
+ * a thin tileable strip (cheap to generate) stretched over the full drape height.
  */
 export function getStageCurtainTextures(): PbrMaterialMaps {
   const key = 'stage_curtain';
   const hit = cache.get(key) as PbrMaterialMaps | undefined;
   if (hit) return hit;
 
-  const S = 512;
-  const [c, ctx] = makeCanvas(S, S);
-  const [, hCtx] = makeCanvas(S, S);
-  const [rC, rCtx] = makeCanvas(S, S);
+  const W = 256;
+  const H = 8;
+  const PLEATS = 8;
+  const REPEAT_X = 6;
+  const [c, ctx] = makeCanvas(W, H);
+  const [rC, rCtx] = makeCanvas(W, H);
 
-  const img = ctx.createImageData(S, S);
-  const hImg = hCtx.createImageData(S, S);
-  const rImg = rCtx.createImageData(S, S);
+  const img = ctx.createImageData(W, H);
+  const rImg = rCtx.createImageData(W, H);
+  const height = new Uint8ClampedArray(W * H * 4);
+  const rand = seededRandom(77);
+  const pleatJitter = Array.from({ length: PLEATS }, () => 0.75 + rand() * 0.5);
 
-  for (let y = 0; y < S; y++) {
-    const vShade = 0.85 + 0.15 * Math.sin((y / S) * Math.PI);
-    for (let x = 0; x < S; x++) {
-      const wave = 0.5 + 0.5 * Math.sin((x / S) * Math.PI * 22);
-      const col = Math.round((16 + wave * 18) * vShade);
-      const idx = (y * S + x) * 4;
-      img.data[idx] = col + 2;
-      img.data[idx + 1] = col + 1;
-      img.data[idx + 2] = col + 3;
+  for (let x = 0; x < W; x++) {
+    const t = (x / W) * PLEATS;
+    const fold = 0.5 + 0.5 * Math.sin(t * Math.PI * 2);
+    // Sharpened crest + soft valley reads as heavy fabric rather than a sine wave
+    const wave = Math.pow(fold, 1.6) * pleatJitter[Math.floor(t) % PLEATS];
+    const col = 70 + wave * 150;
+    const hv = Math.min(255, 40 + wave * 190);
+    const rv = 235 - wave * 40;
+    for (let y = 0; y < H; y++) {
+      const idx = (y * W + x) * 4;
+      img.data[idx] = col;
+      img.data[idx + 1] = col;
+      img.data[idx + 2] = col;
       img.data[idx + 3] = 255;
-
-      const hv = Math.round(60 + wave * 145);
-      hImg.data[idx] = hImg.data[idx + 1] = hImg.data[idx + 2] = hv;
-      hImg.data[idx + 3] = 255;
-
-      const rv = Math.round(215 - wave * 25);
+      height[idx] = hv;
       rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = rv;
       rImg.data[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
-  hCtx.putImageData(hImg, 0, 0);
   rCtx.putImageData(rImg, 0, 0);
 
   const maps: PbrMaterialMaps = {
-    map: finalizeTexture(c, true, 3, 1),
-    normalMap: buildNormalFromHeight(hImg.data, S, S, 3.2),
-    roughnessMap: finalizeTexture(rC, false, 3, 1),
+    map: finalizeTexture(c, true, REPEAT_X, 1),
+    normalMap: buildNormalFromHeight(height, W, H, 3.0, true, REPEAT_X, 1),
+    roughnessMap: finalizeTexture(rC, false, REPEAT_X, 1),
   };
   cache.set(key, maps);
   return maps;
+}
+
+/**
+ * Tileable running-bond brick wall (albedo is neutral so the material colour tints it).
+ * One tile covers 8 x 16 courses; map it at roughly 1.9 m x 1.2 m per repeat.
+ */
+export function getBrickWallTextures(): PbrMaterialMaps {
+  const key = 'brick_wall';
+  const hit = cache.get(key) as PbrMaterialMaps | undefined;
+  if (hit) return hit;
+
+  const S = 256;
+  const COLS = 8;
+  const ROWS = 16;
+  const bw = S / COLS;
+  const bh = S / ROWS;
+  const MORTAR = 2;
+  const [c, ctx] = makeCanvas(S, S);
+  const [, hCtx] = makeCanvas(S, S);
+  const [rC, rCtx] = makeCanvas(S, S);
+  const rand = seededRandom(4242);
+
+  ctx.fillStyle = '#4a4541';
+  ctx.fillRect(0, 0, S, S);
+  hCtx.fillStyle = '#303030';
+  hCtx.fillRect(0, 0, S, S);
+  rCtx.fillStyle = '#f0f0f0';
+  rCtx.fillRect(0, 0, S, S);
+
+  for (let row = 0; row < ROWS; row++) {
+    const offset = row % 2 === 0 ? 0 : bw / 2;
+    const y = row * bh + MORTAR / 2;
+    for (let col = 0; col < COLS; col++) {
+      const shade = 150 + Math.floor(rand() * 80);
+      const warm = Math.floor(rand() * 26);
+      const hv = 170 + Math.floor(rand() * 60);
+      const rv = 185 + Math.floor(rand() * 50);
+      // Offset courses overhang the right edge; draw them again one tile to the left so the map wraps
+      for (const x of [col * bw + offset + MORTAR / 2, col * bw + offset + MORTAR / 2 - S]) {
+        ctx.fillStyle = `rgb(${shade + warm},${shade},${shade - warm})`;
+        ctx.fillRect(x, y, bw - MORTAR, bh - MORTAR);
+        hCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+        hCtx.fillRect(x, y, bw - MORTAR, bh - MORTAR);
+        rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+        rCtx.fillRect(x, y, bw - MORTAR, bh - MORTAR);
+      }
+    }
+  }
+
+  // Fired-clay pitting so the wall never reads as flat colour up close
+  const img = ctx.getImageData(0, 0, S, S);
+  const hImg = hCtx.getImageData(0, 0, S, S);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (rand() - 0.5) * 26;
+    img.data[i] += n;
+    img.data[i + 1] += n;
+    img.data[i + 2] += n;
+    hImg.data[i] += n * 1.6;
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // Repeat stays 1:1 -- the arena maps these with world-scaled UVs
+  const maps: PbrMaterialMaps = {
+    map: makeTileable(finalizeTexture(c, true)),
+    normalMap: makeTileable(buildNormalFromHeight(hImg.data, S, S, 2.4, true)),
+    roughnessMap: makeTileable(finalizeTexture(rC, false)),
+  };
+  cache.set(key, maps);
+  return maps;
+}
+
+/**
+ * Dusk-to-night sky gradient with a warm horizon glow for the open-air festival dome
+ * (stars are real points in the arena so they stay pin-sharp).
+ */
+export function getNightSkyTexture(): THREE.CanvasTexture {
+  const key = 'night_sky';
+  const hit = cache.get(key) as THREE.CanvasTexture | undefined;
+  if (hit) return hit;
+
+  // Purely vertical gradient: a few columns are enough
+  const W = 4;
+  const H = 256;
+  const [c, ctx] = makeCanvas(W, H);
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0.0, '#03050c');
+  grad.addColorStop(0.3, '#0a1226');
+  grad.addColorStop(0.44, '#1b2447');
+  grad.addColorStop(0.5, '#4a3257');
+  grad.addColorStop(0.535, '#8a4a44');
+  grad.addColorStop(0.56, '#161624');
+  grad.addColorStop(1.0, '#07080d');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  const tex = finalizeTexture(c, true);
+  cache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Tour backdrop banner: distressed band logotype on black scrim (used as colour + emissive map).
+ */
+export function getTourBannerTexture(): THREE.CanvasTexture {
+  const key = 'tour_banner';
+  const hit = cache.get(key) as THREE.CanvasTexture | undefined;
+  if (hit) return hit;
+
+  const W = 512;
+  const H = 256;
+  const [c, ctx] = makeCanvas(W, H);
+  ctx.fillStyle = '#050506';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f4f4f5';
+  ctx.font = '900 italic 92px Impact, "Arial Black", Arial, sans-serif';
+  ctx.save();
+  ctx.translate(W / 2, H / 2 - 14);
+  ctx.transform(1, 0, -0.14, 1, 0, 0);
+  ctx.fillText('SHREDDER', 0, 0, W - 56);
+  ctx.restore();
+
+  // Lightning-slash underline + tour strapline
+  ctx.fillStyle = '#e11d48';
+  ctx.beginPath();
+  ctx.moveTo(52, 178);
+  ctx.lineTo(470, 164);
+  ctx.lineTo(462, 176);
+  ctx.lineTo(60, 190);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#a1a1aa';
+  ctx.font = '700 20px Arial, sans-serif';
+  ctx.fillText('L I V E   W O R L D   T O U R', W / 2, 218);
+
+  const tex = finalizeTexture(c, true);
+  cache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Soft radial falloff sprite (white core -> transparent black) for additive light pools and lens flares.
+ */
+export function getSoftGlowTexture(): THREE.CanvasTexture {
+  const key = 'soft_glow';
+  const hit = cache.get(key) as THREE.CanvasTexture | undefined;
+  if (hit) return hit;
+
+  const S = 64;
+  const [c, ctx] = makeCanvas(S, S);
+  const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  g.addColorStop(0.0, 'rgb(255,255,255)');
+  g.addColorStop(0.35, 'rgb(150,150,150)');
+  g.addColorStop(0.7, 'rgb(40,40,40)');
+  g.addColorStop(1.0, 'rgb(0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+
+  const tex = finalizeTexture(c, true);
+  cache.set(key, tex);
+  return tex;
 }
 
 /**
@@ -422,4 +650,8 @@ export function prewarmStageTextures(): void {
   getLeatherStrapTextures();
   getSpeakerGrilleTextures();
   getStageCurtainTextures();
+  getBrickWallTextures();
+  getNightSkyTexture();
+  getTourBannerTexture();
+  getSoftGlowTexture();
 }

@@ -1,39 +1,39 @@
+import type { FretShape } from './tunings';
+
 export type ChordBankKey = 'open' | 'power';
 
 export interface ChordDefinition {
   name: string;
-  key: string;
-  altKey: string;
-  /**
-   * Array of 6 fret numbers ordered [String 1 (high), String 2, String 3, String 4, String 5, String 6 (low)]
-   * -1 means muted string (X)
-   */
-  frets: [number, number, number, number, number, number];
+  /** Physical key (KeyboardEvent.code) that plays the chord in the Arrow-keys control scheme. */
+  code: string;
+  /** Physical key used in the WASD scheme, where W/A/S/D are taken by movement. */
+  altCode: string;
+  frets: FretShape;
 }
 
 export const CHORD_BANKS: Record<ChordBankKey, readonly ChordDefinition[]> = {
   open: [
-    { name: 'E', key: 'Q', altKey: 'Y', frets: [0, 0, 1, 2, 2, 0] },
-    { name: 'Em', key: 'W', altKey: 'U', frets: [0, 0, 0, 2, 2, 0] },
-    { name: 'A', key: 'E', altKey: 'I', frets: [0, 2, 2, 2, 0, -1] },
-    { name: 'Am', key: 'R', altKey: 'P', frets: [0, 1, 2, 2, 0, -1] },
-    { name: 'D', key: 'T', altKey: 'R', frets: [2, 3, 2, 0, -1, -1] },
-    { name: 'Dm', key: 'A', altKey: 'T', frets: [1, 3, 2, 0, -1, -1] },
-    { name: 'G', key: 'S', altKey: 'J', frets: [3, 0, 0, 0, 2, 3] },
-    { name: 'C', key: 'D', altKey: 'K', frets: [0, 1, 0, 2, 3, -1] },
-    { name: 'F', key: 'F', altKey: 'L', frets: [1, 1, 2, 3, 3, 1] },
-    { name: 'B7', key: 'G', altKey: 'N', frets: [2, 0, 2, 1, 2, -1] },
+    { name: 'E', code: 'KeyQ', altCode: 'KeyY', frets: [0, 0, 1, 2, 2, 0] },
+    { name: 'Em', code: 'KeyW', altCode: 'KeyU', frets: [0, 0, 0, 2, 2, 0] },
+    { name: 'A', code: 'KeyE', altCode: 'KeyI', frets: [0, 2, 2, 2, 0, -1] },
+    { name: 'Am', code: 'KeyR', altCode: 'KeyP', frets: [0, 1, 2, 2, 0, -1] },
+    { name: 'D', code: 'KeyT', altCode: 'KeyR', frets: [2, 3, 2, 0, -1, -1] },
+    { name: 'Dm', code: 'KeyA', altCode: 'KeyT', frets: [1, 3, 2, 0, -1, -1] },
+    { name: 'G', code: 'KeyS', altCode: 'KeyJ', frets: [3, 0, 0, 0, 2, 3] },
+    { name: 'C', code: 'KeyD', altCode: 'KeyK', frets: [0, 1, 0, 2, 3, -1] },
+    { name: 'F', code: 'KeyF', altCode: 'KeyL', frets: [1, 1, 2, 3, 3, 1] },
+    { name: 'B7', code: 'KeyG', altCode: 'KeyN', frets: [2, 0, 2, 1, 2, -1] },
   ],
   power: [
-    { name: 'E5', key: 'Q', altKey: 'Y', frets: [-1, -1, -1, 2, 2, 0] },
-    { name: 'F5', key: 'W', altKey: 'U', frets: [-1, -1, -1, 3, 3, 1] },
-    { name: 'F#5', key: 'E', altKey: 'I', frets: [-1, -1, -1, 4, 4, 2] },
-    { name: 'G5', key: 'R', altKey: 'P', frets: [-1, -1, -1, 5, 5, 3] },
-    { name: 'A5', key: 'T', altKey: 'R', frets: [-1, -1, 2, 2, 0, -1] },
-    { name: 'B5', key: 'A', altKey: 'T', frets: [-1, -1, 4, 4, 2, -1] },
-    { name: 'C5', key: 'S', altKey: 'J', frets: [-1, -1, 5, 5, 3, -1] },
-    { name: 'D5', key: 'D', altKey: 'K', frets: [-1, -1, 7, 7, 5, -1] },
-    { name: 'E5 (High)', key: 'F', altKey: 'L', frets: [-1, -1, 9, 9, 7, -1] },
-    { name: 'G5 (High)', key: 'G', altKey: 'N', frets: [-1, -1, 12, 12, 10, -1] },
+    { name: 'E5', code: 'KeyQ', altCode: 'KeyY', frets: [-1, -1, -1, 2, 2, 0] },
+    { name: 'F5', code: 'KeyW', altCode: 'KeyU', frets: [-1, -1, -1, 3, 3, 1] },
+    { name: 'F#5', code: 'KeyE', altCode: 'KeyI', frets: [-1, -1, -1, 4, 4, 2] },
+    { name: 'G5', code: 'KeyR', altCode: 'KeyP', frets: [-1, -1, -1, 5, 5, 3] },
+    { name: 'A5', code: 'KeyT', altCode: 'KeyR', frets: [-1, -1, 2, 2, 0, -1] },
+    { name: 'B5', code: 'KeyA', altCode: 'KeyT', frets: [-1, -1, 4, 4, 2, -1] },
+    { name: 'C5', code: 'KeyS', altCode: 'KeyJ', frets: [-1, -1, 5, 5, 3, -1] },
+    { name: 'D5', code: 'KeyD', altCode: 'KeyK', frets: [-1, -1, 7, 7, 5, -1] },
+    { name: 'E5 (High)', code: 'KeyF', altCode: 'KeyL', frets: [-1, -1, 9, 9, 7, -1] },
+    { name: 'G5 (High)', code: 'KeyG', altCode: 'KeyN', frets: [-1, -1, 12, 12, 10, -1] },
   ],
 };

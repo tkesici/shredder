@@ -1,19 +1,402 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AMP_PRESETS, type PresetKey } from '../audio/AmpPresets';
 import type { StageAssets, VenueId } from './AssetLoader';
-import { getSpeakerGrilleTextures } from './StageTextures';
+import { getTrussClearance, STAGE_RIG } from './StageLighting';
+import {
+  getBrickWallTextures,
+  getNightSkyTexture,
+  getSpeakerGrilleTextures,
+  getStageCurtainTextures,
+  getTourBannerTexture,
+} from './StageTextures';
+
+export interface ArenaPedalPad {
+  preset: PresetKey;
+  x: number;
+  z: number;
+  led: THREE.Mesh;
+}
 
 export interface ArenaBuildResult {
-  spotLights: THREE.SpotLight[];
-  pedalPads: Array<{ preset: PresetKey; x: number; z: number; led: THREE.Mesh }>;
+  pedalPads: ArenaPedalPad[];
   backgroundHex: number;
   fogDensity: number;
+  /** HDRI contribution that suits this venue's mood (dark rooms want less ambient fill). */
+  environmentIntensity: number;
+  /** Animates venue dressing (LED wall, far-crowd bounce). Allocation-free; call once per frame. */
+  update(elapsed: number, beatPulse: number, hype: number): void;
+  /** Frees every GPU resource this build created. Call before clearing the venue root. */
+  dispose(): void;
+}
+
+const STAGE_HALF_W = 8.8;
+const STAGE_HALF_D = 5.2;
+const BARRIER_Z = 5.95;
+/** First row of the far (silhouette) crowd; the detailed crowd occupies everything closer. */
+const FAR_CROWD_START_Z = 9.7;
+
+// Shared unit primitives: instanced everywhere, created once, never disposed.
+const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+const UNIT_CYLINDER = new THREE.CylinderGeometry(1, 1, 1, 12);
+const UNIT_TUBE = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
+const UNIT_SPHERE = new THREE.SphereGeometry(1, 10, 8);
+const WEDGE_MONITOR = createWedgeMonitorGeometry();
+const FAR_CROWD_FIGURE = createFarCrowdFigureGeometry();
+
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const unitRepeatClones = new WeakMap<THREE.Texture, THREE.Texture>();
+
+/**
+ * The scanned PBR sets are loaded with a fixed repeat baked into the texture. World-scaled UVs
+ * need repeat 1:1, so hand out a clone that shares the same GPU image.
+ */
+function withUnitRepeat(source: THREE.Texture): THREE.Texture {
+  let clone = unitRepeatClones.get(source);
+  if (!clone) {
+    clone = source.clone();
+    clone.repeat.set(1, 1);
+    clone.needsUpdate = true;
+    unitRepeatClones.set(source, clone);
+  }
+  return clone;
+}
+
+/** Floor wedge: vertical back toward the crowd, angled baffle facing the performer (-Z). */
+function createWedgeMonitorGeometry(): THREE.BufferGeometry {
+  const profile = new THREE.Shape();
+  profile.moveTo(0.24, 0);
+  profile.lineTo(0.24, 0.3);
+  profile.lineTo(0.1, 0.3);
+  profile.lineTo(-0.26, 0.07);
+  profile.lineTo(-0.26, 0);
+  profile.closePath();
+  // Shape lives in (x=z, y=y); extrude along what becomes world X
+  const geo = new THREE.ExtrudeGeometry(profile, { depth: 0.84, bevelEnabled: false });
+  geo.rotateY(-Math.PI / 2);
+  geo.translate(0.42, 0, 0);
+  return geo;
+}
+
+/** ~70-triangle standing figure (torso capsule + head) that reads as a person at 10 m+ in haze. */
+function createFarCrowdFigureGeometry(): THREE.BufferGeometry {
+  const torso = new THREE.CapsuleGeometry(0.17, 1.05, 1, 5).scale(1.3, 1, 0.8).translate(0, 0.72, 0);
+  const head = new THREE.SphereGeometry(0.105, 6, 4).translate(0, 1.6, 0);
+  const merged = mergeGeometries([torso, head]);
+  torso.dispose();
+  head.dispose();
+  return merged;
+}
+
+/** Scales a BoxGeometry's per-face UVs so a tiling texture covers `tile` metres on every face. */
+function createWorldUvBox(w: number, h: number, d: number, tile: number): THREE.BoxGeometry {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  // BoxGeometry face order: +X, -X, +Y, -Y, +Z, -Z (4 vertices each)
+  const faceSizes: ReadonlyArray<readonly [number, number]> = [
+    [d, h],
+    [d, h],
+    [w, d],
+    [w, d],
+    [w, h],
+    [w, h],
+  ];
+  for (let face = 0; face < 6; face++) {
+    const [su, sv] = faceSizes[face];
+    for (let i = face * 4; i < face * 4 + 4; i++) {
+      uv.setXY(i, (uv.getX(i) * su) / tile, (uv.getY(i) * sv) / tile);
+    }
+  }
+  return geo;
+}
+
+function createWorldUvPlane(w: number, h: number, tileU: number, tileV = tileU): THREE.PlaneGeometry {
+  const geo = new THREE.PlaneGeometry(w, h);
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, (uv.getX(i) * w) / tileU, (uv.getY(i) * h) / tileV);
+  }
+  return geo;
+}
+
+interface InstanceBatch {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  castShadow: boolean;
+  matrices: number[];
+  colors: number[];
+  tinted: boolean;
 }
 
 /**
- * Builds one of three realistic 3D concert venues ('hall', 'club', 'festival')
- * using real scanned Poly Haven PBR textures, vintage Tweed amps, single floodlight
- * stands, and architectural framing. Zero toy shapes or showcase debris.
+ * Collects props as instances of a few shared unit primitives (one draw call per
+ * geometry + material pair) and tracks every per-build resource for disposal.
+ */
+class ArenaKit {
+  private readonly batches = new Map<string, InstanceBatch>();
+  private readonly ownedGeometries: THREE.BufferGeometry[] = [];
+  private readonly ownedMaterials: THREE.Material[] = [];
+  private readonly instancedMeshes: THREE.InstancedMesh[] = [];
+  private readonly shadowCasters = new Set<THREE.Material>();
+
+  private readonly pos = new THREE.Vector3();
+  private readonly quat = new THREE.Quaternion();
+  private readonly scale = new THREE.Vector3();
+  private readonly euler = new THREE.Euler();
+  private readonly dir = new THREE.Vector3();
+  private readonly matrix = new THREE.Matrix4();
+  private readonly color = new THREE.Color();
+
+  constructor(private readonly root: THREE.Group) {}
+
+  /** Registers a per-build material. Props using a `castShadow` material are drawn into the shadow map. */
+  public material<T extends THREE.Material>(material: T, castShadow = false): T {
+    this.ownedMaterials.push(material);
+    if (castShadow) this.shadowCasters.add(material);
+    return material;
+  }
+
+  /** Adds a one-off mesh whose geometry belongs to this build (large textured surfaces). */
+  public surface(geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
+    this.ownedGeometries.push(geometry);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    this.root.add(mesh);
+    return mesh;
+  }
+
+  /** Adds a prebuilt object whose geometry should be freed with this build. */
+  public adopt(object: THREE.Object3D, geometry: THREE.BufferGeometry): void {
+    this.ownedGeometries.push(geometry);
+    this.root.add(object);
+  }
+
+  private push(
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    parent: THREE.Matrix4 | undefined,
+    tintHex: number | undefined
+  ): void {
+    const key = `${geometry.uuid}:${material.uuid}`;
+    let batch = this.batches.get(key);
+    if (!batch) {
+      batch = {
+        geometry,
+        material,
+        castShadow: this.shadowCasters.has(material),
+        matrices: [],
+        colors: [],
+        tinted: false,
+      };
+      this.batches.set(key, batch);
+    }
+    this.matrix.compose(this.pos, this.quat, this.scale);
+    if (parent) this.matrix.premultiply(parent);
+    for (let i = 0; i < 16; i++) batch.matrices.push(this.matrix.elements[i]);
+    this.color.setHex(tintHex ?? 0xffffff);
+    batch.colors.push(this.color.r, this.color.g, this.color.b);
+    if (tintHex !== undefined) batch.tinted = true;
+  }
+
+  public box(
+    material: THREE.Material,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    rotation?: readonly [number, number, number],
+    parent?: THREE.Matrix4,
+    tintHex?: number
+  ): void {
+    this.pos.set(x, y, z);
+    this.scale.set(w, h, d);
+    if (rotation) this.quat.setFromEuler(this.euler.set(rotation[0], rotation[1], rotation[2]));
+    else this.quat.identity();
+    this.push(UNIT_BOX, material, parent, tintHex);
+  }
+
+  /** Upright (or rotated) solid cylinder centred on the given point. */
+  public cylinder(
+    material: THREE.Material,
+    radius: number,
+    height: number,
+    x: number,
+    y: number,
+    z: number,
+    rotation?: readonly [number, number, number],
+    parent?: THREE.Matrix4
+  ): void {
+    this.pos.set(x, y, z);
+    this.scale.set(radius, height, radius);
+    if (rotation) this.quat.setFromEuler(this.euler.set(rotation[0], rotation[1], rotation[2]));
+    else this.quat.identity();
+    this.push(UNIT_CYLINDER, material, parent, undefined);
+  }
+
+  /** Thin open tube between two points (truss members, rails, cords). */
+  public tube(
+    material: THREE.Material,
+    radius: number,
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number
+  ): void {
+    this.dir.set(bx - ax, by - ay, bz - az);
+    const length = this.dir.length();
+    this.pos.set((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+    this.quat.setFromUnitVectors(Y_AXIS, this.dir.multiplyScalar(1 / length));
+    this.scale.set(radius, length, radius);
+    this.push(UNIT_TUBE, material, undefined, undefined);
+  }
+
+  public sphere(material: THREE.Material, radius: number, x: number, y: number, z: number, tintHex?: number): void {
+    this.pos.set(x, y, z);
+    this.scale.setScalar(radius);
+    this.quat.identity();
+    this.push(UNIT_SPHERE, material, undefined, tintHex);
+  }
+
+  /** Instance of an arbitrary shared geometry with yaw + uniform scale (wedges, crowd figures). */
+  public instance(
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    yaw = 0,
+    scale = 1,
+    tintHex?: number
+  ): void {
+    this.pos.set(x, y, z);
+    this.scale.setScalar(scale);
+    this.quat.setFromAxisAngle(Y_AXIS, yaw);
+    this.push(geometry, material, undefined, tintHex);
+  }
+
+  /**
+   * Box-section lighting truss between two points: 4 chords plus zig-zag lacing on all faces.
+   * `side` must be perpendicular to the span; the second cross axis is derived from it.
+   */
+  public truss(material: THREE.Material, a: THREE.Vector3, b: THREE.Vector3, side: THREE.Vector3, half = 0.15): void {
+    const span = new THREE.Vector3().subVectors(b, a);
+    const length = span.length();
+    const along = span.clone().multiplyScalar(1 / length);
+    const u = side.clone().normalize().multiplyScalar(half);
+    const v = new THREE.Vector3().crossVectors(along, side).normalize().multiplyScalar(half);
+    const corners = [
+      [1, 1],
+      [-1, 1],
+      [-1, -1],
+      [1, -1],
+    ] as const;
+    const p = new THREE.Vector3();
+    const q = new THREE.Vector3();
+    const cornerAt = (out: THREE.Vector3, corner: number, t: number): THREE.Vector3 =>
+      out
+        .copy(a)
+        .addScaledVector(along, t)
+        .addScaledVector(u, corners[corner][0])
+        .addScaledVector(v, corners[corner][1]);
+
+    for (let c = 0; c < 4; c++) {
+      cornerAt(p, c, 0);
+      cornerAt(q, c, length);
+      this.tube(material, 0.024, p.x, p.y, p.z, q.x, q.y, q.z);
+    }
+    const bays = Math.max(1, Math.round(length / 0.6));
+    const bay = length / bays;
+    for (let i = 0; i < bays; i++) {
+      for (let c = 0; c < 4; c++) {
+        const from = i % 2 === 0 ? c : (c + 1) % 4;
+        const to = i % 2 === 0 ? (c + 1) % 4 : c;
+        cornerAt(p, from, i * bay);
+        cornerAt(q, to, (i + 1) * bay);
+        this.tube(material, 0.011, p.x, p.y, p.z, q.x, q.y, q.z);
+      }
+    }
+  }
+
+  /** Emits one InstancedMesh per batch. Call once, after every prop has been added. */
+  public flush(): void {
+    const color = new THREE.Color();
+    for (const batch of this.batches.values()) {
+      const count = batch.matrices.length / 16;
+      const mesh = new THREE.InstancedMesh(batch.geometry, batch.material, count);
+      mesh.instanceMatrix.array.set(batch.matrices);
+      if (batch.tinted) {
+        for (let i = 0; i < count; i++) {
+          mesh.setColorAt(i, color.setRGB(batch.colors[i * 3], batch.colors[i * 3 + 1], batch.colors[i * 3 + 2]));
+        }
+      }
+      mesh.castShadow = batch.castShadow;
+      mesh.receiveShadow = true;
+      mesh.computeBoundingSphere();
+      this.instancedMeshes.push(mesh);
+      this.root.add(mesh);
+    }
+    this.batches.clear();
+  }
+
+  public dispose(): void {
+    for (const mesh of this.instancedMeshes) mesh.dispose();
+    for (const geometry of this.ownedGeometries) geometry.dispose();
+    for (const material of this.ownedMaterials) material.dispose();
+    this.instancedMeshes.length = 0;
+    this.ownedGeometries.length = 0;
+    this.ownedMaterials.length = 0;
+  }
+}
+
+const LED_WALL_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+// Equaliser columns on a visible LED pixel grid with the tour logo keyed on top.
+const LED_WALL_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uBeat;
+  uniform sampler2D uLogo;
+  varying vec2 vUv;
+  const vec2 GRID = vec2(120.0, 42.0);
+  float hash(float n) { return fract(sin(n * 91.345) * 47453.5453); }
+  void main() {
+    vec2 cell = floor(vUv * GRID);
+    vec2 inCell = fract(vUv * GRID) - 0.5;
+    float column = floor(cell.x / 3.0);
+    float level = 0.15 + 0.1 * sin(column * 0.61 + uTime * 1.7) + 0.08 * sin(column * 1.93 - uTime * 2.6)
+      + uBeat * 0.14 * hash(column);
+    float y = cell.y / GRID.y;
+    float bar = step(y, level) * step(0.5, mod(cell.x, 3.0));
+    vec3 barColor = mix(vec3(0.05, 0.75, 1.0), vec3(0.75, 0.2, 1.0), smoothstep(0.0, 0.42, y));
+    // Logo occupies the upper band of the wall at the banner's native 2:1 aspect
+    vec2 logoUv = vec2((vUv.x - 0.5) / 0.44 + 0.5, (vUv.y - 0.38) / 0.62);
+    float inLogo = step(0.0, logoUv.x) * step(logoUv.x, 1.0) * step(0.0, logoUv.y) * step(logoUv.y, 1.0);
+    float logo = texture2D(uLogo, logoUv).r * inLogo;
+    vec3 color = barColor * bar * (0.55 + uBeat * 0.6);
+    color = mix(color, vec3(1.0, 0.96, 0.9) * (1.1 + uBeat * 0.5), logo);
+    color += vec3(0.012, 0.014, 0.03);
+    float dot = smoothstep(0.5, 0.25, max(abs(inCell.x), abs(inCell.y)));
+    gl_FragColor = vec4(color * dot, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+/**
+ * Builds one of three concert venues ('hall', 'club', 'festival') around the shared stage.
+ *
+ * Dressing is instanced from a handful of unit primitives, large surfaces use world-scaled UVs
+ * so the scanned wood / concrete never stretches, and nothing here adds a real-time light --
+ * all illumination comes from the persistent StageLightRig plus emissive fixtures.
  */
 export function buildConcertArena(
   venueRoot: THREE.Group,
@@ -21,307 +404,439 @@ export function buildConcertArena(
   assets: StageAssets,
   venueId: VenueId
 ): ArenaBuildResult {
-  const concreteMat = new THREE.MeshStandardMaterial({
-    map: assets.arenaConcretePBR.map,
-    normalMap: assets.arenaConcretePBR.normalMap,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughnessMap: assets.arenaConcretePBR.roughnessMap,
-    color: venueId === 'club' ? 0x4b4642 : 0x62605d,
-    roughness: 0.92,
-    metalness: 0.04,
-  });
+  const kit = new ArenaKit(venueRoot);
+  const isClub = venueId === 'club';
+  const isFestival = venueId === 'festival';
+  const trussH = getTrussClearance(venueId);
+  const trussY = stageY + trussH;
 
-  const woodMat = new THREE.MeshStandardMaterial({
-    map: assets.stageWoodPBR.map,
-    normalMap: assets.stageWoodPBR.normalMap,
-    normalScale: new THREE.Vector2(0.65, 0.65),
-    roughnessMap: assets.stageWoodPBR.roughnessMap,
-    color: venueId === 'club' ? 0x997c62 : 0xb8a38d,
-    roughness: 0.78,
-    metalness: 0.04,
-  });
+  const concrete = assets.arenaConcretePBR;
+  const wood = assets.stageWoodPBR;
 
-  const darkSteelMat = new THREE.MeshStandardMaterial({
-    color: 0x202226,
-    metalness: 0.82,
-    roughness: 0.42,
-  });
+  // --- Materials -----------------------------------------------------------------------------
+  const concreteMat = kit.material(
+    new THREE.MeshStandardMaterial({
+      map: withUnitRepeat(concrete.map),
+      normalMap: withUnitRepeat(concrete.normalMap),
+      normalScale: new THREE.Vector2(0.6, 0.6),
+      roughnessMap: withUnitRepeat(concrete.roughnessMap),
+      color: isFestival ? 0x161d15 : isClub ? 0x4b4642 : 0x5c5a58,
+      roughness: 0.95,
+      metalness: 0.02,
+    })
+  );
+  const deckMat = kit.material(
+    new THREE.MeshStandardMaterial({
+      map: withUnitRepeat(wood.map),
+      normalMap: withUnitRepeat(wood.normalMap),
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughnessMap: withUnitRepeat(wood.roughnessMap),
+      color: isClub ? 0x8a705a : 0x9c8a78,
+      roughness: 0.72,
+      metalness: 0.03,
+    }),
+    true
+  );
+  const wallMat = kit.material(
+    new THREE.MeshStandardMaterial({
+      color: 0x101014,
+      normalMap: withUnitRepeat(concrete.normalMap),
+      normalScale: new THREE.Vector2(0.4, 0.4),
+      roughness: 0.94,
+      metalness: 0.02,
+    })
+  );
+  const skirtMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x08080a, roughness: 0.96, metalness: 0.0 }), true);
+  const steelMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x1c1e22, metalness: 0.8, roughness: 0.42 }), true);
+  const barrierMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x6c7179, metalness: 0.75, roughness: 0.5 }));
+  const trussMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x8c9097, metalness: 0.85, roughness: 0.36 }));
+  const cabMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x121214, roughness: 0.86, metalness: 0.05 }), true);
+  const rubberMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: 0.6, metalness: 0.05 }));
+  const chromeMat = kit.material(new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.92, roughness: 0.2 }));
+  const pedalMat = kit.material(new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.55, roughness: 0.42 }), true);
+  const grilleMaps = getSpeakerGrilleTextures();
+  const grilleMat = kit.material(
+    new THREE.MeshStandardMaterial({
+      map: grilleMaps.map,
+      normalMap: grilleMaps.normalMap,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      roughnessMap: grilleMaps.roughnessMap,
+      roughness: 0.55,
+      metalness: 0.7,
+    })
+  );
+  // Unlit emissive accents; every instance supplies its own colour
+  const glowMat = kit.material(new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }));
+  const farCrowdUniforms = { uCrowdTime: { value: 0 }, uCrowdBounce: { value: 0.02 } };
+  const farCrowdMat = kit.material(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 }));
+  farCrowdMat.customProgramCacheKey = () => 'far-crowd-bounce';
+  farCrowdMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCrowdTime = farCrowdUniforms.uCrowdTime;
+    shader.uniforms.uCrowdBounce = farCrowdUniforms.uCrowdBounce;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uCrowdTime;\nuniform float uCrowdBounce;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          float crowdPhase = instanceMatrix[3].x * 2.3 + instanceMatrix[3].z * 1.7;
+          transformed.y += max(0.0, sin(uCrowdTime * 4.4 + crowdPhase)) * uCrowdBounce;
+        #endif`
+      );
+  };
 
-  const aluTrussMat = new THREE.MeshStandardMaterial({
-    color: 0x52565e,
-    metalness: 0.86,
-    roughness: 0.34,
-  });
+  // Deterministic layout jitter so each venue looks the same on every visit
+  let seed = 20240 + venueId.length;
+  const rand = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
 
-  const darkWallMat = new THREE.MeshStandardMaterial({
-    color: venueId === 'club' ? 0x16110e : 0x0d0d0f,
-    normalMap: assets.arenaConcretePBR.normalMap,
-    normalScale: new THREE.Vector2(0.35, 0.35),
-    roughness: 0.94,
-    metalness: 0.04,
-  });
-
-  // 1. Ground Floor (Concrete Hall / Dark Club Floor / Open Air Grass-Asphalt Field)
-  const floorMat =
-    venueId === 'festival'
-      ? new THREE.MeshStandardMaterial({
-          map: assets.arenaConcretePBR.map,
-          normalMap: assets.arenaConcretePBR.normalMap,
-          color: 0x232d22,
-          roughness: 0.95,
-          metalness: 0.0,
-        })
-      : concreteMat;
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), floorMat);
-  floor.rotation.x = -Math.PI / 2;
-  floor.receiveShadow = true;
-  venueRoot.add(floor);
-
-  // 2. Venue-Specific Architecture & Atmosphere
-  if (venueId === 'hall') {
-    for (let tier = 0; tier < 4; tier++) {
-      const stepH = 1.05 * (tier + 1);
-      const zTier = 14.8 + tier * 2.5;
-      const step = new THREE.Mesh(new THREE.BoxGeometry(36, stepH, 2.5), concreteMat);
-      step.position.set(0, stepH / 2, zTier);
-      step.receiveShadow = true;
-      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 34, 8), darkSteelMat);
-      rail.rotation.z = Math.PI / 2;
-      rail.position.set(0, stepH + 0.55, zTier - 1.18);
-      venueRoot.add(step, rail);
-    }
-
-    const mezzBeam = new THREE.Mesh(new THREE.BoxGeometry(36, 0.5, 1.2), darkSteelMat);
-    mezzBeam.position.set(0, 6.9, 23.2);
-    venueRoot.add(mezzBeam);
-
-    const sconceMat = new THREE.MeshStandardMaterial({
-      color: 0xffd7a6,
-      emissive: 0xffb35c,
-      emissiveIntensity: 1.1,
-    });
-    for (let px = -14; px <= 14; px += 7) {
-      const pil = new THREE.Mesh(new THREE.BoxGeometry(0.6, 12.5, 0.7), darkSteelMat);
-      pil.position.set(px, 6.2, 23.4);
-      const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.36, 0.14), sconceMat);
-      sconce.position.set(px, 5.4, 22.95);
-      venueRoot.add(pil, sconce);
-    }
-
-    for (const side of [-1, 1]) {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(1.2, 15, 42), darkWallMat);
-      wall.position.set(side * 18.2, 7.5, 6);
-      venueRoot.add(wall);
-    }
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(38, 15, 1.0), darkWallMat);
-    backWall.position.set(0, 7.5, -7.8);
-    const rearWall = new THREE.Mesh(new THREE.BoxGeometry(38, 14, 1.0), darkWallMat);
-    rearWall.position.set(0, 7, 25.5);
-    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(42, 42), darkWallMat);
-    ceiling.rotation.x = Math.PI / 2;
-    ceiling.position.set(0, 12.2, 8);
-    venueRoot.add(backWall, rearWall, ceiling);
-
-    for (let rx = -10; rx <= 10; rx += 5) {
-      const ceilTruss = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.32, 28), aluTrussMat);
-      ceilTruss.position.set(rx, 9.6, 11.5);
-      venueRoot.add(ceilTruss);
-    }
-
-    const houseWarm = new THREE.PointLight(0xd9b38c, 22, 40, 1.2);
-    houseWarm.position.set(0, 8.6, 18.0);
-    venueRoot.add(houseWarm);
-  } else if (venueId === 'club') {
-    // Intimate low-ceiling Underground Rock Club
-    const brickMat = new THREE.MeshStandardMaterial({
-      color: 0x3b231d,
-      normalMap: assets.arenaConcretePBR.normalMap,
-      roughness: 0.9,
-      metalness: 0.04,
-    });
-    for (const side of [-1, 1]) {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.8, 7.5, 28), brickMat);
-      wall.position.set(side * 10.2, 3.75, 4.5);
-      venueRoot.add(wall);
-    }
-    const rearBrick = new THREE.Mesh(new THREE.BoxGeometry(22, 7.5, 0.8), brickMat);
-    rearBrick.position.set(0, 3.75, 16.5);
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(22, 7.5, 0.8), darkWallMat);
-    backWall.position.set(0, 3.75, -7.2);
-    const lowRoof = new THREE.Mesh(new THREE.PlaneGeometry(24, 26), darkWallMat);
-    lowRoof.rotation.x = Math.PI / 2;
-    lowRoof.position.set(0, 7.2, 4.5);
-    venueRoot.add(rearBrick, backWall, lowRoof);
-
-    // Low exposed timber ceiling rafters & warm Edison club bulbs
-    const bulbMat = new THREE.MeshStandardMaterial({
-      color: 0xffd29d,
-      emissive: 0xff9d3b,
-      emissiveIntensity: 1.5,
-    });
-    for (let z = -2; z <= 14; z += 4) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(20, 0.28, 0.28), woodMat);
-      beam.position.set(0, 6.8, z);
-      venueRoot.add(beam);
-      for (let bx = -6; bx <= 6; bx += 4) {
-        const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.8, 6), darkSteelMat);
-        cord.position.set(bx, 6.3, z);
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), bulbMat);
-        bulb.position.set(bx, 5.9, z);
-        venueRoot.add(cord, bulb);
+  const FAR_CROWD_TINTS = [0x15161a, 0x1d1a22, 0x23201c, 0x1a2230, 0x2a1c1c, 0x1c2620, 0x2e2a26];
+  /** Rows of silhouette figures filling the room behind the detailed front-of-house crowd. */
+  const addFarCrowdRow = (z: number, floorY: number, halfSpan: number, spacing: number, phoneChance: number): void => {
+    for (let x = -halfSpan; x <= halfSpan; x += spacing) {
+      const px = x + (rand() - 0.5) * spacing * 0.7;
+      const pz = z + (rand() - 0.5) * 0.5;
+      const scale = 0.94 + rand() * 0.12;
+      const tint = FAR_CROWD_TINTS[Math.floor(rand() * FAR_CROWD_TINTS.length)];
+      kit.instance(FAR_CROWD_FIGURE, farCrowdMat, px, floorY, pz, 0, scale, tint);
+      if (rand() < phoneChance) {
+        kit.sphere(glowMat, 0.028, px + 0.16, floorY + 1.62 * scale + 0.14, pz - 0.2, 0xdfe8ff);
       }
     }
-    const clubWarm = new THREE.PointLight(0xffb36b, 18, 28, 1.3);
-    clubWarm.position.set(0, 5.2, 10.5);
-    venueRoot.add(clubWarm);
-  } else {
-    // Open-Air Night Festival Stadium (dusk sky, tall PA towers, field boundary, distant stadium stands)
-    const skyCanvas = document.createElement('canvas');
-    skyCanvas.width = 256;
-    skyCanvas.height = 128;
-    const ctx = skyCanvas.getContext('2d')!;
-    const grad = ctx.createLinearGradient(0, 0, 0, 128);
-    grad.addColorStop(0.0, '#070b14');
-    grad.addColorStop(0.55, '#111b2e');
-    grad.addColorStop(0.88, '#1f293b');
-    grad.addColorStop(1.0, '#0d1118');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 128);
-    const skyTex = new THREE.CanvasTexture(skyCanvas);
-    skyTex.colorSpace = THREE.SRGBColorSpace;
-    const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(68, 24, 16),
-      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
-    );
-    venueRoot.add(skyDome);
+  };
 
-    // Tall outdoor stadium light towers in the distance
-    for (const [tx, tz] of [
-      [-18, 26],
-      [18, 26],
-      [-24, 12],
-      [24, 12],
-    ] as const) {
-      const mast = new THREE.Mesh(new THREE.BoxGeometry(0.65, 16, 0.65), aluTrussMat);
-      mast.position.set(tx, 8, tz);
-      const bank = new THREE.Mesh(
-        new THREE.BoxGeometry(2.6, 1.1, 0.4),
-        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, emissive: 0xffe4bd, emissiveIntensity: 1.2 })
-      );
-      bank.position.set(tx, 15.8, tz);
-      bank.lookAt(0, stageY, 2);
-      venueRoot.add(mast, bank);
+  // --- Ground --------------------------------------------------------------------------------
+  // The open-air field is diffuse-only: a PBR ground plane picks up the coloured back lights as a
+  // huge grazing-angle sheen that reads as wet plastic rather than turf.
+  const groundMat = isFestival
+    ? kit.material(
+        new THREE.MeshLambertMaterial({
+          map: withUnitRepeat(concrete.map),
+          normalMap: withUnitRepeat(concrete.normalMap),
+          color: 0x2a3a26,
+        })
+      )
+    : concreteMat;
+  const floor = kit.surface(createWorldUvPlane(90, 90, 5), groundMat, 0, 0, 0);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+
+  // --- Venue shell ---------------------------------------------------------------------------
+  let ledWallUniforms: { uTime: { value: number }; uBeat: { value: number } } | null = null;
+
+  if (venueId === 'hall') {
+    const TIER_DEPTH = 2.5;
+    for (let tier = 0; tier < 4; tier++) {
+      const stepH = 1.05 * (tier + 1);
+      const zTier = 14.8 + tier * TIER_DEPTH;
+      const step = kit.surface(createWorldUvBox(36, stepH, TIER_DEPTH, 5), concreteMat, 0, stepH / 2, zTier);
+      step.receiveShadow = true;
+      kit.tube(steelMat, 0.022, -17, stepH + 0.95, zTier - 1.18, 17, stepH + 0.95, zTier - 1.18);
+      for (let px = -17; px <= 17; px += 3.4) {
+        kit.tube(steelMat, 0.018, px, stepH, zTier - 1.18, px, stepH + 0.95, zTier - 1.18);
+      }
+      // Aisle step lights break up the dark terraces
+      for (const ax of [-9, 0, 9]) {
+        kit.box(glowMat, 0.5, 0.03, 0.02, ax, stepH - 0.12, zTier - TIER_DEPTH / 2 - 0.011, undefined, undefined, 0x7a5a36);
+      }
+      addFarCrowdRow(zTier - 0.35, stepH, 16.5, 0.72, 0.08);
+      addFarCrowdRow(zTier + 0.6, stepH, 16.5, 0.72, 0.05);
     }
-    const moonSky = new THREE.DirectionalLight(0x94a3b8, 0.48);
-    moonSky.position.set(-10, 18, 22);
-    venueRoot.add(moonSky);
+    for (const z of [FAR_CROWD_START_Z, 10.7, 11.7, 12.6]) addFarCrowdRow(z, 0, 14, 0.78, 0.07);
+
+    kit.box(steelMat, 36, 0.5, 1.2, 0, 6.9, 23.2);
+    for (let px = -14; px <= 14; px += 7) {
+      kit.box(steelMat, 0.6, 12.5, 0.7, px, 6.2, 23.4);
+      kit.box(glowMat, 0.18, 0.36, 0.06, px, 5.4, 23.02, undefined, undefined, 0xffb35c);
+    }
+
+    for (const side of [-1, 1]) {
+      const wall = kit.surface(createWorldUvPlane(42, 15, 4), wallMat, side * 17.6, 7.5, 6);
+      wall.rotation.y = -side * (Math.PI / 2);
+      // Emergency-exit signs: tiny emissive accents that give the dark side walls scale
+      kit.box(glowMat, 0.04, 0.2, 0.55, side * 17.56, 2.6, 9, undefined, undefined, 0x1fae4f);
+      kit.box(glowMat, 0.04, 0.2, 0.55, side * 17.56, 2.6, 18, undefined, undefined, 0x1fae4f);
+    }
+    const upstageWall = kit.surface(createWorldUvPlane(36, 15, 4), wallMat, 0, 7.5, -7.3);
+    const rearWall = kit.surface(createWorldUvPlane(36, 14, 4), wallMat, 0, 7, 25.0);
+    rearWall.rotation.y = Math.PI;
+    const ceiling = kit.surface(createWorldUvPlane(42, 42, 4), wallMat, 0, 12.2, 8);
+    ceiling.rotation.x = Math.PI / 2;
+    upstageWall.receiveShadow = true;
+
+    for (let rx = -10; rx <= 10; rx += 5) {
+      kit.box(steelMat, 0.28, 0.32, 28, rx, 11.6, 11.5);
+    }
+  } else if (venueId === 'club') {
+    const brickMaps = getBrickWallTextures();
+    const brickMat = kit.material(
+      new THREE.MeshStandardMaterial({
+        map: brickMaps.map,
+        normalMap: brickMaps.normalMap,
+        normalScale: new THREE.Vector2(1.3, 1.3),
+        roughnessMap: brickMaps.roughnessMap,
+        color: 0x7a5346,
+        roughness: 0.95,
+        metalness: 0.0,
+      })
+    );
+    const timberMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x2a1c14, roughness: 0.8, metalness: 0.02 }));
+    const ROOM_HALF_W = 10.2;
+    const ROOM_REAR_Z = 16.5;
+    const ROOM_FRONT_Z = -5.7;
+    const CEILING_Y = 7.2;
+    const roomDepth = ROOM_REAR_Z - ROOM_FRONT_Z;
+    const roomMidZ = (ROOM_REAR_Z + ROOM_FRONT_Z) / 2;
+
+    for (const side of [-1, 1]) {
+      const wall = kit.surface(createWorldUvPlane(roomDepth, CEILING_Y, 1.9, 1.2), brickMat, side * ROOM_HALF_W, CEILING_Y / 2, roomMidZ);
+      wall.rotation.y = -side * (Math.PI / 2);
+      wall.receiveShadow = true;
+    }
+    const rearBrick = kit.surface(createWorldUvPlane(ROOM_HALF_W * 2, CEILING_Y, 1.9, 1.2), brickMat, 0, CEILING_Y / 2, ROOM_REAR_Z);
+    rearBrick.rotation.y = Math.PI;
+    const upstageBrick = kit.surface(createWorldUvPlane(ROOM_HALF_W * 2, CEILING_Y, 1.9, 1.2), brickMat, 0, CEILING_Y / 2, ROOM_FRONT_Z);
+    upstageBrick.receiveShadow = true;
+    const lowRoof = kit.surface(createWorldUvPlane(ROOM_HALF_W * 2, roomDepth, 4), wallMat, 0, CEILING_Y, roomMidZ);
+    lowRoof.rotation.x = Math.PI / 2;
+
+    // Exposed rafters with Edison bulbs over the audience
+    for (let z = 6; z <= 14; z += 4) {
+      kit.box(timberMat, ROOM_HALF_W * 2, 0.28, 0.28, 0, CEILING_Y - 0.14, z);
+      for (let bx = -6; bx <= 6; bx += 4) {
+        kit.tube(rubberMat, 0.008, bx, CEILING_Y - 0.28, z, bx, CEILING_Y - 1.1, z);
+        kit.sphere(glowMat, 0.06, bx, CEILING_Y - 1.14, z, 0xffb060);
+      }
+    }
+
+    // Back bar: counter, lit bottle shelf and stools give the rear wall depth
+    kit.box(timberMat, 9, 1.1, 0.7, 0, 0.55, ROOM_REAR_Z - 1.6);
+    kit.box(steelMat, 9.2, 0.05, 0.86, 0, 1.125, ROOM_REAR_Z - 1.6);
+    kit.box(timberMat, 8, 0.06, 0.3, 0, 1.9, ROOM_REAR_Z - 0.2);
+    kit.box(timberMat, 8, 0.06, 0.3, 0, 2.5, ROOM_REAR_Z - 0.2);
+    kit.box(glowMat, 8, 0.04, 0.02, 0, 1.84, ROOM_REAR_Z - 0.34, undefined, undefined, 0xff8a3a);
+    kit.box(glowMat, 8, 0.04, 0.02, 0, 2.44, ROOM_REAR_Z - 0.34, undefined, undefined, 0xff8a3a);
+    for (let sx = -3.6; sx <= 3.6; sx += 1.2) {
+      kit.cylinder(steelMat, 0.03, 0.74, sx, 0.37, ROOM_REAR_Z - 2.5);
+      kit.cylinder(rubberMat, 0.17, 0.06, sx, 0.77, ROOM_REAR_Z - 2.5);
+    }
+
+    for (const z of [FAR_CROWD_START_Z, 10.7, 11.8, 12.8]) addFarCrowdRow(z, 0, 8.8, 0.8, 0.06);
+
+    // Painted-light logo glowing on the brick behind the drum riser
+    const neonMat = kit.material(
+      new THREE.MeshBasicMaterial({
+        map: getTourBannerTexture(),
+        color: 0xff4a3a,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    kit.surface(new THREE.PlaneGeometry(6.4, 3.2), neonMat, 0, stageY + 3.5, ROOM_FRONT_Z + 0.02);
+  } else {
+    const skyDome = kit.surface(
+      new THREE.SphereGeometry(70, 24, 12),
+      kit.material(new THREE.MeshBasicMaterial({ map: getNightSkyTexture(), side: THREE.BackSide, fog: false, depthWrite: false })),
+      0,
+      0,
+      0
+    );
+    skyDome.renderOrder = -1;
+
+    const STAR_COUNT = 220;
+    const starPositions = new Float32Array(STAR_COUNT * 3);
+    for (let i = 0; i < STAR_COUNT; i++) {
+      const azimuth = rand() * Math.PI * 2;
+      const elevation = 0.12 + rand() * 1.3;
+      starPositions[i * 3] = Math.cos(azimuth) * Math.cos(elevation) * 66;
+      starPositions[i * 3 + 1] = Math.sin(elevation) * 66;
+      starPositions[i * 3 + 2] = Math.sin(azimuth) * Math.cos(elevation) * 66;
+    }
+    const starGeometry = new THREE.BufferGeometry();
+    starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    const stars = new THREE.Points(
+      starGeometry,
+      kit.material(new THREE.PointsMaterial({ color: 0xcfd8ff, size: 1.6, sizeAttenuation: false, fog: false, depthWrite: false }))
+    );
+    kit.adopt(stars, starGeometry);
+
+    // Floodlight masts ringing the field
+    for (const [tx, tz] of [
+      [-20, 27],
+      [20, 27],
+      [-26, 12],
+      [26, 12],
+    ] as const) {
+      kit.box(trussMat, 0.5, 17, 0.5, tx, 8.5, tz);
+      const yaw = Math.atan2(-tx, 2 - tz);
+      kit.box(steelMat, 2.8, 1.3, 0.3, tx, 17.4, tz, [0, yaw, 0]);
+      for (let lx = -1; lx <= 1; lx++) {
+        for (const ly of [-0.3, 0.3]) {
+          // Lamps sit on the bank's stage-facing side (local +Z after the yaw)
+          const lampX = tx + Math.cos(yaw) * lx * 0.85 + Math.sin(yaw) * 0.16;
+          const lampZ = tz - Math.sin(yaw) * lx * 0.85 + Math.cos(yaw) * 0.16;
+          kit.sphere(glowMat, 0.16, lampX, 17.4 + ly, lampZ, 0xdfe9ff);
+        }
+      }
+    }
+
+    // Front-of-house mix tower in the middle of the field
+    const FOH_Z = 21;
+    for (const sx of [-2.2, 2.2]) {
+      for (const sz of [-1.6, 1.6]) kit.box(trussMat, 0.12, 4.4, 0.12, sx, 2.2, FOH_Z + sz);
+    }
+    kit.box(skirtMat, 4.8, 0.12, 3.6, 0, 4.4, FOH_Z);
+    kit.box(skirtMat, 4.6, 0.1, 3.4, 0, 2.3, FOH_Z);
+    kit.box(glowMat, 3.4, 0.05, 0.05, 0, 3.1, FOH_Z - 1.5, undefined, undefined, 0x3aa0ff);
+
+    for (let z = FAR_CROWD_START_Z; z <= 19; z += 0.95) addFarCrowdRow(z, 0, 13 + (z - FAR_CROWD_START_Z) * 0.5, 0.8, 0.09);
+    for (let z = 24; z <= 30; z += 1.0) addFarCrowdRow(z, 0, 19, 0.85, 0.1);
+
+    // Stage roof, upstage scrim and PA wings
+    const roofY = trussY + 0.42;
+    kit.box(skirtMat, STAGE_RIG.halfWidth * 2 + 1.2, 0.14, 10.2, 0, roofY, -0.1, [0.045, 0, 0]);
+    kit.box(skirtMat, STAGE_HALF_W * 2, trussH + 0.2, 0.06, 0, stageY + (trussH + 0.2) / 2, -5.12);
+    for (const side of [-1, 1]) {
+      kit.box(skirtMat, 0.06, trussH + 0.2, 3.6, side * (STAGE_RIG.halfWidth + 0.24), stageY + (trussH + 0.2) / 2, -3.3);
+    }
+
+    ledWallUniforms = { uTime: { value: 0 }, uBeat: { value: 0 } };
+    const ledMat = kit.material(
+      new THREE.ShaderMaterial({
+        uniforms: { ...ledWallUniforms, uLogo: { value: getTourBannerTexture() } },
+        vertexShader: LED_WALL_VERTEX_SHADER,
+        fragmentShader: LED_WALL_FRAGMENT_SHADER,
+      })
+    );
+    kit.surface(new THREE.PlaneGeometry(12.6, 4.4), ledMat, 0, stageY + 3.55, -5.05);
+    kit.box(steelMat, 12.9, 4.7, 0.05, 0, stageY + 3.55, -5.1);
   }
 
-  // 3. Stage Deck & Steel Steps
-  const stageDeck = new THREE.Mesh(new THREE.BoxGeometry(17.6, stageY, 10.4), woodMat);
-  stageDeck.position.set(0, stageY / 2, 0);
-  stageDeck.receiveShadow = true;
-  stageDeck.castShadow = true;
-  venueRoot.add(stageDeck);
+  // --- Upstage drape + banner (indoor venues) --------------------------------------------------
+  if (venueId === 'hall') {
+    const curtainMaps = getStageCurtainTextures();
+    const curtainMat = kit.material(
+      new THREE.MeshStandardMaterial({
+        map: curtainMaps.map,
+        normalMap: curtainMaps.normalMap,
+        normalScale: new THREE.Vector2(1.5, 1.5),
+        roughnessMap: curtainMaps.roughnessMap,
+        color: 0x3a3440,
+        roughness: 0.92,
+        metalness: 0.0,
+      })
+    );
+    const drapeH = trussH + 0.3;
+    const curtain = kit.surface(new THREE.PlaneGeometry(STAGE_HALF_W * 2, drapeH), curtainMat, 0, stageY + drapeH / 2, -5.1);
+    curtain.receiveShadow = true;
 
-  const frontLip = new THREE.Mesh(new THREE.BoxGeometry(17.72, 0.14, 0.16), darkSteelMat);
-  frontLip.position.set(0, stageY - 0.05, 5.22);
-  const leftLip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 10.52), darkSteelMat);
-  leftLip.position.set(-8.82, stageY - 0.05, 0);
-  const rightLip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 10.52), darkSteelMat);
-  rightLip.position.set(8.82, stageY - 0.05, 0);
-  venueRoot.add(frontLip, leftLip, rightLip);
+    const bannerTex = getTourBannerTexture();
+    const bannerMat = kit.material(
+      new THREE.MeshStandardMaterial({
+        map: bannerTex,
+        emissiveMap: bannerTex,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.3,
+        roughness: 0.9,
+        metalness: 0.0,
+      })
+    );
+    kit.surface(new THREE.PlaneGeometry(6.4, 3.2), bannerMat, 0, stageY + 4.3, -5.04);
+    kit.tube(trussMat, 0.02, -3.3, stageY + 5.92, -5.03, 3.3, stageY + 5.92, -5.03);
+  }
 
+  // --- Stage deck ----------------------------------------------------------------------------
+  const DECK_THICKNESS = 0.12;
+  const deck = kit.surface(
+    createWorldUvBox(STAGE_HALF_W * 2, DECK_THICKNESS, STAGE_HALF_D * 2, 2.2),
+    deckMat,
+    0,
+    stageY - DECK_THICKNESS / 2,
+    0
+  );
+  deck.receiveShadow = true;
+  deck.castShadow = true;
+  kit.box(skirtMat, STAGE_HALF_W * 2 - 0.1, stageY - DECK_THICKNESS, STAGE_HALF_D * 2 - 0.1, 0, (stageY - DECK_THICKNESS) / 2, 0);
+
+  // Steel edge trim: front run overlaps the side runs at the corners, so offset heights avoid coplanar faces
+  kit.box(steelMat, STAGE_HALF_W * 2 + 0.2, 0.14, 0.1, 0, stageY - 0.06, STAGE_HALF_D + 0.05);
+  for (const side of [-1, 1]) {
+    kit.box(steelMat, 0.1, 0.13, STAGE_HALF_D * 2, side * (STAGE_HALF_W + 0.05), stageY - 0.065, 0);
+  }
+
+  // Access stairs on both wings (three risers down to the floor)
   for (const side of [-1, 1]) {
     for (let s = 0; s < 3; s++) {
-      const tread = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.34, 1.8), darkSteelMat);
-      tread.position.set(side * (9.5 + s * 0.42), stageY - 0.22 - s * 0.34, 2.0);
-      tread.castShadow = true;
-      tread.receiveShadow = true;
-      venueRoot.add(tread);
+      const top = stageY - 0.3 - s * 0.32;
+      kit.box(steelMat, 0.42, top, 1.8, side * (STAGE_HALF_W + 0.32 + s * 0.42), top / 2, 2.0);
     }
   }
 
-  // Coiled XLR Cables wired cleanly between Mic Stand -> Pedalboard -> Amps
-  const cableMat = new THREE.MeshStandardMaterial({ color: 0x0b0b0d, roughness: 0.56, metalness: 0.08 });
-  for (const pts of [
+  // --- Cables (resting on the deck) ------------------------------------------------------------
+  const CABLE_RADIUS = 0.013;
+  const cableY = stageY + CABLE_RADIUS;
+  const cableRuns: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
+    // Vocal mic -> stage-right wing
     [
-      new THREE.Vector3(0, stageY + 0.014, 3.6),
-      new THREE.Vector3(-0.35, stageY + 0.014, 3.35),
-      new THREE.Vector3(-0.1, stageY + 0.014, 2.95),
+      [-1.5, 3.62],
+      [-2.2, 4.1],
+      [-4.4, 4.32],
+      [-7.0, 4.2],
+      [-8.6, 3.5],
+    ],
+    // Pedalboard outputs -> backline amps
+    [
+      [-1.08, 2.9],
+      [-1.9, 2.5],
+      [-3.0, 0.6],
+      [-3.75, -1.5],
+      [-4.3, -2.8],
     ],
     [
-      new THREE.Vector3(-1.02, stageY + 0.014, 2.86),
-      new THREE.Vector3(-2.6, stageY + 0.014, 1.4),
-      new THREE.Vector3(-3.8, stageY + 0.014, -0.9),
-      new THREE.Vector3(-4.8, stageY + 0.014, -2.75),
+      [1.08, 2.9],
+      [1.9, 2.5],
+      [3.0, 0.6],
+      [3.75, -1.5],
+      [4.3, -2.8],
     ],
-    [
-      new THREE.Vector3(1.02, stageY + 0.014, 2.86),
-      new THREE.Vector3(2.6, stageY + 0.014, 1.4),
-      new THREE.Vector3(3.8, stageY + 0.014, -0.9),
-      new THREE.Vector3(4.8, stageY + 0.014, -2.75),
-    ],
-  ]) {
-    const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 22, 0.014, 7, false), cableMat);
-    cable.castShadow = true;
-    venueRoot.add(cable);
-  }
+  ];
+  const cableGeometries = cableRuns.map((run) => {
+    const curve = new THREE.CatmullRomCurve3(run.map(([x, z]) => new THREE.Vector3(x, cableY, z)));
+    return new THREE.TubeGeometry(curve, 28, CABLE_RADIUS, 6, false);
+  });
+  const cables = kit.surface(mergeGeometries(cableGeometries), rubberMat, 0, 0, 0);
+  cables.castShadow = true;
+  cables.receiveShadow = true;
+  for (const geo of cableGeometries) geo.dispose();
 
-  // Textured Floor Monitors & Crowd Barricade
-  const grilleMaps = getSpeakerGrilleTextures();
-  const wedgeCabMat = new THREE.MeshStandardMaterial({
-    color: 0x161618,
-    normalMap: assets.arenaConcretePBR.normalMap,
-    normalScale: new THREE.Vector2(0.45, 0.45),
-    roughness: 0.85,
-    metalness: 0.08,
-  });
-  const grilleMat = new THREE.MeshStandardMaterial({
-    map: grilleMaps.map,
-    normalMap: grilleMaps.normalMap,
-    normalScale: new THREE.Vector2(1.1, 1.1),
-    roughnessMap: grilleMaps.roughnessMap,
-    roughness: 0.52,
-    metalness: 0.72,
-  });
+  // --- Floor wedges ----------------------------------------------------------------------------
+  const WEDGE_Z = 4.82;
   for (const wx of [-5.2, -2.0, 2.0, 5.2]) {
-    const wedge = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.29, 0.48), wedgeCabMat);
-    wedge.position.set(wx, stageY + 0.13, 4.86);
-    wedge.rotation.x = -0.44;
-    wedge.castShadow = true;
-    wedge.receiveShadow = true;
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.22, 0.03), grilleMat);
-    grille.position.set(0, 0.02, -0.23);
-    const logoTag = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 0.03, 0.01),
-      new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.9, roughness: 0.2 })
-    );
-    logoTag.position.set(0, -0.07, -0.246);
-    wedge.add(grille, logoTag);
-    venueRoot.add(wedge);
+    kit.instance(WEDGE_MONITOR, cabMat, wx, stageY, WEDGE_Z);
+    // Grille lies on the baffle, which rises from (z -0.26, y 0.07) to (z 0.10, y 0.30)
+    kit.box(grilleMat, 0.74, 0.36, 0.012, wx, stageY + 0.185 + 0.006, WEDGE_Z - 0.08 - 0.004, [1.003, 0, 0]);
   }
 
-  const barrierZ = venueId === 'club' ? 5.65 : 6.0;
-  const topRail = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 18.8, 12), darkSteelMat);
-  topRail.rotation.z = Math.PI / 2;
-  topRail.position.set(0, 1.05, barrierZ);
-  topRail.castShadow = true;
-  venueRoot.add(topRail);
-  for (let bx = -8.4; bx <= 8.4; bx += 2.1) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.05, 0.22), darkSteelMat);
-    post.position.set(bx, 0.52, barrierZ);
-    post.castShadow = true;
-    venueRoot.add(post);
+  // --- Crowd barricade ---------------------------------------------------------------------------
+  const BARRIER_HALF = 9.45;
+  kit.cylinder(barrierMat, 0.04, BARRIER_HALF * 2, 0, 1.08, BARRIER_Z, [0, 0, Math.PI / 2]);
+  for (let bx = -BARRIER_HALF; bx <= BARRIER_HALF + 0.01; bx += 2.1) {
+    kit.box(barrierMat, 0.07, 1.06, 0.07, bx, 0.53, BARRIER_Z);
+    kit.box(barrierMat, 0.07, 0.05, 0.9, bx, 0.025, BARRIER_Z - 0.4);
+    kit.tube(barrierMat, 0.02, bx, 0.9, BARRIER_Z, bx, 0.05, BARRIER_Z - 0.8);
   }
+  kit.box(barrierMat, BARRIER_HALF * 2, 0.86, 0.02, 0, 0.55, BARRIER_Z);
 
-  // 4. Real Vintage Tweed Amps (amp_cab.glb)
+  // --- Backline amps (shared scanned asset; never disposed here) ----------------------------------
   const ampBox = new THREE.Box3().setFromObject(assets.ampCab);
-  const ampSz = new THREE.Vector3();
-  ampBox.getSize(ampSz);
-  const ampScale = 0.85 / Math.max(ampSz.x, ampSz.y, ampSz.z, 0.01);
-
-  for (const [ax, az, ayaw] of [
+  const ampSize = ampBox.getSize(new THREE.Vector3());
+  const ampScale = 0.85 / Math.max(ampSize.x, ampSize.y, ampSize.z, 0.01);
+  const placedAmpBox = new THREE.Box3();
+  for (const [ax, az, yaw] of [
     [-6.2, -2.5, 0.32],
     [-4.8, -2.85, 0.24],
     [4.8, -2.85, -0.24],
@@ -329,140 +844,136 @@ export function buildConcertArena(
   ] as const) {
     const amp = assets.ampCab.clone();
     amp.scale.setScalar(ampScale);
-    const ab = new THREE.Box3().setFromObject(amp);
-    amp.position.set(ax, stageY - ab.min.y, az);
-    amp.rotation.y = ayaw;
+    amp.rotation.y = yaw;
+    amp.position.set(ax, stageY - placedAmpBox.setFromObject(amp).min.y, az);
     venueRoot.add(amp);
   }
 
-  // 5. Overhead Rigging Trusses & Hanging PA Speakers + Single Stage Floodlights
-  const trussH = venueId === 'club' ? 5.2 : 7.0;
-  const trussY = stageY + trussH;
-  for (const [tx, tz] of [
-    [-8.4, -4.4],
-    [8.4, -4.4],
-    [-8.4, 4.4],
-    [8.4, 4.4],
-  ] as const) {
-    const group = new THREE.Group();
-    group.position.set(tx, stageY, tz);
-    const half = 0.18;
-    for (const cx of [-half, half]) {
-      for (const cz of [-half, half]) {
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, trussH, 8), aluTrussMat);
-        pole.position.set(cx, trussH / 2, cz);
-        group.add(pole);
-      }
+  // --- Lighting truss: ground-supported box grid over the stage -----------------------------------
+  const rigW = STAGE_RIG.halfWidth;
+  const sideX = new THREE.Vector3(1, 0, 0);
+  const sideZ = new THREE.Vector3(0, 0, 1);
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  for (const tx of [-rigW, rigW]) {
+    for (const tz of [STAGE_RIG.backZ, STAGE_RIG.frontZ]) {
+      kit.truss(trussMat, a.set(tx, stageY + 0.04, tz), b.set(tx, trussY + 0.15, tz), sideX);
+      kit.box(steelMat, 0.62, 0.04, 0.62, tx, stageY + 0.02, tz);
     }
-    venueRoot.add(group);
+    kit.truss(trussMat, a.set(tx, trussY, STAGE_RIG.backZ + 0.15), b.set(tx, trussY, STAGE_RIG.frontZ - 0.15), sideX);
+  }
+  for (const tz of [STAGE_RIG.backZ, STAGE_RIG.midZ, STAGE_RIG.frontZ]) {
+    kit.truss(trussMat, a.set(-rigW + 0.15, trussY, tz), b.set(rigW - 0.15, trussY, tz), sideZ);
   }
 
-  for (const tz of [-4.4, -0.5, 4.4]) {
-    for (const dy of [-0.15, 0.15]) {
-      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 17.2, 8), aluTrussMat);
-      rail.rotation.z = Math.PI / 2;
-      rail.position.set(0, trussY + dy, tz);
-      venueRoot.add(rail);
-    }
-  }
-
+  // --- Flown line arrays ------------------------------------------------------------------------
+  const cluster = new THREE.Matrix4();
+  const clusterQuat = new THREE.Quaternion();
   for (const side of [-1, 1]) {
-    const cluster = new THREE.Group();
-    cluster.position.set(side * 7.6, Math.min(5.75, trussY - 1.2), 1.3);
-    cluster.rotation.y = side * -0.18;
-    const hoist = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.0, 8), darkSteelMat);
-    hoist.position.y = 1.0;
-    cluster.add(hoist);
-    for (let b = 0; b < 4; b++) {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.34, 0.62), wedgeCabMat);
-      box.position.set(0, -0.28 - b * 0.38, b * 0.04);
-      box.rotation.x = b * 0.06;
-      const frontMesh = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.28, 0.025), grilleMat);
-      frontMesh.position.set(0, 0, 0.31);
-      box.add(frontMesh);
-      cluster.add(box);
+    const hangX = side * (rigW - 0.9);
+    const hangY = trussY - 0.15;
+    clusterQuat.setFromAxisAngle(Y_AXIS, side * -0.2);
+    cluster.compose(a.set(hangX, hangY, STAGE_RIG.frontZ), clusterQuat, b.set(1, 1, 1));
+    kit.box(steelMat, 0.9, 0.06, 0.5, 0, -0.26, 0.1, undefined, cluster);
+    kit.tube(steelMat, 0.012, hangX, hangY, STAGE_RIG.frontZ, hangX, hangY - 0.26, STAGE_RIG.frontZ);
+    // J-curve: every cabinet hinges at its top-rear edge and tilts a little further down than the last
+    let y = -0.3;
+    let z = 0.1;
+    for (let c = 0; c < 5; c++) {
+      const tilt = 0.04 + c * 0.075;
+      const cy = y - 0.17 * Math.cos(tilt);
+      const cz = z - 0.17 * Math.sin(tilt);
+      kit.box(cabMat, 1.06, 0.33, 0.56, 0, cy, cz, [tilt, 0, 0], cluster);
+      kit.box(grilleMat, 0.98, 0.27, 0.02, 0, cy - 0.285 * Math.sin(tilt), cz + 0.285 * Math.cos(tilt), [tilt, 0, 0], cluster);
+      y -= 0.34 * Math.cos(tilt);
+      z -= 0.34 * Math.sin(tilt);
     }
-    venueRoot.add(cluster);
   }
 
-  // Single standing Poly Haven Stage Floodlight Tripods on Left/Right wings (NO scattered showcase mesh!)
-  const flBox = new THREE.Box3().setFromObject(assets.stageFloodlight);
-  const flSz = new THREE.Vector3();
-  const flCt = new THREE.Vector3();
-  flBox.getSize(flSz);
-  flBox.getCenter(flCt);
-  const flScale = 1.35 / Math.max(flSz.y, 0.01);
-
-  for (const [fx, fz, fyaw] of [
-    [-7.1, 4.1, 0.38],
-    [7.1, 4.1, -0.38],
+  // --- Work-light tripods on the wings (shared scanned asset) -----------------------------------
+  const floodBox = new THREE.Box3().setFromObject(assets.stageFloodlight);
+  const floodSize = floodBox.getSize(new THREE.Vector3());
+  const floodCenter = floodBox.getCenter(new THREE.Vector3());
+  const floodScale = 1.35 / Math.max(floodSize.y, 0.01);
+  for (const [fx, fz, yaw] of [
+    [-7.3, -3.2, 0.9],
+    [7.3, -3.2, -0.9],
   ] as const) {
-    const standPivot = new THREE.Group();
-    const fl = assets.stageFloodlight.clone();
-    fl.position.set(-flCt.x, -flBox.min.y, -flCt.z);
-    standPivot.add(fl);
-    standPivot.scale.setScalar(flScale);
-    standPivot.position.set(fx, stageY, fz);
-    standPivot.rotation.y = fyaw;
-    venueRoot.add(standPivot);
+    const pivot = new THREE.Group();
+    const flood = assets.stageFloodlight.clone();
+    flood.position.set(-floodCenter.x, -floodBox.min.y, -floodCenter.z);
+    pivot.add(flood);
+    pivot.scale.setScalar(floodScale);
+    pivot.position.set(fx, stageY, fz);
+    pivot.rotation.y = yaw;
+    venueRoot.add(pivot);
   }
 
-  // Subtle Spotlight Rig
-  const spotLights: THREE.SpotLight[] = [];
-  const spotColors = venueId === 'club' ? [0xffc088, 0xffd19e, 0xffa873] : [0xffe4c4, 0xffdfb8, 0xfff0dd];
-  for (let i = 0; i < 3; i++) {
-    const sx = -4.2 + i * 4.2;
-    const light = new THREE.SpotLight(spotColors[i], 24, 22, Math.PI / 5, 0.72, 1.35);
-    light.position.set(sx, trussY - 0.25, 0.8);
-    light.target.position.set(sx * 0.35, stageY, 1.9);
-    venueRoot.add(light, light.target);
-    spotLights.push(light);
-  }
+  // --- Pedalboard in front of the lead guitarist ---------------------------------------------------
+  const BOARD_Z = 2.92;
+  const BOARD_TILT = 0.08;
+  const BOARD_THICKNESS = 0.03;
+  const boardGroup = new THREE.Group();
+  // Pivot on the player-side edge so the board rests on the deck and rises toward the crowd
+  boardGroup.position.set(0, stageY, BOARD_Z - 0.22);
+  boardGroup.rotation.x = -BOARD_TILT;
+  boardGroup.updateMatrix();
+  venueRoot.add(boardGroup);
+  const board = boardGroup.matrix;
+  kit.box(steelMat, 2.1, BOARD_THICKNESS, 0.44, 0, BOARD_THICKNESS / 2, 0.22, undefined, board);
+  kit.box(rubberMat, 2.0, 0.05, 0.03, 0, -0.012, 0.425, undefined, board);
 
-  // 6. Realistic Boutique Stompbox Pedalboard right in front of center guitarist
-  const boardZ = 2.92;
-  const board = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.04, 0.44), darkSteelMat);
-  board.position.set(0, stageY + 0.022, boardZ);
-  board.rotation.x = 0.08;
-  board.receiveShadow = true;
-  board.castShadow = true;
-  venueRoot.add(board);
-
-  const presets: Array<{ key: PresetKey; x: number }> = [
+  const pedalLayout: ReadonlyArray<{ key: PresetKey; x: number }> = [
     { key: 'clean', x: -0.78 },
     { key: 'acoustic', x: -0.39 },
     { key: 'crunch', x: 0 },
     { key: 'metal', x: 0.39 },
     { key: 'lead', x: 0.78 },
   ];
+  const pedalPads: ArenaPedalPad[] = [];
+  const ledGeometry = new THREE.SphereGeometry(0.011, 8, 6);
+  const pedalTint = new THREE.Color();
+  const PEDAL_H = 0.046;
+  const pedalTop = BOARD_THICKNESS + PEDAL_H;
+  for (const item of pedalLayout) {
+    const presetColor = new THREE.Color(AMP_PRESETS[item.key].color);
+    pedalTint.copy(presetColor).multiplyScalar(0.55);
+    kit.box(pedalMat, 0.2, PEDAL_H, 0.3, item.x, BOARD_THICKNESS + PEDAL_H / 2, 0.22, undefined, board, pedalTint.getHex());
+    // Footswitch on the player side, knobs on the far side
+    kit.cylinder(chromeMat, 0.02, 0.02, item.x, pedalTop + 0.01, 0.12, undefined, board);
+    for (const kx of [-0.055, 0, 0.055]) {
+      kit.cylinder(rubberMat, 0.017, 0.018, item.x + kx, pedalTop + 0.009, 0.32, undefined, board);
+    }
+    // Patch lead hopping to the next pedal
+    if (item.x < 0.7) kit.box(rubberMat, 0.19, 0.012, 0.012, item.x + 0.195, BOARD_THICKNESS + 0.012, 0.3, undefined, board);
 
-  const pedalPads: Array<{ preset: PresetKey; x: number; z: number; led: THREE.Mesh }> = [];
-  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.9, roughness: 0.18 });
-
-  for (const item of presets) {
-    const p = AMP_PRESETS[item.key];
-    const col = new THREE.Color(p.color);
-    const chassis = new THREE.Mesh(
-      new THREE.BoxGeometry(0.24, 0.048, 0.28),
-      new THREE.MeshStandardMaterial({ color: 0x1e2024, metalness: 0.65, roughness: 0.38 })
-    );
-    chassis.position.set(item.x, stageY + 0.055, boardZ);
-    chassis.castShadow = true;
-    const footswitch = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.022, 12), chromeMat);
-    footswitch.position.set(item.x, stageY + 0.088, boardZ + 0.07);
     const led = new THREE.Mesh(
-      new THREE.SphereGeometry(0.012, 8, 8),
-      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.8 })
+      ledGeometry,
+      kit.material(new THREE.MeshStandardMaterial({ color: presetColor, emissive: presetColor, emissiveIntensity: 1.8 }))
     );
-    led.position.set(item.x, stageY + 0.084, boardZ - 0.04);
-    venueRoot.add(chassis, footswitch, led);
-    pedalPads.push({ preset: item.key, x: item.x, z: boardZ, led });
+    led.position.set(item.x, pedalTop + 0.004, 0.235);
+    boardGroup.add(led);
+    pedalPads.push({ preset: item.key, x: item.x, z: BOARD_Z, led });
   }
 
+  kit.flush();
+
   return {
-    spotLights,
     pedalPads,
-    backgroundHex: venueId === 'festival' ? 0x0a101b : venueId === 'club' ? 0x0b0807 : 0x090807,
-    fogDensity: venueId === 'festival' ? 0.0085 : venueId === 'club' ? 0.021 : 0.016,
+    backgroundHex: isFestival ? 0x070a14 : isClub ? 0x090605 : 0x07070a,
+    fogDensity: isFestival ? 0.0075 : isClub ? 0.02 : 0.014,
+    environmentIntensity: isFestival ? 0.34 : isClub ? 0.3 : 0.28,
+    update(elapsed: number, beatPulse: number, hype: number): void {
+      farCrowdUniforms.uCrowdTime.value = elapsed;
+      farCrowdUniforms.uCrowdBounce.value = 0.01 + hype * 0.05 + beatPulse * 0.03;
+      if (ledWallUniforms) {
+        ledWallUniforms.uTime.value = elapsed;
+        ledWallUniforms.uBeat.value = beatPulse;
+      }
+    },
+    dispose(): void {
+      kit.dispose();
+      ledGeometry.dispose();
+    },
   };
 }

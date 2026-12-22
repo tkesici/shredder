@@ -2,7 +2,6 @@ import * as THREE from 'three';
 
 const tmpP0 = new THREE.Vector3();
 const tmpP1 = new THREE.Vector3();
-const tmpP2 = new THREE.Vector3();
 const tmpDir = new THREE.Vector3();
 const tmpBend = new THREE.Vector3();
 const tmpElbow = new THREE.Vector3();
@@ -87,9 +86,135 @@ export function alignBoneBasisYZ(
   bone.updateMatrixWorld(true);
 }
 
+const tmpLocalBasis = new THREE.Matrix4();
+const tmpLocalQ = new THREE.Quaternion();
+const tmpAxisA = new THREE.Vector3();
+const tmpAxisB = new THREE.Vector3();
+const tmpAxisC = new THREE.Vector3();
+
+function setOrthonormalBasis(out: THREE.Matrix4, primary: THREE.Vector3, secondary: THREE.Vector3): void {
+  tmpAxisA.copy(primary).normalize();
+  tmpAxisB.copy(secondary).addScaledVector(tmpAxisA, -secondary.dot(tmpAxisA));
+  if (tmpAxisB.lengthSq() < 1e-10) {
+    // Secondary is parallel to primary: any perpendicular will do, pick the one furthest from primary.
+    tmpAxisB.set(Math.abs(tmpAxisA.x) < 0.9 ? 1 : 0, Math.abs(tmpAxisA.x) < 0.9 ? 0 : 1, 0);
+    tmpAxisB.addScaledVector(tmpAxisA, -tmpAxisB.dot(tmpAxisA));
+  }
+  tmpAxisB.normalize();
+  tmpAxisC.crossVectors(tmpAxisA, tmpAxisB);
+  out.makeBasis(tmpAxisA, tmpAxisB, tmpAxisC);
+}
+
 /**
- * Analytical 2-bone limb IK solver placing handBone directly at targetWorldPos
- * while bending the elbow naturally along poleDirWorld.
+ * World rotation that takes a bone's local `localPrimary` axis onto `worldPrimary` and its local
+ * `localSecondary` axis as close to `worldSecondary` as that allows.
+ */
+export function computeAxesRotation(
+  localPrimary: THREE.Vector3,
+  localSecondary: THREE.Vector3,
+  worldPrimary: THREE.Vector3,
+  worldSecondary: THREE.Vector3,
+  out: THREE.Quaternion
+): THREE.Quaternion {
+  setOrthonormalBasis(tmpLocalBasis, localPrimary, localSecondary);
+  tmpLocalQ.setFromRotationMatrix(tmpLocalBasis).invert();
+  setOrthonormalBasis(tmpLocalBasis, worldPrimary, worldSecondary);
+  return out.setFromRotationMatrix(tmpLocalBasis).multiply(tmpLocalQ);
+}
+
+/**
+ * Fully orients a bone from two of its local axes. Unlike alignBoneBasisYZ this makes no assumption
+ * about which local axes a rig uses for its length and palm directions.
+ */
+export function orientBoneAxes(
+  bone: THREE.Object3D,
+  localPrimary: THREE.Vector3,
+  localSecondary: THREE.Vector3,
+  worldPrimary: THREE.Vector3,
+  worldSecondary: THREE.Vector3
+): void {
+  if (!bone.parent) return;
+  computeAxesRotation(localPrimary, localSecondary, worldPrimary, worldSecondary, tmpQDelta);
+  bone.parent.getWorldQuaternion(tmpPWQ);
+  bone.quaternion.copy(tmpPWQ.invert().multiply(tmpQDelta));
+}
+
+/** Rotates a bone by the shortest arc that brings its local `localAxis` onto `worldDir`. */
+export function aimBoneAxis(bone: THREE.Object3D, localAxis: THREE.Vector3, worldDir: THREE.Vector3): void {
+  if (!bone.parent) return;
+  tmpDir.copy(worldDir);
+  if (tmpDir.lengthSq() < 1e-12) return;
+  tmpDir.normalize();
+
+  bone.getWorldQuaternion(tmpWQ);
+  tmpCurDir.copy(localAxis).applyQuaternion(tmpWQ).normalize();
+  tmpQDelta.setFromUnitVectors(tmpCurDir, tmpDir).multiply(tmpWQ);
+
+  bone.parent.getWorldQuaternion(tmpPWQ);
+  bone.quaternion.copy(tmpPWQ.invert().multiply(tmpQDelta));
+}
+
+/** Fraction of the fully stretched limb length beyond which the reach is eased out instead of followed. */
+const SOFT_REACH_START = 0.94;
+/** A limb is never driven fully straight, which would make the bend direction flip from frame to frame. */
+const MAX_REACH = 0.998;
+
+/**
+ * Pure geometry of a two-bone limb: where the middle joint and the end land for a limb rooted at
+ * `rootPos` with segment lengths `l1`, `l2` reaching for `target` and bending toward `pole`.
+ * Targets beyond reach are approached asymptotically (the limb never snaps straight) and targets too
+ * close are clamped to the fully folded limb. If `pole` is parallel to the limb, `fallbackBend` is used.
+ */
+export function computeTwoBoneJoints(
+  rootPos: THREE.Vector3,
+  l1: number,
+  l2: number,
+  target: THREE.Vector3,
+  pole: THREE.Vector3,
+  fallbackBend: THREE.Vector3,
+  outMid: THREE.Vector3,
+  outEnd: THREE.Vector3
+): void {
+  const full = l1 + l2;
+  const softStart = full * SOFT_REACH_START;
+  const softRange = full * (MAX_REACH - SOFT_REACH_START);
+
+  tmpDir.copy(target).sub(rootPos);
+  let d = tmpDir.length();
+  if (!Number.isFinite(d) || d < 1e-6) {
+    // No usable direction (target on the root joint, or not a finite point): keep the limb where it points.
+    tmpDir.copy(fallbackBend);
+    d = Math.min(Number.isFinite(d) ? d : softStart, softStart);
+  }
+  tmpDir.normalize();
+  if (d > softStart) {
+    d = softStart + softRange * (1 - Math.exp(-(d - softStart) / softRange));
+  }
+  d = Math.max(d, Math.abs(l1 - l2) + full * 0.02);
+
+  const cosA = THREE.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
+  const sinA = Math.sqrt(1 - cosA * cosA);
+
+  tmpBend.copy(pole).addScaledVector(tmpDir, -pole.dot(tmpDir));
+  // Written as negated >= so that a NaN pole also takes the fallback.
+  if (!(tmpBend.lengthSq() >= 1e-6)) {
+    tmpBend.copy(fallbackBend).addScaledVector(tmpDir, -fallbackBend.dot(tmpDir));
+    if (!(tmpBend.lengthSq() >= 1e-8)) tmpBend.set(0, -1, 0).addScaledVector(tmpDir, tmpDir.y);
+  }
+  tmpBend.normalize();
+
+  outMid.copy(rootPos).addScaledVector(tmpDir, l1 * cosA).addScaledVector(tmpBend, l1 * sinA);
+  outEnd.copy(rootPos).addScaledVector(tmpDir, d);
+}
+
+const tmpRoot = new THREE.Vector3();
+const tmpEnd = new THREE.Vector3();
+const tmpFallback = new THREE.Vector3();
+
+/**
+ * Analytic two-bone limb solver: puts `handBone` on `targetWorldPos` with the middle joint bent toward
+ * `poleDirWorld`. Out-of-reach targets and degenerate poles are handled as in computeTwoBoneJoints, with
+ * the limb's current bend direction as the fallback so the middle joint cannot flip.
  */
 export function solveTwoBoneArmIK(
   upperBone: THREE.Object3D | undefined,
@@ -100,185 +225,271 @@ export function solveTwoBoneArmIK(
 ): void {
   if (!upperBone || !foreBone || !handBone) return;
 
-  upperBone.updateMatrixWorld(true);
-  upperBone.getWorldPosition(tmpP0);
-  foreBone.getWorldPosition(tmpP1);
-  handBone.getWorldPosition(tmpP2);
+  upperBone.getWorldPosition(tmpRoot);
+  foreBone.getWorldPosition(tmpElbow);
+  handBone.getWorldPosition(tmpEnd);
 
-  const l1 = tmpP0.distanceTo(tmpP1);
-  const l2 = tmpP1.distanceTo(tmpP2);
-  if (l1 < 0.01 || l2 < 0.01) return;
+  const l1 = tmpRoot.distanceTo(tmpElbow);
+  const l2 = tmpElbow.distanceTo(tmpEnd);
+  if (!(l1 > 1e-4) || !(l2 > 1e-4)) return;
 
-  tmpDir.copy(targetWorldPos).sub(tmpP0);
-  const dMax = (l1 + l2) * 0.992;
-  const dMin = Math.abs(l1 - l2) + 0.025;
-  const d = THREE.MathUtils.clamp(tmpDir.length(), dMin, dMax);
-  tmpDir.normalize();
+  tmpFallback.copy(tmpElbow).sub(tmpRoot);
+  computeTwoBoneJoints(tmpRoot, l1, l2, targetWorldPos, poleDirWorld, tmpFallback, tmpElbow, tmpEnd);
 
-  const cosA = THREE.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
-  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
-
-  tmpBend.copy(poleDirWorld).addScaledVector(tmpDir, -poleDirWorld.dot(tmpDir));
-  if (tmpBend.lengthSq() < 1e-5) tmpBend.set(0, -1, 0);
-  tmpBend.normalize();
-
-  tmpElbow.copy(tmpP0).addScaledVector(tmpDir, l1 * cosA).addScaledVector(tmpBend, l1 * sinA);
-
-  tmpAim.copy(tmpElbow).sub(tmpP0);
+  tmpAim.copy(tmpElbow).sub(tmpRoot);
   aimBoneWorldDirection(upperBone, foreBone, tmpAim);
-  foreBone.getWorldPosition(tmpP1);
-  tmpAim.copy(targetWorldPos).sub(tmpP1);
+  foreBone.getWorldPosition(tmpElbow);
+  tmpAim.copy(tmpEnd).sub(tmpElbow);
   aimBoneWorldDirection(foreBone, handBone, tmpAim);
 }
 
-export interface FingerChordProfile {
-  curls: [number, number, number, number];
-  splays: [number, number, number, number];
+export type BodySide = 'Left' | 'Right';
+
+/** Three phalanges of one digit, measured once from the rig so no pose code depends on its bone axes. */
+export interface DigitChain {
+  readonly joints: readonly [THREE.Object3D, THREE.Object3D, THREE.Object3D];
+  /** Bind-pose local rotations, restored before every solve because animation clips may key them. */
+  readonly rest: readonly [THREE.Quaternion, THREE.Quaternion, THREE.Quaternion];
+  /** Unit direction toward the next joint, in each joint's own local space. */
+  readonly axes: readonly [THREE.Vector3, THREE.Vector3, THREE.Vector3];
+  /** Segment lengths in model units (metres at model scale 1). */
+  readonly lengths: readonly [number, number, number];
 }
 
-const CHORD_FINGER_PROFILES: readonly FingerChordProfile[] = [
-  { curls: [0.76, 0.82, 0.78, 0.58], splays: [0.03, 0.01, -0.02, -0.05] }, // E / Em
-  { curls: [0.72, 0.78, 0.84, 0.62], splays: [0.04, 0.01, -0.03, -0.05] }, // C
-  { curls: [0.78, 0.84, 0.74, 0.76], splays: [0.04, 0.01, -0.02, -0.05] }, // G
-  { curls: [0.76, 0.74, 0.82, 0.56], splays: [0.03, -0.01, -0.02, -0.04] }, // D / Dm
-  { curls: [0.82, 0.72, 0.78, 0.76], splays: [0.03, 0.0, -0.02, -0.05] }, // Power / Barre
-];
+/** One arm with the local axes of its forearm and hand measured from the rig's bind pose. */
+export interface ArmRig {
+  readonly side: BodySide;
+  readonly upper: THREE.Object3D;
+  readonly fore: THREE.Object3D;
+  readonly hand: THREE.Object3D;
+  /** Forearm-local unit direction elbow -> wrist. */
+  readonly foreAxis: THREE.Vector3;
+  /** Forearm-local direction the palm faces in the bind pose. */
+  readonly forePalmAxis: THREE.Vector3;
+  /** Hand-local unit direction wrist -> middle knuckle. */
+  readonly handFingerAxis: THREE.Vector3;
+  /** Hand-local unit palm normal (pointing out of the palm). */
+  readonly handPalmAxis: THREE.Vector3;
+  /** Hand-local unit direction from the little-finger side toward the thumb side. */
+  readonly handThumbSideAxis: THREE.Vector3;
+  /** Forearm radius including clothing, near the elbow and near the wrist, in model units. */
+  readonly foreRadiusElbow: number;
+  readonly foreRadiusWrist: number;
+  /** Index, middle, ring, little. */
+  readonly fingers: readonly DigitChain[];
+  readonly thumb: DigitChain;
+}
 
-const FINGERS = ['Index', 'Middle', 'Ring', 'Pinky'] as const;
+const DIGIT_NAMES = ['Index', 'Middle', 'Ring', 'Pinky'] as const;
+/** Distal phalanx length relative to the middle one, for rigs that have no fingertip end joint. */
+const DISTAL_TO_MIDDLE_RATIO = 0.82;
 
-export function resetFingerRotations(model: THREE.Object3D): void {
+function findBone(model: THREE.Object3D, name: string): THREE.Object3D | undefined {
+  return model.getObjectByName(name);
+}
+
+function createDigitChain(model: THREE.Object3D, prefix: string): DigitChain | null {
+  const j1 = findBone(model, `${prefix}1`);
+  const j2 = findBone(model, `${prefix}2`);
+  const j3 = findBone(model, `${prefix}3`);
+  if (!j1 || !j2 || !j3) return null;
+  const tip = findBone(model, `${prefix}4`);
+
+  const l1 = j2.position.length();
+  const l2 = j3.position.length();
+  const axis1 = j2.position.clone().normalize();
+  const axis2 = j3.position.clone().normalize();
+  const axis3 = tip && tip.position.lengthSq() > 1e-8 ? tip.position.clone().normalize() : axis2.clone();
+  const l3 = tip && tip.position.lengthSq() > 1e-8 ? tip.position.length() : l2 * DISTAL_TO_MIDDLE_RATIO;
+
+  return {
+    joints: [j1, j2, j3],
+    rest: [j1.quaternion.clone(), j2.quaternion.clone(), j3.quaternion.clone()],
+    axes: [axis1, axis2, axis3],
+    lengths: [l1, l2, l3],
+  };
+}
+
+/** Vertices further than this from a limb's axis belong to some other body part. */
+const LIMB_SEARCH_RADIUS = 0.1;
+const DEFAULT_LIMB_RADII: readonly [number, number] = [0.045, 0.035];
+
+/**
+ * Largest distance of the skinned surface from the segment `bone` -> `childBone`, separately for the
+ * half nearer `bone` and the half nearer `childBone`. Expects the bind pose, where the limb is clear
+ * of the rest of the body.
+ */
+function measureLimbRadii(model: THREE.Object3D, bone: THREE.Object3D, childBone: THREE.Object3D): [number, number] {
+  model.updateMatrixWorld(true);
+  const start = bone.getWorldPosition(new THREE.Vector3());
+  const axis = childBone.getWorldPosition(new THREE.Vector3()).sub(start);
+  const length = axis.length();
+  if (length < 1e-4) return [DEFAULT_LIMB_RADII[0], DEFAULT_LIMB_RADII[1]];
+  axis.divideScalar(length);
+
+  const radii: [number, number] = [0, 0];
+  const vertex = new THREE.Vector3();
   model.traverse((obj) => {
-    if (/(Index|Middle|Ring|Pinky|Thumb)(1|2|3)$/.test(obj.name)) {
-      obj.rotation.set(0, 0, 0);
+    const mesh = obj as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || !mesh.skeleton.bones.includes(bone as THREE.Bone)) return;
+    const positions = mesh.geometry.attributes.position;
+    const stride = positions.count > 9000 ? 2 : 1;
+    for (let i = 0; i < positions.count; i += stride) {
+      mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld).sub(start);
+      const along = vertex.dot(axis) / length;
+      if (along < 0.08 || along > 0.92) continue;
+      const radial = Math.sqrt(Math.max(0, vertex.lengthSq() - (along * length) ** 2));
+      if (radial > LIMB_SEARCH_RADIUS) continue;
+      const half = along < 0.5 ? 0 : 1;
+      if (radial > radii[half]) radii[half] = radial;
     }
   });
+  return [radii[0] || DEFAULT_LIMB_RADII[0], radii[1] || DEFAULT_LIMB_RADII[1]];
 }
 
-const tmpThumbTarget = new THREE.Vector3();
-const tmpBoneWorld = new THREE.Vector3();
-
 /**
- * Node-verified Left Fretting Grip:
- * Curls Index..Pinky distal tips onto the fretboard string plane while aiming
- * Thumb1->Thumb2->Thumb3 behind the back of the neck.
+ * Measures one arm of a humanoid rig (Mixamo bone names). Must be called while the model is in its bind
+ * pose, i.e. before an AnimationMixer has written to it. Returns null if the rig lacks arm or digit bones.
  */
-export function applyLeftFretHandPose(
-  model: THREE.Object3D,
-  shapeIndex: number,
-  pressStrength: number,
-  guitarWorldMatrix: THREE.Matrix4,
-  neckBackLocalPos: THREE.Vector3
-): void {
-  const prof = CHORD_FINGER_PROFILES[Math.abs(shapeIndex) % CHORD_FINGER_PROFILES.length];
+export function createArmRig(model: THREE.Object3D, side: BodySide): ArmRig | null {
+  const upper = findBone(model, `${side}Arm`);
+  const fore = findBone(model, `${side}ForeArm`);
+  const hand = findBone(model, `${side}Hand`);
+  if (!upper || !fore || !hand) return null;
 
-  for (let f = 0; f < FINGERS.length; f++) {
-    const fg = FINGERS[f];
-    const curl = prof.curls[f] * (0.9 + 0.1 * pressStrength);
-    const j1 = model.getObjectByName(`LeftHand${fg}1`);
-    const j2 = model.getObjectByName(`LeftHand${fg}2`);
-    const j3 = model.getObjectByName(`LeftHand${fg}3`);
-
-    if (j1) {
-      j1.rotation.x = curl * 0.92;
-      j1.rotation.z = prof.splays[f];
-    }
-    if (j2) j2.rotation.x = curl * 1.15;
-    if (j3) j3.rotation.x = curl * 0.66;
+  const fingers: DigitChain[] = [];
+  for (const name of DIGIT_NAMES) {
+    const chain = createDigitChain(model, `${side}Hand${name}`);
+    if (!chain) return null;
+    fingers.push(chain);
   }
+  const thumb = createDigitChain(model, `${side}HandThumb`);
+  if (!thumb) return null;
 
-  // Aim thumb cleanly onto back center of the guitar neck
-  const t1 = model.getObjectByName('LeftHandThumb1');
-  const t2 = model.getObjectByName('LeftHandThumb2');
-  const t3 = model.getObjectByName('LeftHandThumb3');
-  if (t1 && t2 && t3) {
-    tmpThumbTarget.copy(neckBackLocalPos).applyMatrix4(guitarWorldMatrix);
-    t1.getWorldPosition(tmpBoneWorld);
-    tmpAim.copy(tmpThumbTarget).sub(tmpBoneWorld);
-    aimBoneWorldDirection(t1, t2, tmpAim);
-    t2.getWorldPosition(tmpBoneWorld);
-    tmpAim.copy(tmpThumbTarget).sub(tmpBoneWorld);
-    aimBoneWorldDirection(t2, t3, tmpAim);
-  }
+  const indexKnuckle = fingers[0].joints[0].position;
+  const middleKnuckle = fingers[1].joints[0].position;
+  const littleKnuckle = fingers[3].joints[0].position;
+
+  const handFingerAxis = middleKnuckle.clone().normalize();
+  const handThumbSideAxis = indexKnuckle.clone().sub(littleKnuckle);
+  handThumbSideAxis.addScaledVector(handFingerAxis, -handThumbSideAxis.dot(handFingerAxis)).normalize();
+  // Chirality fixes which face of the hand is the palm once finger and thumb-side directions are known.
+  const handPalmAxis =
+    side === 'Right'
+      ? new THREE.Vector3().crossVectors(handThumbSideAxis, handFingerAxis)
+      : new THREE.Vector3().crossVectors(handFingerAxis, handThumbSideAxis);
+  handPalmAxis.normalize();
+
+  const foreAxis = hand.position.clone().normalize();
+  const forePalmAxis = handPalmAxis.clone().applyQuaternion(hand.quaternion);
+  forePalmAxis.addScaledVector(foreAxis, -forePalmAxis.dot(foreAxis)).normalize();
+
+  const [foreRadiusElbow, foreRadiusWrist] = measureLimbRadii(model, fore, hand);
+
+  return {
+    side,
+    upper,
+    fore,
+    hand,
+    foreRadiusElbow,
+    foreRadiusWrist,
+    foreAxis,
+    forePalmAxis,
+    handFingerAxis,
+    handPalmAxis,
+    handThumbSideAxis,
+    fingers,
+    thumb,
+  };
 }
 
-const tmpIdx2 = new THREE.Vector3();
-const tmpIdx3 = new THREE.Vector3();
-const tmpTh4 = new THREE.Vector3();
-const tmpPinch = new THREE.Vector3();
-const tmpPickX = new THREE.Vector3();
-const tmpPickY = new THREE.Vector3();
-const tmpPickZ = new THREE.Vector3();
-const tmpPickMat = new THREE.Matrix4();
+const tmpJoint0 = new THREE.Vector3();
+const tmpJoint1 = new THREE.Vector3();
+const tmpJoint2 = new THREE.Vector3();
+const tmpDip = new THREE.Vector3();
+const tmpChainDir = new THREE.Vector3();
+const tmpChainBend = new THREE.Vector3();
+const tmpChainAim = new THREE.Vector3();
+
+function restoreDigit(chain: DigitChain): void {
+  chain.joints[0].quaternion.copy(chain.rest[0]);
+  chain.joints[1].quaternion.copy(chain.rest[1]);
+  chain.joints[2].quaternion.copy(chain.rest[2]);
+}
 
 /**
- * Node-verified Right Picking Grip:
- * Curls Index and Thumb into a physically touching (<4mm) plectrum pinch and
- * locks the 3D pick directly at the pinch midpoint oriented toward the strings.
+ * Places the tip of a finger or thumb on `tipTarget` with its last phalanx pointing along `tipDir`
+ * (unit, world space) and the middle joint bulging toward `pole`. `scale` is the world scale of the
+ * model the chain belongs to. If the target is out of reach the digit stretches toward it instead.
  */
-export function applyRightPickPinchPose(
-  model: THREE.Object3D,
-  pickObj: THREE.Object3D | undefined,
-  strumEnergy: number,
-  guitarWorldQuat: THREE.Quaternion
+export function solveDigitChain(
+  chain: DigitChain,
+  tipTarget: THREE.Vector3,
+  tipDir: THREE.Vector3,
+  pole: THREE.Vector3,
+  scale = 1
 ): void {
-  const openBoost = strumEnergy * 0.06;
+  restoreDigit(chain);
+  const [j1, j2, j3] = chain.joints;
+  const l1 = chain.lengths[0] * scale;
+  const l2 = chain.lengths[1] * scale;
+  const l3 = chain.lengths[2] * scale;
 
-  const i1 = model.getObjectByName('RightHandIndex1');
-  const i2 = model.getObjectByName('RightHandIndex2');
-  const i3 = model.getObjectByName('RightHandIndex3');
-  if (i1) i1.rotation.set(0.65 - openBoost, 0, -0.05);
-  if (i2) i2.rotation.set(0.95, 0, 0);
-  if (i3) i3.rotation.set(0.55, 0, 0);
+  j1.getWorldPosition(tmpJoint0);
+  tmpDip.copy(tipTarget).addScaledVector(tipDir, -l3);
 
-  const midCurls = [0.88, 0.94, 0.98] as const;
-  for (let i = 1; i < FINGERS.length; i++) {
-    const fg = FINGERS[i];
-    const base = midCurls[i - 1] - openBoost;
-    const j1 = model.getObjectByName(`RightHand${fg}1`);
-    const j2 = model.getObjectByName(`RightHand${fg}2`);
-    const j3 = model.getObjectByName(`RightHand${fg}3`);
-    if (j1) j1.rotation.set(base * 0.72, 0, 0);
-    if (j2) j2.rotation.set(base * 0.85, 0, 0);
-    if (j3) j3.rotation.set(base * 0.52, 0, 0);
-  }
+  tmpChainDir.copy(tmpDip).sub(tmpJoint0);
+  const rawDist = tmpChainDir.length();
+  if (rawDist < 1e-6) tmpChainDir.copy(pole);
+  tmpChainDir.normalize();
+  const d = THREE.MathUtils.clamp(rawDist, Math.abs(l1 - l2) + 1e-4, (l1 + l2) * 0.999);
 
-  const th1 = model.getObjectByName('RightHandThumb1');
-  const th2 = model.getObjectByName('RightHandThumb2');
-  const thTip = model.getObjectByName('RightHandThumb4') ?? model.getObjectByName('RightHandThumb3');
-  if (!i2 || !i3 || !th1 || !th2 || !thTip) return;
+  const cosA = THREE.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
+  const sinA = Math.sqrt(1 - cosA * cosA);
+  tmpChainBend.copy(pole).addScaledVector(tmpChainDir, -pole.dot(tmpChainDir));
+  if (tmpChainBend.lengthSq() < 1e-10) tmpChainBend.copy(tipDir).negate();
+  tmpChainBend.normalize();
 
-  model.updateMatrixWorld(true);
-  i2.getWorldPosition(tmpIdx2);
-  i3.getWorldPosition(tmpIdx3);
-  tmpPinch.copy(tmpIdx2).lerp(tmpIdx3, 0.5);
+  tmpChainAim.copy(tmpChainDir).multiplyScalar(cosA).addScaledVector(tmpChainBend, sinA);
+  aimBoneAxis(j1, chain.axes[0], tmpChainAim);
 
-  th1.getWorldPosition(tmpBoneWorld);
-  tmpAim.copy(tmpPinch).sub(tmpBoneWorld);
-  aimBoneWorldDirection(th1, th2, tmpAim);
-  th2.getWorldPosition(tmpBoneWorld);
-  tmpAim.copy(tmpPinch).sub(tmpBoneWorld);
-  aimBoneWorldDirection(th2, thTip, tmpAim);
+  j2.getWorldPosition(tmpJoint1);
+  tmpChainAim.copy(tmpDip).sub(tmpJoint1);
+  aimBoneAxis(j2, chain.axes[1], tmpChainAim);
 
-  if (pickObj && pickObj.parent) {
-    model.updateMatrixWorld(true);
-    i2.getWorldPosition(tmpIdx2);
-    i3.getWorldPosition(tmpIdx3);
-    thTip.getWorldPosition(tmpTh4);
-    tmpPinch.copy(tmpIdx2).lerp(tmpIdx3, 0.5).lerp(tmpTh4, 0.45);
+  j3.getWorldPosition(tmpJoint2);
+  tmpChainAim.copy(tipTarget).sub(tmpJoint2);
+  aimBoneAxis(j3, chain.axes[2], tmpChainAim);
+}
 
-    // Orient pick flat face clamped between thumb & index with pointed tip aimed down (-Z_G) onto strings
-    tmpPickY.set(0.1, 0.15, 0.98).normalize().applyQuaternion(guitarWorldQuat); // base toward thumb top (+Z_G)
-    tmpPickZ.set(0.85, -0.45, -0.15).normalize().applyQuaternion(guitarWorldQuat); // flat face normal between fingers
-    tmpPickX.crossVectors(tmpPickY, tmpPickZ).normalize();
-    tmpPickZ.crossVectors(tmpPickX, tmpPickY).normalize();
-    tmpPickMat.makeBasis(tmpPickX, tmpPickY, tmpPickZ);
+/**
+ * Curls a digit in the plane spanned by `forward` and `inward` (unit, world space). The angles are the
+ * absolute inclination of each phalanx from `forward` toward `inward`, in radians.
+ */
+export function curlDigit(
+  chain: DigitChain,
+  forward: THREE.Vector3,
+  inward: THREE.Vector3,
+  angle1: number,
+  angle2: number,
+  angle3: number
+): void {
+  restoreDigit(chain);
+  tmpChainAim.copy(forward).multiplyScalar(Math.cos(angle1)).addScaledVector(inward, Math.sin(angle1));
+  aimBoneAxis(chain.joints[0], chain.axes[0], tmpChainAim);
+  tmpChainAim.copy(forward).multiplyScalar(Math.cos(angle2)).addScaledVector(inward, Math.sin(angle2));
+  aimBoneAxis(chain.joints[1], chain.axes[1], tmpChainAim);
+  tmpChainAim.copy(forward).multiplyScalar(Math.cos(angle3)).addScaledVector(inward, Math.sin(angle3));
+  aimBoneAxis(chain.joints[2], chain.axes[2], tmpChainAim);
+}
 
-    pickObj.parent.updateMatrixWorld(true);
-    tmpAim.copy(tmpPinch);
-    pickObj.parent.worldToLocal(tmpAim);
-    pickObj.position.copy(tmpAim);
+const tmpTipQ = new THREE.Quaternion();
 
-    pickObj.parent.getWorldQuaternion(tmpPWQ);
-    pickObj.quaternion.copy(tmpPWQ.invert().multiply(tmpQDelta.setFromRotationMatrix(tmpPickMat)));
-  }
+/** World position of a digit's tip (end of the last phalanx). */
+export function getDigitTipWorld(chain: DigitChain, scale: number, out: THREE.Vector3): THREE.Vector3 {
+  const last = chain.joints[2];
+  last.getWorldQuaternion(tmpTipQ);
+  out.copy(chain.axes[2]).applyQuaternion(tmpTipQ).multiplyScalar(chain.lengths[2] * scale);
+  last.getWorldPosition(tmpJoint2);
+  return out.add(tmpJoint2);
 }

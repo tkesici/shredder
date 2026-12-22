@@ -1,0 +1,885 @@
+import * as THREE from 'three';
+import type { GuitarGeometrySpec, GuitarId } from './AssetLoader';
+
+/**
+ * Per-model knowledge about the seven guitar GLBs, expressed in normalised guitar space
+ * (metres; headstock +X, low-E side +Y, strings side +Z, bounding box centred on the origin).
+ *
+ * The models are fixed assets and normalisation is deterministic, so landmark X positions that
+ * cannot be derived robustly from vertices (nut, saddle, fretboard end) are tabulated here.
+ * Everything that depends on the surface itself (heights, widths, strap pins) is measured.
+ */
+interface GuitarProfile {
+  /** Fretboard-side face of the nut. */
+  nutX: number;
+  /** String break point on the bridge saddle. */
+  saddleX: number;
+  /** Body-side end of the fretboard. */
+  fretboardEndX: number;
+  /** Picking position: between the pickups, or the sound-hole centre. */
+  pickupX: number;
+  stringCount: 4 | 6 | 12;
+  fretCount: number;
+  /** Approximate XY of the upper strap button and the outward direction it is snapped along. */
+  upperPin: PinSeed;
+  tailPin: PinSeed;
+  /** Hand-modelled low-poly mesh: long faces leave most slices without a vertex of the neck surface. */
+  lowPoly?: boolean;
+  /** Strings/frets already modelled in the GLB: heights measured once, nothing is generated. */
+  scanStrings?: { fretboardZNut: number; fretboardZ12: number; stringZNut: number; stringZBridge: number; spanNut: number; spanBridge: number };
+  /** Models without usable strings/frets get a procedural fretboard, frets, nut and strings. */
+  detail?: DetailStyle;
+  material: MaterialTuning;
+}
+
+interface PinSeed {
+  x: number;
+  y: number;
+  /** Outward direction in the XY plane (normalised at load). */
+  nx: number;
+  ny: number;
+  /** The model has no strap button here: use the rim at mid body depth instead of the outermost vertex's Z. */
+  bareRim?: boolean;
+}
+
+interface DetailStyle {
+  board: number;
+  inlays: boolean;
+  /** Fretboard cross-section crown height (0 = flat classical board). */
+  crown: number;
+  strings: 'electric' | 'bronze' | 'nylon';
+  /** Outer-string spacing at the saddle. */
+  spanBridge: number;
+  /** Where each string ends on the headstock, low-E (+Y) first; Z is snapped to the tuner post. */
+  headAnchors: ReadonlyArray<readonly [number, number]>;
+  /** Electric bridges get chrome saddles, acoustic ones a bone saddle. */
+  metalSaddle: boolean;
+}
+
+interface MaterialTuning {
+  envMapIntensity: number;
+  /** Scales the baked normal map; generated meshes carry noisy maps that read as dents under stage lights. */
+  normalScale: number;
+  /** Lower bound on scalar roughness for materials that have no roughness map. */
+  minRoughness: number;
+}
+
+const ROSEWOOD = 0x4d2f22;
+const EBONY = 0x211b18;
+
+const threePerSide = (xs: readonly [number, number, number], yTop: number, yBottom: number): Array<[number, number]> => [
+  [xs[0], yTop],
+  [xs[1], yTop],
+  [xs[2], yTop],
+  [xs[2], yBottom],
+  [xs[1], yBottom],
+  [xs[0], yBottom],
+];
+
+/** Six strings per side on the 12-string, inner strings running to the farther posts. */
+const sixPerSide = (x0: number, x1: number, yTop: number, yBottom: number): Array<[number, number]> => {
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < 6; i++) out.push([THREE.MathUtils.lerp(x0, x1, i / 5), yTop]);
+  for (let i = 5; i >= 0; i--) out.push([THREE.MathUtils.lerp(x0, x1, i / 5), yBottom]);
+  return out;
+};
+
+const inLine = (x0: number, y0: number, x1: number, y1: number, n: number): Array<[number, number]> =>
+  Array.from({ length: n }, (_, i) => [THREE.MathUtils.lerp(x0, x1, i / (n - 1)), THREE.MathUtils.lerp(y0, y1, i / (n - 1))]);
+
+const GENERATED_MESH: MaterialTuning = { envMapIntensity: 0.9, normalScale: 0.55, minRoughness: 0.3 };
+
+const PROFILES: Record<GuitarId, GuitarProfile> = {
+  strat: {
+    nutX: 0.33,
+    saddleX: -0.345,
+    fretboardEndX: -0.16,
+    pickupX: -0.245,
+    stringCount: 6,
+    fretCount: 21,
+    upperPin: { x: 0.0, y: 0.125, nx: 0.75, ny: 0.66 },
+    tailPin: { x: -0.5, y: 0, nx: -1, ny: 0 },
+    detail: {
+      board: ROSEWOOD,
+      inlays: true,
+      crown: 0.0007,
+      strings: 'electric',
+      spanBridge: 0.052,
+      // The scan only has five tuner posts, so the two plain treble strings share the last one.
+      headAnchors: [...inLine(0.364, 0.025, 0.46, -0.013, 5), [0.46, -0.013]],
+      metalSaddle: true,
+    },
+    material: GENERATED_MESH,
+  },
+  sunburst: {
+    nutX: 0.32,
+    saddleX: -0.318,
+    fretboardEndX: -0.14,
+    pickupX: -0.215,
+    stringCount: 6,
+    fretCount: 22,
+    lowPoly: true,
+    upperPin: { x: -0.058, y: 0.06, nx: 0.6, ny: 0.8 },
+    tailPin: { x: -0.5, y: 0, nx: -1, ny: 0 },
+    scanStrings: { fretboardZNut: 0.0111, fretboardZ12: 0.031, stringZNut: 0.0129, stringZBridge: 0.0525, spanNut: 0.036, spanBridge: 0.051 },
+    material: { envMapIntensity: 1.0, normalScale: 1, minRoughness: 0.22 },
+  },
+  ibanez: {
+    nutX: 0.293,
+    saddleX: -0.345,
+    fretboardEndX: -0.2,
+    pickupX: -0.265,
+    stringCount: 6,
+    fretCount: 24,
+    lowPoly: true,
+    upperPin: { x: -0.04, y: 0.1, nx: 0.8, ny: 0.6 },
+    tailPin: { x: -0.5, y: -0.005, nx: -1, ny: 0 },
+    scanStrings: { fretboardZNut: 0.0223, fretboardZ12: 0.0223, stringZNut: 0.0255, stringZBridge: 0.0265, spanNut: 0.036, spanBridge: 0.053 },
+    material: { envMapIntensity: 0.9, normalScale: 0.6, minRoughness: 0.38 },
+  },
+  acoustic: {
+    nutX: 0.336,
+    saddleX: -0.305,
+    fretboardEndX: -0.108,
+    pickupX: -0.16,
+    stringCount: 6,
+    fretCount: 20,
+    upperPin: { x: -0.012, y: 0.06, nx: 1, ny: 0 },
+    tailPin: { x: -0.5, y: 0, nx: -1, ny: 0 },
+    detail: {
+      board: ROSEWOOD,
+      inlays: true,
+      crown: 0.0005,
+      strings: 'bronze',
+      spanBridge: 0.055,
+      headAnchors: threePerSide([0.378, 0.415, 0.451], 0.022, -0.023),
+      metalSaddle: false,
+    },
+    material: GENERATED_MESH,
+  },
+  '12string': {
+    nutX: 0.32,
+    saddleX: -0.295,
+    fretboardEndX: -0.108,
+    pickupX: -0.155,
+    stringCount: 12,
+    fretCount: 20,
+    upperPin: { x: -0.02, y: 0.075, nx: 1, ny: 0, bareRim: true },
+    tailPin: { x: -0.5, y: 0, nx: -1, ny: 0, bareRim: true },
+    detail: {
+      board: ROSEWOOD,
+      inlays: true,
+      crown: 0.0005,
+      strings: 'bronze',
+      spanBridge: 0.058,
+      headAnchors: sixPerSide(0.366, 0.456, 0.022, -0.026),
+      metalSaddle: false,
+    },
+    material: GENERATED_MESH,
+  },
+  classical: {
+    nutX: 0.336,
+    saddleX: -0.297,
+    fretboardEndX: -0.095,
+    pickupX: -0.14,
+    stringCount: 6,
+    fretCount: 19,
+    upperPin: { x: 0.012, y: 0.065, nx: 1, ny: 0 },
+    tailPin: { x: -0.5, y: 0, nx: -1, ny: 0 },
+    detail: {
+      board: EBONY,
+      inlays: false,
+      crown: 0,
+      strings: 'nylon',
+      spanBridge: 0.058,
+      headAnchors: threePerSide([0.368, 0.404, 0.44], 0.019, -0.022),
+      metalSaddle: false,
+    },
+    material: GENERATED_MESH,
+  },
+  bass: {
+    nutX: 0.352,
+    saddleX: -0.495,
+    fretboardEndX: -0.185,
+    pickupX: -0.38,
+    stringCount: 4,
+    fretCount: 20,
+    upperPin: { x: -0.047, y: 0.103, nx: 0.8, ny: 0.6 },
+    tailPin: { x: -0.56, y: -0.003, nx: -1, ny: 0 },
+    scanStrings: { fretboardZNut: 0.0255, fretboardZ12: 0.0258, stringZNut: 0.027, stringZBridge: 0.0335, spanNut: 0.029, spanBridge: 0.052 },
+    material: GENERATED_MESH,
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// Surface survey: one pass over every vertex, bucketed into thin slices along the neck axis.
+// ---------------------------------------------------------------------------------------------
+
+const BIN = 0.004;
+/** Half-width of the strip under the strings whose highest points the fretboard and strings must clear. */
+const TOP_CORRIDOR = 0.028;
+/** Half-width of the centre strip used to read the back of the neck (its deepest line). */
+const BACK_CORRIDOR = 0.02;
+/** Slices either side of a landmark that are searched, so sparse low-poly rings are still caught. */
+const REACH = 2 * BIN;
+/** Band on the bass side of the body used to read the bare top, clear of pickups, bridge and knobs. */
+const TOP_BAND_MIN = 0.045;
+const TOP_BAND_MAX = 0.09;
+const PIN_WINDOW = 0.03;
+const ANCHOR_WINDOW = 0.007;
+
+interface Survey {
+  minX: number;
+  bins: number;
+  yMin: Float32Array;
+  yMax: Float32Array;
+  zMin: Float32Array;
+  zTopCentre: Float32Array;
+  zBackCentre: Float32Array;
+  zTopBand: Float32Array;
+  upperPin: THREE.Vector3;
+  tailPin: THREE.Vector3;
+  /** Highest scan surface at each headstock string anchor (NaN when nothing is there). */
+  anchorZ: Float32Array;
+}
+
+function surveyGuitar(root: THREE.Object3D, box: THREE.Box3, profile: GuitarProfile): Survey {
+  const minX = box.min.x;
+  const bins = Math.max(1, Math.ceil((box.max.x - minX) / BIN));
+  const channel = (): Float32Array => new Float32Array(bins).fill(NaN);
+  const anchors = profile.detail?.headAnchors ?? [];
+  const survey: Survey = {
+    minX,
+    bins,
+    yMin: channel(),
+    yMax: channel(),
+    zMin: channel(),
+    zTopCentre: channel(),
+    zBackCentre: channel(),
+    zTopBand: channel(),
+    upperPin: new THREE.Vector3(profile.upperPin.x, profile.upperPin.y, 0),
+    tailPin: new THREE.Vector3(profile.tailPin.x, profile.tailPin.y, 0),
+    anchorZ: new Float32Array(anchors.length).fill(NaN),
+  };
+  const { yMin, yMax, zMin, zTopCentre, zBackCentre, zTopBand, anchorZ } = survey;
+  const pins = [
+    { seed: profile.upperPin, best: -Infinity, out: survey.upperPin },
+    { seed: profile.tailPin, best: -Infinity, out: survey.tailPin },
+  ];
+  const headStartX = profile.nutX;
+  const v = new THREE.Vector3();
+
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    const pos = mesh.isMesh ? mesh.geometry.attributes.position : undefined;
+    if (!pos) return;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      const k = Math.min(bins - 1, Math.max(0, Math.floor((v.x - minX) / BIN)));
+      if (!(yMin[k] <= v.y)) yMin[k] = v.y;
+      if (!(yMax[k] >= v.y)) yMax[k] = v.y;
+      if (!(zMin[k] <= v.z)) zMin[k] = v.z;
+      const absY = Math.abs(v.y);
+      if (absY < TOP_CORRIDOR && !(zTopCentre[k] >= v.z)) zTopCentre[k] = v.z;
+      if (absY < BACK_CORRIDOR && !(zBackCentre[k] <= v.z)) zBackCentre[k] = v.z;
+      if (v.y > TOP_BAND_MIN && v.y < TOP_BAND_MAX && !(zTopBand[k] >= v.z)) zTopBand[k] = v.z;
+
+      for (const pin of pins) {
+        const dx = v.x - pin.seed.x;
+        const dy = v.y - pin.seed.y;
+        if (dx * dx + dy * dy > PIN_WINDOW * PIN_WINDOW) continue;
+        const reach = dx * pin.seed.nx + dy * pin.seed.ny;
+        if (reach > pin.best) {
+          pin.best = reach;
+          pin.out.copy(v);
+        }
+      }
+
+      if (v.x > headStartX) {
+        for (let a = 0; a < anchors.length; a++) {
+          const dx = v.x - anchors[a][0];
+          const dy = v.y - anchors[a][1];
+          if (dx * dx + dy * dy < ANCHOR_WINDOW * ANCHOR_WINDOW && !(anchorZ[a] >= v.z)) anchorZ[a] = v.z;
+        }
+      }
+    }
+  });
+
+  // Low-poly models leave slices without vertices; flat faces between vertex rings are linear,
+  // so interpolating across the gaps reproduces the surface exactly.
+  for (const data of [yMin, yMax, zMin, zTopCentre, zBackCentre, zTopBand]) fillGaps(data);
+  return survey;
+}
+
+function fillGaps(data: Float32Array): void {
+  let prev = -1;
+  for (let i = 0; i < data.length; i++) {
+    if (Number.isNaN(data[i])) continue;
+    if (prev < 0) data.fill(data[i], 0, i);
+    else for (let j = prev + 1; j < i; j++) data[j] = THREE.MathUtils.lerp(data[prev], data[i], (j - prev) / (i - prev));
+    prev = i;
+  }
+  if (prev < 0) data.fill(0);
+  else data.fill(data[prev], prev + 1);
+}
+
+function binAt(s: Survey, x: number): number {
+  return Math.min(s.bins - 1, Math.max(0, Math.floor((x - s.minX) / BIN)));
+}
+
+// A slice only holds the vertices that happen to fall in it, so one slice may miss a surface
+// entirely; extremes over a small window are what actually bound the surface.
+function minOver(s: Survey, data: Float32Array, x0: number, x1: number): number {
+  const a = binAt(s, Math.min(x0, x1));
+  const b = binAt(s, Math.max(x0, x1));
+  let best = Infinity;
+  for (let i = a; i <= b; i++) best = Math.min(best, data[i]);
+  return best;
+}
+
+function maxOver(s: Survey, data: Float32Array, x0: number, x1: number): number {
+  const a = binAt(s, Math.min(x0, x1));
+  const b = binAt(s, Math.max(x0, x1));
+  let best = -Infinity;
+  for (let i = a; i <= b; i++) best = Math.max(best, data[i]);
+  return best;
+}
+
+/**
+ * Convex envelope of a channel along the straight part of the neck, as an evaluator over X.
+ * `sign` = 1 bounds the data from below (treble edge, back of neck), -1 from above (bass edge).
+ * Slices of a low-poly neck mostly hold vertices of other parts (frets, strings) that lie inside
+ * the surface being measured; the envelope ignores those and spans the true vertex rings, which
+ * is exact because a neck tapers linearly.
+ */
+function neckEnvelope(s: Survey, data: Float32Array, x0: number, x1: number, sign: 1 | -1): (x: number) => number {
+  const a = binAt(s, Math.min(x0, x1));
+  const b = binAt(s, Math.max(x0, x1));
+  const value = (i: number): number => {
+    // The end slices anchor the envelope, so let each borrow from its neighbours.
+    if (i === a || i === b) return Math.min(sign * data[Math.max(0, i - 1)], sign * data[i], sign * data[Math.min(s.bins - 1, i + 1)]);
+    return sign * data[i];
+  };
+  const hull: number[] = [];
+  for (let i = a; i <= b; i++) {
+    while (hull.length >= 2) {
+      const p = hull[hull.length - 2];
+      const q = hull[hull.length - 1];
+      if ((value(q) - value(p)) * (i - p) < (value(i) - value(p)) * (q - p)) break;
+      hull.pop();
+    }
+    hull.push(i);
+  }
+  return (x: number): number => {
+    const k = Math.min(b, Math.max(a, (x - s.minX) / BIN - 0.5));
+    let seg = 0;
+    while (seg < hull.length - 2 && hull[seg + 1] < k) seg++;
+    const p = hull[seg];
+    const q = hull[Math.min(seg + 1, hull.length - 1)];
+    return sign * (q === p ? value(p) : value(p) + ((k - p) / (q - p)) * (value(q) - value(p)));
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// String / fretboard layout
+// ---------------------------------------------------------------------------------------------
+
+/** Board lifted this far above the highest scan vertex under it so the scan never pokes through. */
+const BOARD_PROUD = 0.0007;
+/** String height over the board at the nut (fret crown + first-fret clearance). */
+const ACTION_NUT = 0.0013;
+/** Largest string height tolerated over the board at its body end before the board is wedged up. */
+const ACTION_BOARD_END = 0.0032;
+const STRING_CLEARANCE = 0.0009;
+const FRET_HEIGHT = 0.0009;
+
+interface StringLayout {
+  fretboardZNut: number;
+  fretboardZEnd: number;
+  stringZNut: number;
+  stringZBridge: number;
+  spanNut: number;
+  spanBridge: number;
+}
+
+const lineAt = (x: number, x0: number, z0: number, x1: number, z1: number): number => z0 + ((x - x0) / (x1 - x0)) * (z1 - z0);
+
+/**
+ * Fits a straight fretboard plane and string plane onto a scan that has neither.
+ * The board starts just proud of the scan; the strings then have to clear every piece of scanned
+ * hardware between the fretboard and the saddle (generated meshes have over-tall pickups), and
+ * where that leaves an unplayable action the body end of the board is wedged up to meet them,
+ * exactly like a real neck angle.
+ */
+function fitStringLayout(s: Survey, p: GuitarProfile, style: DetailStyle, halfWidthNut: number): StringLayout {
+  const { nutX, saddleX, fretboardEndX } = p;
+  const nutTop = maxOver(s, s.zTopCentre, nutX - 0.012, nutX - 0.002);
+  const endTop = maxOver(s, s.zTopCentre, fretboardEndX, fretboardEndX + 0.012);
+  let lift = 0;
+  for (let i = binAt(s, fretboardEndX); i <= binAt(s, nutX - 0.002); i++) {
+    const x = s.minX + (i + 0.5) * BIN;
+    lift = Math.max(lift, s.zTopCentre[i] - lineAt(x, nutX, nutTop, fretboardEndX, endTop));
+  }
+  const fretboardZNut = nutTop + lift + BOARD_PROUD;
+  let fretboardZEnd = endTop + lift + BOARD_PROUD;
+
+  const stringZNut = fretboardZNut + ACTION_NUT;
+  let stringZBridge = maxOver(s, s.zTopCentre, saddleX - BIN, saddleX + BIN) + 0.0005;
+  for (let i = binAt(s, saddleX + 0.012); i < binAt(s, fretboardEndX); i++) {
+    const x = s.minX + (i + 0.5) * BIN;
+    const needed = stringZNut + ((s.zTopCentre[i] + STRING_CLEARANCE - stringZNut) * (nutX - saddleX)) / (nutX - x);
+    stringZBridge = Math.max(stringZBridge, needed);
+  }
+  const stringZEnd = lineAt(fretboardEndX, nutX, stringZNut, saddleX, stringZBridge);
+  fretboardZEnd = Math.max(fretboardZEnd, stringZEnd - ACTION_BOARD_END);
+
+  const courses = p.stringCount === 12 ? 6 : p.stringCount;
+  const edgeInset = p.stringCount === 12 ? 0.0048 : 0.0036;
+  return {
+    fretboardZNut,
+    fretboardZEnd,
+    stringZNut,
+    stringZBridge,
+    spanNut: courses > 1 ? 2 * (halfWidthNut - edgeInset) : 0,
+    spanBridge: style.spanBridge,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Public entry point
+// ---------------------------------------------------------------------------------------------
+
+export interface GuitarAnalysis {
+  spec: GuitarGeometrySpec;
+  /** Procedural strings / frets / fretboard to parent under the normalised root, when the scan lacks them. */
+  detail: THREE.Group | null;
+}
+
+/**
+ * Measures a normalised guitar (root space == normalised guitar space, matrices up to date),
+ * fixes up its materials and returns the geometry spec plus any procedural detail meshes.
+ */
+export function analyzeGuitar(id: GuitarId, root: THREE.Object3D, box: THREE.Box3): GuitarAnalysis {
+  const p = PROFILES[id];
+  tuneScanMaterials(root, p.material);
+  const s = surveyGuitar(root, box, p);
+
+  const scaleLength = p.nutX - p.saddleX;
+  const fret12X = p.nutX - scaleLength / 2;
+  const fret5X = p.nutX - scaleLength * (1 - 2 ** (-5 / 12));
+
+  // Centreline from the bare neck between the nut and the 5th fret (no horns or heel there).
+  const nearNutX = p.nutX - 0.02;
+  // Dense meshes are read directly. On low-poly ones most slices hold no vertex of the surface in
+  // question, so a convex envelope spans the real vertex rings instead; it stops short of the nut
+  // (headstock flare) and of the heel, where the neck is no longer straight.
+  const windowMin = (data: Float32Array) => (x: number): number => minOver(s, data, x - REACH, x + REACH);
+  const heelClearX = fret12X + 0.012;
+  const trebleEdge = p.lowPoly ? neckEnvelope(s, s.yMin, fret12X - 0.012, p.nutX - 0.006, 1) : windowMin(s.yMin);
+  const bassEdge = p.lowPoly
+    ? neckEnvelope(s, s.yMax, fret5X - 0.03, p.nutX - 0.006, -1)
+    : (x: number): number => maxOver(s, s.yMax, x - REACH, x + REACH);
+  const neckBack = p.lowPoly ? neckEnvelope(s, s.zBackCentre, heelClearX, p.nutX - 0.006, 1) : windowMin(s.zBackCentre);
+  const neckBackAt = (x: number): number => lineAt(x, nearNutX, neckBack(nearNutX), fret5X, neckBack(fret5X));
+  const neckCenterY = (trebleEdge(nearNutX) + bassEdge(nearNutX) + trebleEdge(fret5X) + bassEdge(fret5X)) / 4;
+  // The treble (-Y) edge stays clear of body horns all the way to the 12th fret on every model.
+  const halfWidthAt = (x: number): number => neckCenterY - trebleEdge(x);
+  const neckHalfWidthNut = lineAt(p.nutX, nearNutX, halfWidthAt(nearNutX), fret5X, halfWidthAt(fret5X));
+  const neckHalfWidth12 = halfWidthAt(fret12X);
+
+  const layout: StringLayout = p.detail
+    ? fitStringLayout(s, p, p.detail, neckHalfWidthNut)
+    : { ...p.scanStrings!, fretboardZEnd: lineAt(p.fretboardEndX, p.nutX, p.scanStrings!.fretboardZNut, fret12X, p.scanStrings!.fretboardZ12) };
+  const fretboardZ12 = lineAt(fret12X, p.nutX, layout.fretboardZNut, p.fretboardEndX, layout.fretboardZEnd);
+  const stringZ = lineAt(p.pickupX, p.nutX, layout.stringZNut, p.saddleX, layout.stringZBridge);
+
+  const bodyX0 = box.min.x + 0.02;
+  const bodyX1 = Math.min(p.fretboardEndX, p.pickupX + 0.1);
+  const pinNormal = (seed: PinSeed): THREE.Vector3 => new THREE.Vector3(seed.nx, seed.ny, 0).normalize();
+
+  const spec: GuitarGeometrySpec = {
+    length: box.max.x - box.min.x,
+    nutX: p.nutX,
+    fret12X,
+    pickupX: p.pickupX,
+    bridgeX: p.saddleX,
+    frontZ: maxOver(s, s.zTopBand, p.pickupX - REACH, p.pickupX + REACH),
+    neckBackZ: neckBack(fret5X),
+    neckBottomY: neckCenterY - halfWidthAt(fret5X),
+    upperBoutY: maxOver(s, s.yMax, bodyX0, bodyX1),
+    lowerBoutY: -minOver(s, s.yMin, bodyX0, bodyX1),
+    upperStrapPin: s.upperPin,
+    tailStrapPin: s.tailPin,
+    scaleLength,
+    stringCount: p.stringCount,
+    fretCount: p.fretCount,
+    fretboardEndX: p.fretboardEndX,
+    neckCenterY,
+    neckHalfWidthNut,
+    neckHalfWidth12,
+    fretboardZNut: layout.fretboardZNut,
+    fretboardZ12,
+    stringZNut: layout.stringZNut,
+    stringZBridge: layout.stringZBridge,
+    stringZ,
+    stringSpanNut: layout.spanNut,
+    stringSpanBridge: layout.spanBridge,
+    neckBackZNut: neckBackAt(p.nutX),
+    neckBackZ12: Math.min(neckBackAt(fret12X), minOver(s, s.zBackCentre, fret12X - REACH, fret12X + REACH)),
+    bodyBackZ: minOver(s, s.zMin, p.pickupX - REACH, p.pickupX + REACH),
+    upperStrapPinNormal: pinNormal(p.upperPin),
+    tailStrapPinNormal: pinNormal(p.tailPin),
+  };
+
+  const midBodyZ = (spec.frontZ + spec.bodyBackZ) / 2;
+  if (p.upperPin.bareRim) spec.upperStrapPin.z = midBodyZ;
+  if (p.tailPin.bareRim) spec.tailStrapPin.z = midBodyZ;
+
+  const detail = p.detail ? buildDetail(p, p.detail, s, spec, layout) : null;
+  return { spec, detail };
+}
+
+function tuneScanMaterials(root: THREE.Object3D, tuning: MaterialTuning): void {
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      const std = mat as THREE.MeshStandardMaterial;
+      if (!std.isMeshStandardMaterial) continue;
+      std.envMapIntensity = tuning.envMapIntensity;
+      std.normalScale.setScalar(tuning.normalScale);
+      if (!std.roughnessMap) std.roughness = Math.max(tuning.minRoughness, std.roughness);
+      if (std.map) std.map.anisotropy = 8;
+      if (std.normalMap) std.normalMap.anisotropy = 4;
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Procedural detail meshes
+// ---------------------------------------------------------------------------------------------
+
+/** Accumulates coloured, textured triangles; vertices are shared only where shading should be smooth. */
+class MeshBuilder {
+  private readonly positions: number[] = [];
+  private readonly colors: number[] = [];
+  private readonly uvs: number[] = [];
+  private readonly indices: number[] = [];
+  private readonly color = new THREE.Color();
+  private u = 0;
+  private v = 0;
+
+  public setColor(hex: number): this {
+    this.color.setHex(hex);
+    return this;
+  }
+
+  public setUv(u: number, v: number): this {
+    this.u = u;
+    this.v = v;
+    return this;
+  }
+
+  public vertex(x: number, y: number, z: number): number {
+    this.positions.push(x, y, z);
+    this.colors.push(this.color.r, this.color.g, this.color.b);
+    this.uvs.push(this.u, this.v);
+    return this.positions.length / 3 - 1;
+  }
+
+  public quad(a: number, b: number, c: number, d: number): void {
+    this.indices.push(a, b, c, a, c, d);
+  }
+
+  public triangle(a: number, b: number, c: number): void {
+    this.indices.push(a, b, c);
+  }
+
+  /** Flat-shaded quad with its own vertices, wound counter-clockwise as given. */
+  public flatQuad(p: ReadonlyArray<readonly [number, number, number]>): void {
+    const i = p.map(([x, y, z]) => this.vertex(x, y, z));
+    this.quad(i[0], i[1], i[2], i[3]);
+  }
+
+  /** Axis-aligned box whose top face may slope along X (z1 at x0, z1b at x1). */
+  public box(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, z1b = z1): void {
+    this.flatQuad([[x0, y0, z1], [x1, y0, z1b], [x1, y1, z1b], [x0, y1, z1]]);
+    this.flatQuad([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1b], [x0, y0, z1]]);
+    this.flatQuad([[x1, y1, z0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1b]]);
+    this.flatQuad([[x1, y0, z0], [x1, y1, z0], [x1, y1, z1b], [x1, y0, z1b]]);
+    this.flatQuad([[x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1]]);
+  }
+
+  /** Smooth-shaded tube through the given points (open ends; they are always buried in hardware). */
+  public tube(path: ReadonlyArray<THREE.Vector3>, radius: number, sides: number): void {
+    let prevRing = -1;
+    for (let i = 0; i < path.length; i++) {
+      // Rings stay in the YZ plane: strings run almost along X, so this avoids per-segment frames.
+      const ring = this.positions.length / 3;
+      for (let k = 0; k < sides; k++) {
+        const a = (k / sides) * Math.PI * 2;
+        this.vertex(path[i].x, path[i].y + Math.cos(a) * radius, path[i].z + Math.sin(a) * radius);
+      }
+      if (prevRing >= 0) {
+        // Wound for a path travelling in -X (headstock to bridge).
+        for (let k = 0; k < sides; k++) {
+          const n = (k + 1) % sides;
+          this.quad(prevRing + k, ring + k, ring + n, prevRing + n);
+        }
+      }
+      prevRing = ring;
+    }
+  }
+
+  public get isEmpty(): boolean {
+    return this.indices.length === 0;
+  }
+
+  public build(): THREE.BufferGeometry {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uvs, 2));
+    geo.setIndex(this.indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+}
+
+/** UV of the untextured (white) strip of the grain atlas, for bone, pearl and nylon parts. */
+const PLAIN_U = 0.5;
+const PLAIN_V = 0.97;
+const GRAIN_V_CENTRE = 0.45;
+const GRAIN_REPEAT = 7;
+
+let sharedMaterials: { wood: THREE.MeshStandardMaterial; metal: THREE.MeshStandardMaterial } | null = null;
+
+/** One dielectric and one metal material shared by every guitar; per-part colour comes from vertex colours. */
+function getSharedMaterials(): { wood: THREE.MeshStandardMaterial; metal: THREE.MeshStandardMaterial } {
+  if (sharedMaterials) return sharedMaterials;
+
+  // Neutral wood grain along U in the lower 90% of the atlas, plain white above it.
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.fillStyle = '#d9d2cc';
+  ctx.fillRect(0, 7, 256, 57);
+  let seed = 7;
+  const rand = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  for (let i = 0; i < 90; i++) {
+    const y = 8 + rand() * 55;
+    const shade = Math.floor(120 + rand() * 135);
+    ctx.strokeStyle = `rgba(${shade},${shade - 8},${shade - 14},${0.25 + rand() * 0.35})`;
+    ctx.lineWidth = 0.5 + rand();
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    // Each streak closes on its own start height so the atlas tiles along U.
+    ctx.bezierCurveTo(85, y + rand() * 3 - 1.5, 170, y + rand() * 3 - 1.5, 256, y);
+    ctx.stroke();
+  }
+  const grain = new THREE.CanvasTexture(canvas);
+  grain.colorSpace = THREE.SRGBColorSpace;
+  grain.wrapS = THREE.RepeatWrapping;
+  grain.wrapT = THREE.ClampToEdgeWrapping;
+  grain.anisotropy = 4;
+
+  sharedMaterials = {
+    wood: new THREE.MeshStandardMaterial({ map: grain, vertexColors: true, roughness: 0.58, metalness: 0, envMapIntensity: 0.8 }),
+    metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 1, envMapIntensity: 1.1 }),
+  };
+  return sharedMaterials;
+}
+
+const FRET_COLOR = 0xcfd0cc;
+const BONE_COLOR = 0xe9e2cf;
+const PEARL_COLOR = 0xdedbd2;
+const CHROME_COLOR = 0xd4d6da;
+const BOARD_SEGMENTS = 4;
+const BOARD_SKIRT = 0.003;
+const BOARD_OVERHANG = 0.0004;
+const NUT_LENGTH = 0.0045;
+const INLAY_FRETS = [3, 5, 7, 9, 12, 15, 17, 19, 21];
+
+interface StringGauge {
+  radius: number;
+  color: number;
+  metal: boolean;
+}
+
+function stringGauges(p: GuitarProfile, style: DetailStyle): StringGauge[] {
+  const plain = { color: 0xdcdee2, metal: true };
+  const wound = { color: style.strings === 'bronze' ? 0xb58f58 : style.strings === 'nylon' ? 0xc8c8c6 : 0xb4b7bd, metal: true };
+  const nylon = { color: 0xefeadb, metal: false };
+  // Radii are ~1.4x real gauges so the thin strings survive rasterisation at stage distance.
+  const woundRadii = [0.00078, 0.00064, 0.00052];
+  const plainRadii = [0.0004, 0.00032, 0.00028];
+  const six: StringGauge[] = [
+    ...woundRadii.map((radius) => ({ radius, ...wound })),
+    ...plainRadii.map((radius) => (style.strings === 'nylon' ? { radius: radius + 0.00022, ...nylon } : { radius, ...plain })),
+  ];
+  if (style.strings === 'bronze') six[3] = { radius: 0.00042, ...wound };
+  if (p.stringCount !== 12) return six;
+  // 12-string: each course is the normal string plus a thin octave (or unison) partner on its bass side.
+  return six.flatMap((main, course) => [{ radius: course < 4 ? 0.00028 : main.radius, ...plain }, main]);
+}
+
+function buildDetail(p: GuitarProfile, style: DetailStyle, s: Survey, spec: GuitarGeometrySpec, layout: StringLayout): THREE.Group {
+  const wood = new MeshBuilder();
+  const metal = new MeshBuilder();
+  const { nutX, saddleX, fretboardEndX } = p;
+  const cy = spec.neckCenterY;
+  const scale = spec.scaleLength;
+
+  const halfWidth = (x: number): number =>
+    lineAt(x, nutX, spec.neckHalfWidthNut, spec.fret12X, spec.neckHalfWidth12) + BOARD_OVERHANG;
+  const boardZ = (x: number): number => lineAt(x, nutX, layout.fretboardZNut, fretboardEndX, layout.fretboardZEnd);
+  const crownZ = (x: number, t: number): number => boardZ(x) - style.crown * t * t;
+
+  // --- Fretboard: crowned top, skirts that reach below the scan surface, closed body end -----
+  wood.setColor(style.board);
+  const stations = [nutX, fretboardEndX];
+  const topRows = stations.map((x) => {
+    const row: number[] = [];
+    for (let k = 0; k <= BOARD_SEGMENTS; k++) {
+      const t = (k / BOARD_SEGMENTS) * 2 - 1;
+      const y = cy + t * halfWidth(x);
+      wood.setUv(x * GRAIN_REPEAT, GRAIN_V_CENTRE + (y - cy) * GRAIN_REPEAT);
+      row.push(wood.vertex(x, y, crownZ(x, t)));
+    }
+    return row;
+  });
+  for (let k = 0; k < BOARD_SEGMENTS; k++) wood.quad(topRows[1][k], topRows[0][k], topRows[0][k + 1], topRows[1][k + 1]);
+
+  const skirtZ = (x: number, scanTop: number): number => Math.min(scanTop, boardZ(x) - style.crown) - BOARD_SKIRT;
+  const skirtNut = skirtZ(nutX, maxOver(s, s.zTopCentre, nutX - 0.012, nutX - 0.002));
+  const skirtEnd = skirtZ(fretboardEndX, s.zTopCentre[binAt(s, fretboardEndX)]);
+  wood.setUv(0.1, 0.2);
+  for (const side of [-1, 1]) {
+    const y0 = cy + side * halfWidth(nutX);
+    const y1 = cy + side * halfWidth(fretboardEndX);
+    const quad: Array<[number, number, number]> = [
+      [nutX, y0, crownZ(nutX, 1)],
+      [fretboardEndX, y1, crownZ(fretboardEndX, 1)],
+      [fretboardEndX, y1, skirtEnd],
+      [nutX, y0, skirtNut],
+    ];
+    wood.flatQuad(side < 0 ? quad : quad.reverse());
+  }
+  const endY = halfWidth(fretboardEndX);
+  wood.flatQuad([
+    [fretboardEndX, cy - endY, crownZ(fretboardEndX, 1)],
+    [fretboardEndX, cy + endY, crownZ(fretboardEndX, 1)],
+    [fretboardEndX, cy + endY, skirtEnd],
+    [fretboardEndX, cy - endY, skirtEnd],
+  ]);
+
+  // --- Frets (12-TET) and position markers ---------------------------------------------------
+  const fretX = (n: number): number => nutX - scale * (1 - 2 ** (-n / 12));
+  metal.setColor(FRET_COLOR);
+  for (let n = 1; n <= p.fretCount; n++) {
+    const x = fretX(n);
+    if (x < fretboardEndX + 0.003) break;
+    // Low trapezoid ridge following the crown; vertices are shared along Y so it shades as a bead.
+    const profile: Array<[number, number]> = [[0.0011, -0.0002], [0.0004, FRET_HEIGHT], [-0.0004, FRET_HEIGHT], [-0.0011, -0.0002]];
+    let prev: number[] | null = null;
+    for (let k = 0; k <= BOARD_SEGMENTS; k++) {
+      const t = (k / BOARD_SEGMENTS) * 2 - 1;
+      const y = cy + t * (halfWidth(x) - 0.0003);
+      const ring = profile.map(([dx, dz]) => metal.vertex(x + dx, y, crownZ(x + dx, t) + dz));
+      if (prev) for (let j = 0; j < 3; j++) metal.quad(prev[j], ring[j], ring[j + 1], prev[j + 1]);
+      prev = ring;
+    }
+  }
+
+  if (style.inlays) {
+    wood.setColor(PEARL_COLOR).setUv(PLAIN_U, PLAIN_V);
+    for (const n of INLAY_FRETS) {
+      if (n > p.fretCount) break;
+      const x = (fretX(n) + fretX(n - 1)) / 2;
+      if (x < fretboardEndX + 0.006) break;
+      const offsets = n === 12 ? [-0.4, 0.4] : [0];
+      for (const off of offsets) {
+        const y = cy + off * halfWidth(x);
+        const z = crownZ(x, off) + 0.00012;
+        const centre = wood.vertex(x, y, z);
+        const rim: number[] = [];
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2;
+          rim.push(wood.vertex(x + Math.cos(a) * 0.0028, y + Math.sin(a) * 0.0028, z));
+        }
+        for (let k = 0; k < 10; k++) wood.triangle(centre, rim[k], rim[(k + 1) % 10]);
+      }
+    }
+  }
+
+  // --- Nut -----------------------------------------------------------------------------------
+  const nutHalf = halfWidth(nutX);
+  wood.setColor(BONE_COLOR).setUv(PLAIN_U, PLAIN_V);
+  wood.box(nutX, nutX + NUT_LENGTH, cy - nutHalf, cy + nutHalf, skirtNut, layout.stringZNut + 0.0001);
+
+  // --- Strings and saddle --------------------------------------------------------------------
+  const gauges = stringGauges(p, style);
+  const courses = p.stringCount === 12 ? 6 : p.stringCount;
+  const tailX = saddleX - 0.011;
+  const tailZ = maxOver(s, s.zTopCentre, tailX - BIN, tailX + BIN) - 0.001;
+  const path = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  let saddleYMin = Infinity;
+  let saddleYMax = -Infinity;
+  for (let i = 0; i < gauges.length; i++) {
+    const g = gauges[i];
+    const course = p.stringCount === 12 ? Math.floor(i / 2) : i;
+    const pair = p.stringCount === 12 ? (i % 2 === 0 ? 0.0011 : -0.0011) : 0;
+    const t = courses > 1 ? 0.5 - course / (courses - 1) : 0;
+    const yNut = cy + t * layout.spanNut + pair;
+    const yBridge = cy + t * layout.spanBridge + pair;
+    const anchor = style.headAnchors[i];
+    const postTop = s.anchorZ[i];
+    // Strings wrap the tuner post a little below its top; with no post found they dive into the headstock face.
+    const anchorZ = Number.isNaN(postTop) ? layout.stringZNut - 0.006 : postTop - 0.002;
+    path[0].set(anchor[0], anchor[1], anchorZ);
+    path[1].set(nutX + NUT_LENGTH * 0.5, yNut, layout.stringZNut + g.radius);
+    path[2].set(saddleX, yBridge, layout.stringZBridge + g.radius);
+    path[3].set(tailX, yBridge, Math.min(tailZ, layout.stringZBridge - 0.001));
+    const target = g.metal ? metal : wood;
+    target.setColor(g.color).setUv(PLAIN_U, PLAIN_V);
+    target.tube(path, g.radius, 5);
+    saddleYMin = Math.min(saddleYMin, yBridge);
+    saddleYMax = Math.max(saddleYMax, yBridge);
+  }
+
+  // Strings are routed over scanned hardware, which leaves them above the scanned bridge: fill the gap.
+  const saddleBase = maxOver(s, s.zTopCentre, saddleX - BIN, saddleX + BIN) - 0.0015;
+  if (layout.stringZBridge - saddleBase > 0.0012) {
+    if (style.metalSaddle) {
+      metal.setColor(CHROME_COLOR);
+      const pitch = (saddleYMax - saddleYMin) / (courses - 1);
+      for (let c = 0; c < courses; c++) {
+        const y = saddleYMin + c * pitch;
+        metal.box(saddleX - 0.008, saddleX + 0.004, y - pitch * 0.42, y + pitch * 0.42, saddleBase, layout.stringZBridge - 0.0012, layout.stringZBridge);
+      }
+    } else {
+      wood.setColor(BONE_COLOR).setUv(PLAIN_U, PLAIN_V);
+      wood.box(saddleX - 0.0016, saddleX + 0.0016, saddleYMin - 0.006, saddleYMax + 0.006, saddleBase, layout.stringZBridge);
+    }
+  }
+
+  const materials = getSharedMaterials();
+  const group = new THREE.Group();
+  group.name = 'GuitarDetail';
+  for (const [builder, material, name] of [[wood, materials.wood, 'GuitarDetailWood'], [metal, materials.metal, 'GuitarDetailMetal']] as const) {
+    if (builder.isEmpty) continue;
+    const mesh = new THREE.Mesh(builder.build(), material);
+    mesh.name = name;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return group;
+}

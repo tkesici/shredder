@@ -1,0 +1,284 @@
+import { AMP_PRESETS, type PresetKey } from '../audio/AmpPresets';
+import { GUITAR_CATALOG, VENUE_CATALOG, type GuitarId, type VenueId } from '../game/AssetLoader';
+import {
+  LANE_KEY_LABELS,
+  type GameController,
+  type HudSnapshot,
+  type SongFinishStats,
+} from '../game/GameController';
+import type { LaneIndex } from '../game/Songs';
+import type { CameraMode } from '../game/StageScene';
+
+export interface GameHudHandlers {
+  onSelectGuitar: (id: GuitarId) => void;
+  onSelectVenue: (id: VenueId) => void;
+}
+
+const CAMERA_SHORT_LABELS = ['TPS', 'POV', 'Front', 'Arena'] as const;
+const FREEPLAY_HINTS = {
+  wasd: 'WASD Move · Mouse Look · Y U I P R T J K L N Chords · 1–6 Strings · Space Strum · Scroll Guitar · V Camera · Esc Settings',
+  arrows:
+    'Arrow Keys Move · Mouse Look · Q W E R T A S D F G Chords · 1–6 Strings · Space Strum · Scroll Guitar · V Camera · Esc Settings',
+} as const;
+
+const GUITAR_NAMES = new Map<string, string>(GUITAR_CATALOG.map((g) => [g.id, g.name]));
+const VENUE_NAMES = new Map<string, string>(VENUE_CATALOG.map((v) => [v.id, v.name]));
+
+function byId<T extends HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing #${id}`);
+  return el as T;
+}
+
+function buttons(selector: string): HTMLButtonElement[] {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>(selector));
+}
+
+/** Marks a toggle/option button as selected, for both styling and assistive technology. */
+function setPressed(btn: HTMLElement, pressed: boolean): void {
+  btn.classList.toggle('active', pressed);
+  btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+}
+
+/**
+ * The in-game DOM HUD: status read-outs, settings drawer, rhythm panel and song recap.
+ * `render()` diffs against the previous snapshot, so a frame in which nothing changed touches
+ * no DOM at all and a changed field only touches the elements that display it.
+ */
+export class GameHud {
+  private readonly root = byId<HTMLDivElement>('hudRoot');
+  private readonly chord = byId<HTMLDivElement>('hudChord');
+  private readonly rigSub = byId<HTMLDivElement>('hudRigSub');
+  private readonly rhythmStats = byId<HTMLDivElement>('hudRhythmStats');
+  private readonly rhythmScore = byId<HTMLSpanElement>('hudRhythmScore');
+  private readonly rhythmCombo = byId<HTMLSpanElement>('hudRhythmCombo');
+  private readonly btnMode = byId<HTMLButtonElement>('btnHudMode');
+  private readonly btnView = byId<HTMLButtonElement>('btnHudView');
+  private readonly btnMenu = byId<HTMLButtonElement>('btnHudMenu');
+
+  private readonly freeplayHint = byId<HTMLDivElement>('freeplayHint');
+  private readonly rhythmPanel = byId<HTMLDivElement>('rhythmPanel');
+  private readonly songSelect = byId<HTMLSelectElement>('songSelect');
+  private readonly btnStartSong = byId<HTMLButtonElement>('btnStartSong');
+  private readonly btnStopSong = byId<HTMLButtonElement>('btnStopSong');
+  private readonly songProgressBar = byId<HTMLDivElement>('songProgressBar');
+  private readonly laneButtons = buttons('[data-lane]');
+  private readonly laneKeyLabels = this.laneButtons.map((btn) => btn.querySelector<HTMLElement>('.lane-key'));
+
+  private readonly drawer = byId<HTMLDivElement>('rigDrawer');
+  private readonly btnCloseDrawer = byId<HTMLButtonElement>('btnCloseDrawer');
+  private readonly btnModeFreeplay = byId<HTMLButtonElement>('btnModeFreeplay');
+  private readonly btnModeRhythm = byId<HTMLButtonElement>('btnModeRhythm');
+  private readonly btnMoveScheme = byId<HTMLButtonElement>('btnMoveScheme');
+  private readonly moveSchemeText = byId<HTMLSpanElement>('moveSchemeText');
+  private readonly btnPalmMute = byId<HTMLButtonElement>('btnPalmMute');
+  private readonly btnBackingBand = byId<HTMLButtonElement>('btnBackingBand');
+  private readonly btnChordBank = byId<HTMLButtonElement>('btnChordBank');
+  private readonly guitarButtons = buttons('[data-stage-guitar]');
+  private readonly venueButtons = buttons('[data-stage-venue]');
+  private readonly presetButtons = buttons('[data-preset]');
+  private readonly cameraButtons = buttons('[data-cam]');
+
+  private readonly recap = byId<HTMLDivElement>('recapModal');
+  private readonly recapSongTitle = byId<HTMLHeadingElement>('recapSongTitle');
+  private readonly recapStars = byId<HTMLDivElement>('recapStars');
+  private readonly recapScore = byId<HTMLElement>('recapScore');
+  private readonly recapCombo = byId<HTMLElement>('recapCombo');
+  private readonly recapAccuracy = byId<HTMLElement>('recapAccuracy');
+  private readonly recapHype = byId<HTMLElement>('recapHype');
+  private readonly btnRecapRetry = byId<HTMLButtonElement>('btnRecapRetry');
+  private readonly btnRecapFreeplay = byId<HTMLButtonElement>('btnRecapFreeplay');
+
+  private prev: HudSnapshot | null = null;
+  private shownProgressPermille = -1;
+  private minimal = false;
+  private onOverlayChange: (anyOpen: boolean) => void = () => undefined;
+
+  public show(): void {
+    this.root.classList.remove('hidden');
+  }
+
+  /** H key: hides the whole HUD for an unobstructed view of the stage. */
+  public toggleMinimal(): void {
+    this.minimal = !this.minimal;
+    this.root.style.opacity = this.minimal ? '0' : '';
+    this.root.style.pointerEvents = this.minimal ? 'none' : '';
+  }
+
+  /** Esc / O: closes whichever dialog is open, otherwise opens the settings drawer. */
+  public toggleDrawer(): void {
+    if (this.isOpen(this.recap)) {
+      this.setOpen(this.recap, false);
+    } else {
+      this.setOpen(this.drawer, !this.isOpen(this.drawer));
+    }
+  }
+
+  public showRecap(stats: SongFinishStats): void {
+    this.recapSongTitle.textContent = stats.songTitle;
+    this.recapStars.textContent = '★'.repeat(stats.stars) + '☆'.repeat(5 - stats.stars);
+    this.recapStars.setAttribute('aria-label', `${stats.stars} out of 5 stars`);
+    this.recapScore.textContent = stats.score.toLocaleString('en-US');
+    this.recapCombo.textContent = `${stats.maxCombo}x`;
+    this.recapAccuracy.textContent = `${stats.accuracyPct}%`;
+    this.recapHype.textContent = `${stats.hypePct}%`;
+    this.setOpen(this.drawer, false);
+    this.setOpen(this.recap, true);
+  }
+
+  public render(snap: HudSnapshot): void {
+    const prev = this.prev;
+    this.prev = snap;
+
+    if (!prev || prev.lastReadout !== snap.lastReadout) {
+      this.chord.textContent = snap.lastReadout;
+    }
+    if (!prev || prev.guitarId !== snap.guitarId || prev.preset !== snap.preset || prev.venueId !== snap.venueId) {
+      const guitar = GUITAR_NAMES.get(snap.guitarId) ?? '';
+      const venue = VENUE_NAMES.get(snap.venueId) ?? '';
+      this.rigSub.textContent = `${guitar} · ${AMP_PRESETS[snap.preset].label} · ${venue}`;
+    }
+    if (!prev || prev.guitarId !== snap.guitarId) {
+      for (const btn of this.guitarButtons) setPressed(btn, btn.dataset.stageGuitar === snap.guitarId);
+    }
+    if (!prev || prev.venueId !== snap.venueId) {
+      for (const btn of this.venueButtons) setPressed(btn, btn.dataset.stageVenue === snap.venueId);
+    }
+    if (!prev || prev.preset !== snap.preset) {
+      for (const btn of this.presetButtons) setPressed(btn, btn.dataset.preset === snap.preset);
+    }
+
+    if (!prev || prev.mode !== snap.mode) {
+      const rhythm = snap.mode === 'rhythm';
+      this.btnMode.textContent = rhythm ? 'Rhythm' : 'Freeplay';
+      this.rhythmStats.classList.toggle('hidden', !rhythm);
+      this.rhythmPanel.classList.toggle('hidden', !rhythm);
+      this.freeplayHint.classList.toggle('hidden', rhythm);
+      setPressed(this.btnModeFreeplay, !rhythm);
+      setPressed(this.btnModeRhythm, rhythm);
+    }
+    if (!prev || prev.moveScheme !== snap.moveScheme) {
+      this.freeplayHint.textContent = FREEPLAY_HINTS[snap.moveScheme];
+      this.moveSchemeText.textContent = snap.moveScheme === 'arrows' ? 'Arrow Keys' : 'WASD';
+      const laneKeys = LANE_KEY_LABELS[snap.moveScheme];
+      this.laneKeyLabels.forEach((label, lane) => {
+        if (label) label.textContent = laneKeys[lane];
+      });
+    }
+    if (!prev || prev.cameraMode !== snap.cameraMode) {
+      this.btnView.textContent = CAMERA_SHORT_LABELS[snap.cameraMode];
+      const active = String(snap.cameraMode);
+      for (const btn of this.cameraButtons) setPressed(btn, btn.dataset.cam === active);
+    }
+
+    if (!prev || prev.palmMute !== snap.palmMute) setPressed(this.btnPalmMute, snap.palmMute);
+    if (!prev || prev.backingBandOn !== snap.backingBandOn) setPressed(this.btnBackingBand, snap.backingBandOn);
+    if (!prev || prev.chordBank !== snap.chordBank) {
+      this.btnChordBank.textContent = snap.chordBank === 'open' ? 'Open Chords [Z]' : 'Power Chords [Z]';
+      setPressed(this.btnChordBank, snap.chordBank === 'power');
+    }
+
+    if (!prev || prev.score !== snap.score) this.rhythmScore.textContent = snap.score.toLocaleString('en-US');
+    if (!prev || prev.combo !== snap.combo) this.rhythmCombo.textContent = `${snap.combo}x`;
+    if (!prev || prev.rhythmPlaying !== snap.rhythmPlaying) {
+      this.btnStartSong.textContent = snap.rhythmPlaying ? 'Restart' : 'Play';
+    }
+    if (!prev || prev.selectedSongId !== snap.selectedSongId) this.songSelect.value = snap.selectedSongId;
+
+    const permille = Math.round(snap.songProgressPct * 10);
+    if (permille !== this.shownProgressPermille) {
+      this.shownProgressPermille = permille;
+      this.songProgressBar.style.transform = `scaleX(${permille / 1000})`;
+    }
+  }
+
+  /** Wires every HUD control to the controller. Call once, after the controller exists. */
+  public bindControls(controller: GameController, handlers: GameHudHandlers): void {
+    this.onOverlayChange = (anyOpen) => controller.setPlayInputEnabled(!anyOpen);
+
+    for (const song of controller.songs) {
+      const option = document.createElement('option');
+      option.value = song.id;
+      option.textContent = `${song.title} · ${song.difficulty} · ${song.bpm} BPM`;
+      option.title = song.subtitle;
+      this.songSelect.appendChild(option);
+    }
+
+    this.btnMode.addEventListener('click', () => controller.toggleMode());
+    this.btnView.addEventListener('click', () => controller.cycleCamera());
+    this.btnMenu.addEventListener('click', () => this.toggleDrawer());
+    this.btnCloseDrawer.addEventListener('click', () => this.setOpen(this.drawer, false));
+    this.drawer.addEventListener('click', (e) => {
+      if (e.target === this.drawer) this.setOpen(this.drawer, false);
+    });
+
+    for (const btn of this.guitarButtons) {
+      btn.addEventListener('click', () => handlers.onSelectGuitar(btn.dataset.stageGuitar as GuitarId));
+    }
+    for (const btn of this.venueButtons) {
+      btn.addEventListener('click', () => handlers.onSelectVenue(btn.dataset.stageVenue as VenueId));
+    }
+    for (const btn of this.presetButtons) {
+      btn.addEventListener('click', () => controller.applyPreset(btn.dataset.preset as PresetKey, true));
+    }
+    for (const btn of this.cameraButtons) {
+      btn.addEventListener('click', () => controller.setCameraMode(Number(btn.dataset.cam) as CameraMode));
+    }
+
+    this.btnModeFreeplay.addEventListener('click', () => controller.setMode('freeplay'));
+    this.btnModeRhythm.addEventListener('click', () => controller.setMode('rhythm'));
+    this.btnMoveScheme.addEventListener('click', () => controller.toggleMoveScheme());
+    this.btnPalmMute.addEventListener('click', () => controller.togglePalmMute());
+    this.btnBackingBand.addEventListener('click', () => controller.toggleBackingBand());
+    this.btnChordBank.addEventListener('click', () => controller.toggleChordBank());
+
+    this.laneButtons.forEach((btn, lane) => {
+      // pointerdown, not click: a click only fires on release, far too late for a timing game
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        controller.hitRhythmLane(lane as LaneIndex);
+      });
+      btn.addEventListener('click', (e) => {
+        if (e.detail === 0) controller.hitRhythmLane(lane as LaneIndex);
+      });
+    });
+
+    this.songSelect.addEventListener('change', () => {
+      controller.selectSong(this.songSelect.value);
+      this.songSelect.blur();
+    });
+    this.btnStartSong.addEventListener('click', () => controller.startOrRestartSong());
+    this.btnStopSong.addEventListener('click', () => controller.stopSong());
+
+    this.btnRecapRetry.addEventListener('click', () => {
+      this.setOpen(this.recap, false);
+      controller.startOrRestartSong();
+    });
+    this.btnRecapFreeplay.addEventListener('click', () => {
+      this.setOpen(this.recap, false);
+      controller.setMode('freeplay');
+    });
+
+    // A button clicked with the mouse must not keep focus, or the next Space/Enter meant for the
+    // guitar would press it again. Keyboard activation (detail 0) keeps focus for Tab navigation.
+    document.addEventListener('click', (e) => {
+      if (e.detail > 0 && e.target instanceof Element) e.target.closest('button')?.blur();
+    });
+  }
+
+  private isOpen(dialog: HTMLElement): boolean {
+    return !dialog.classList.contains('hidden');
+  }
+
+  private setOpen(dialog: HTMLElement, open: boolean): void {
+    if (this.isOpen(dialog) === open) return;
+    dialog.classList.toggle('hidden', !open);
+    if (open) {
+      document.exitPointerLock?.();
+      dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus({ preventScroll: true });
+    } else if (document.activeElement instanceof HTMLElement && dialog.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    this.onOverlayChange(this.isOpen(this.drawer) || this.isOpen(this.recap));
+  }
+}

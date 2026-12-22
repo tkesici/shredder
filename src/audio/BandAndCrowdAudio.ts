@@ -1,246 +1,205 @@
+import { midiToFrequency } from '../theory/tunings';
 import type { AudioEngine } from './AudioEngine';
 
+interface Buses {
+  ctx: AudioContext;
+  band: GainNode;
+  crowd: GainNode;
+  noise: AudioBuffer;
+}
+
+const NOISE_SECONDS = 2.5;
+const SILENCE = 0.001;
+
 /**
- * Synthesizes live concert drums, electric bass, crowd roar/applause, and pyrotechnic hits
- * directly on the shared AudioEngine AudioContext for zero-drift synchronization.
+ * Synthesizes the backing drums, bass and crowd reactions on the AudioEngine's AudioContext, so
+ * everything can be scheduled sample-accurately against the same clock as the guitar.
+ * Every `when` parameter is an AudioContext time; omitted means "now".
  */
 export class BandAndCrowdAudio {
   private readonly audio: AudioEngine;
-  private noiseBuffer: AudioBuffer | null = null;
-  private bandBus: GainNode | null = null;
-  private crowdBus: GainNode | null = null;
+  private buses: Buses | null = null;
 
   constructor(audio: AudioEngine) {
     this.audio = audio;
   }
 
-  private ensureBuses(): AudioContext | null {
-    const ctx = this.audio.getContext();
-    if (!ctx) return null;
-
-    if (!this.bandBus) {
-      this.bandBus = ctx.createGain();
-      this.bandBus.gain.value = 0.62;
-      this.bandBus.connect(ctx.destination);
-    }
-    if (!this.crowdBus) {
-      this.crowdBus = ctx.createGain();
-      this.crowdBus.gain.value = 0.55;
-      this.crowdBus.connect(ctx.destination);
-    }
-    if (!this.noiseBuffer) {
-      const length = Math.floor(ctx.sampleRate * 2.5);
-      this.noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
-      const data = this.noiseBuffer.getChannelData(0);
-      for (let i = 0; i < length; i++) {
-        data[i] = Math.random() * 2 - 1;
-      }
-    }
-    return ctx;
-  }
-
   public playKick(when?: number): void {
-    const ctx = this.ensureBuses();
-    if (!ctx || !this.bandBus) return;
-    const t = when ?? ctx.currentTime;
+    const b = this.getBuses();
+    if (!b) return;
+    const t = when ?? b.ctx.currentTime;
 
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    const osc = b.ctx.createOscillator();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(145, t);
     osc.frequency.exponentialRampToValueAtTime(42, t + 0.12);
-
-    gain.gain.setValueAtTime(0.85, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    const gain = this.decayGain(b.ctx, 0.85, t, 0.28);
 
     osc.connect(gain);
-    gain.connect(this.bandBus);
-    osc.start(t);
-    osc.stop(t + 0.3);
+    gain.connect(b.band);
+    playOnce(osc, t, 0.3, gain);
   }
 
   public playSnare(when?: number): void {
-    const ctx = this.ensureBuses();
-    if (!ctx || !this.bandBus || !this.noiseBuffer) return;
-    const t = when ?? ctx.currentTime;
+    const b = this.getBuses();
+    if (!b) return;
+    const t = when ?? b.ctx.currentTime;
 
-    // Noise snap
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1850, t);
-    filter.Q.value = 0.9;
-    const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.55, t);
-    nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
-    noise.connect(filter);
-    filter.connect(nGain);
-    nGain.connect(this.bandBus);
-    noise.start(t);
-    noise.stop(t + 0.2);
+    this.playNoiseBurst(b, b.band, 'bandpass', 1850, 0.9, 0.55, t, 0.18);
 
-    // Body thump
-    const osc = ctx.createOscillator();
-    const oGain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(185, t);
-    osc.frequency.exponentialRampToValueAtTime(95, t + 0.09);
-    oGain.gain.setValueAtTime(0.45, t);
-    oGain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
-    osc.connect(oGain);
-    oGain.connect(this.bandBus);
-    osc.start(t);
-    osc.stop(t + 0.14);
+    const body = b.ctx.createOscillator();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(185, t);
+    body.frequency.exponentialRampToValueAtTime(95, t + 0.09);
+    const bodyGain = this.decayGain(b.ctx, 0.45, t, 0.12);
+    body.connect(bodyGain);
+    bodyGain.connect(b.band);
+    playOnce(body, t, 0.14, bodyGain);
   }
 
   public playHiHat(open = false, when?: number): void {
-    const ctx = this.ensureBuses();
-    if (!ctx || !this.bandBus || !this.noiseBuffer) return;
-    const t = when ?? ctx.currentTime;
-    const dur = open ? 0.24 : 0.065;
-
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.setValueAtTime(6800, t);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(open ? 0.22 : 0.15, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-
-    noise.connect(hp);
-    hp.connect(gain);
-    gain.connect(this.bandBus);
-    noise.start(t);
-    noise.stop(t + dur + 0.02);
+    const b = this.getBuses();
+    if (!b) return;
+    const t = when ?? b.ctx.currentTime;
+    this.playNoiseBurst(b, b.band, 'highpass', 6800, 1, open ? 0.22 : 0.15, t, open ? 0.24 : 0.065);
   }
 
   public playCrash(when?: number): void {
-    const ctx = this.ensureBuses();
-    if (!ctx || !this.bandBus || !this.noiseBuffer) return;
-    const t = when ?? ctx.currentTime;
-
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'highpass';
-    bp.frequency.setValueAtTime(4200, t);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.28, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
-
-    noise.connect(bp);
-    bp.connect(gain);
-    gain.connect(this.bandBus);
-    noise.start(t);
-    noise.stop(t + 0.95);
+    const b = this.getBuses();
+    if (!b) return;
+    const t = when ?? b.ctx.currentTime;
+    this.playNoiseBurst(b, b.band, 'highpass', 4200, 1, 0.28, t, 0.9);
   }
 
   public playBassNote(midiNote: number, durationSec = 0.35, when?: number): void {
-    const ctx = this.ensureBuses();
-    if (!ctx || !this.bandBus) return;
-    const t = when ?? ctx.currentTime;
-    const freq = 440 * Math.pow(2, (midiNote - 69) / 12);
+    const b = this.getBuses();
+    if (!b) return;
+    const t = when ?? b.ctx.currentTime;
+    const freq = midiToFrequency(midiNote);
+    const end = t + durationSec;
 
-    const osc = ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(freq, t);
-
-    const sub = ctx.createOscillator();
+    const saw = b.ctx.createOscillator();
+    saw.type = 'sawtooth';
+    saw.frequency.setValueAtTime(freq, t);
+    const sub = b.ctx.createOscillator();
     sub.type = 'triangle';
     sub.frequency.setValueAtTime(freq, t);
 
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(480, t);
-    lp.frequency.exponentialRampToValueAtTime(190, t + durationSec);
+    const lowpass = b.ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.setValueAtTime(480, t);
+    lowpass.frequency.exponentialRampToValueAtTime(190, end);
 
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.001, t);
+    const gain = b.ctx.createGain();
+    gain.gain.setValueAtTime(SILENCE, t);
     gain.gain.linearRampToValueAtTime(0.42, t + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + durationSec);
+    gain.gain.exponentialRampToValueAtTime(SILENCE, end);
 
-    osc.connect(lp);
-    sub.connect(lp);
-    lp.connect(gain);
-    gain.connect(this.bandBus);
+    saw.connect(lowpass);
+    sub.connect(lowpass);
+    lowpass.connect(gain);
+    gain.connect(b.band);
 
-    osc.start(t);
-    sub.start(t);
-    osc.stop(t + durationSec + 0.02);
-    sub.stop(t + durationSec + 0.02);
+    playOnce(saw, t, durationSec + 0.02, lowpass, gain);
+    playOnce(sub, t, durationSec + 0.02);
   }
 
-  /**
-   * Crowd cheer & applause burst scaled by intensity (0.2..1.0).
-   */
+  /** Crowd roar plus applause shimmer, scaled by intensity (0.2..1). */
   public playCrowdCheer(intensity = 0.7): void {
-    const ctx = this.ensureBuses();
-    if (!ctx || !this.crowdBus || !this.noiseBuffer) return;
-    const t = ctx.currentTime;
-    const clamped = Math.max(0.2, Math.min(1.0, intensity));
+    const b = this.getBuses();
+    if (!b) return;
+    const t = b.ctx.currentTime;
+    const level = Math.max(0.2, Math.min(1, intensity));
 
-    // Formant-like stadium roar
-    const roar = ctx.createBufferSource();
-    roar.buffer = this.noiseBuffer;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(650 + clamped * 450, t);
-    bp.Q.value = 1.4;
-
-    const rGain = ctx.createGain();
-    rGain.gain.setValueAtTime(0.001, t);
-    rGain.gain.linearRampToValueAtTime(0.32 * clamped, t + 0.18);
-    rGain.gain.exponentialRampToValueAtTime(0.001, t + 1.45);
-
-    roar.connect(bp);
-    bp.connect(rGain);
-    rGain.connect(this.crowdBus);
-    roar.start(t);
-    roar.stop(t + 1.5);
-
-    // High applause shimmer
-    const clap = ctx.createBufferSource();
-    clap.buffer = this.noiseBuffer;
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'bandpass';
-    hp.frequency.setValueAtTime(2400, t);
-    hp.Q.value = 0.8;
-    const cGain = ctx.createGain();
-    cGain.gain.setValueAtTime(0.001, t);
-    cGain.gain.linearRampToValueAtTime(0.18 * clamped, t + 0.12);
-    cGain.gain.exponentialRampToValueAtTime(0.001, t + 1.25);
-
-    clap.connect(hp);
-    hp.connect(cGain);
-    cGain.connect(this.crowdBus);
-    clap.start(t);
-    clap.stop(t + 1.3);
+    this.playNoiseSwell(b, 650 + level * 450, 1.4, 0.32 * level, t, 0.18, 1.45);
+    this.playNoiseSwell(b, 2400, 0.8, 0.18 * level, t, 0.12, 1.25);
   }
 
-  /**
-   * Stage pyrotechnic whoosh/boom on Star Jump or major combo milestone.
-   */
-  public playPyroBoom(): void {
-    const ctx = this.ensureBuses();
-    if (!ctx || !this.crowdBus || !this.noiseBuffer) return;
-    const t = ctx.currentTime;
+  private getBuses(): Buses | null {
+    if (this.buses) return this.buses;
+    const ctx = this.audio.getContext();
+    const master = this.audio.getMasterBus();
+    if (!ctx || !master) return null;
 
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(1400, t);
-    lp.frequency.exponentialRampToValueAtTime(180, t + 0.45);
+    const band = ctx.createGain();
+    band.gain.value = 0.62;
+    band.connect(master);
+    const crowd = ctx.createGain();
+    crowd.gain.value = 0.55;
+    crowd.connect(master);
+
+    const noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * NOISE_SECONDS), ctx.sampleRate);
+    const data = noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    this.buses = { ctx, band, crowd, noise };
+    return this.buses;
+  }
+
+  private decayGain(ctx: AudioContext, peak: number, t: number, decaySec: number): GainNode {
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.45, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
-
-    noise.connect(lp);
-    lp.connect(gain);
-    gain.connect(this.crowdBus);
-    noise.start(t);
-    noise.stop(t + 0.52);
+    gain.gain.setValueAtTime(peak, t);
+    gain.gain.exponentialRampToValueAtTime(SILENCE, t + decaySec);
+    return gain;
   }
+
+  /** Filtered white-noise hit with an instant attack and exponential decay (snare, cymbals). */
+  private playNoiseBurst(
+    b: Buses,
+    destination: AudioNode,
+    filterType: BiquadFilterType,
+    filterFreq: number,
+    q: number,
+    peak: number,
+    t: number,
+    decaySec: number
+  ): void {
+    const filter = b.ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.value = filterFreq;
+    filter.Q.value = q;
+    const gain = this.decayGain(b.ctx, peak, t, decaySec);
+    this.playNoise(b, destination, filter, gain, t, decaySec + 0.02);
+  }
+
+  /** Band-passed noise that swells in and fades out (crowd reactions). */
+  private playNoiseSwell(b: Buses, freq: number, q: number, peak: number, t: number, attackSec: number, decaySec: number): void {
+    const filter = b.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = freq;
+    filter.Q.value = q;
+    const gain = b.ctx.createGain();
+    gain.gain.setValueAtTime(SILENCE, t);
+    gain.gain.linearRampToValueAtTime(peak, t + attackSec);
+    gain.gain.exponentialRampToValueAtTime(SILENCE, t + decaySec);
+    this.playNoise(b, b.crowd, filter, gain, t, decaySec + 0.05);
+  }
+
+  private playNoise(b: Buses, destination: AudioNode, filter: BiquadFilterNode, gain: GainNode, t: number, durationSec: number): void {
+    const src = b.ctx.createBufferSource();
+    src.buffer = b.noise;
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(destination);
+    // A random read position keeps repeated hits from sounding like the identical sample.
+    const offset = Math.random() * Math.max(0, NOISE_SECONDS - durationSec);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+    src.start(t, offset, durationSec);
+  }
+}
+
+/** Starts a one-shot source and disconnects it and its downstream chain once it has ended. */
+function playOnce(src: OscillatorNode, t: number, durationSec: number, ...chain: AudioNode[]): void {
+  src.onended = () => {
+    src.disconnect();
+    for (const node of chain) node.disconnect();
+  };
+  src.start(t);
+  src.stop(t + durationSec);
 }

@@ -1,60 +1,71 @@
-import { TUNINGS, type TuningKey } from '../theory/tunings';
+import { midiToFrequency, STANDARD_TUNING, STRING_COUNT, type FretShape } from '../theory/tunings';
 import { AMP_PRESETS, type AmpParams, type PresetKey } from './AmpPresets';
 import { EffectsRack } from './EffectsRack';
 
-interface ActiveVoice {
+export type StrumDirection = 'down' | 'up';
+
+interface StringVoice {
   src: AudioBufferSourceNode;
   gain: GainNode;
 }
 
-export type StrumDirection = 'down' | 'up';
+const MAX_CACHED_BUFFERS = 96;
+const VOICE_STEAL_FADE_SEC = 0.015;
+const STRUM_ORDER_DOWN = [5, 4, 3, 2, 1, 0] as const;
+const STRUM_ORDER_UP = [0, 1, 2, 3, 4, 5] as const;
+const PREWARM_FRETS = [0, 1, 2, 3, 4, 5, 7] as const;
+const PREWARM_SLICE_MS = 14;
 
-export interface AudioEngineCallbacks {
-  onReady?: () => void;
-  onVisualPluck?: (stringIdx: number, fret: number, midiNote: number) => void;
+function presetToAmpParams(key: PresetKey, master: number): AmpParams {
+  const p = AMP_PRESETS[key];
+  return {
+    gain: p.gain,
+    tone: p.tone,
+    reverb: p.reverb,
+    delayTime: p.delayTime,
+    delayMix: p.delayMix,
+    master,
+    isAcoustic: p.acoustic,
+    midScoop: p.midScoop,
+  };
 }
 
 /**
- * Real-time Karplus-Strong plucked string synthesizer routed through EffectsRack.
+ * Owns the AudioContext and the master output chain, and plays the guitar: Karplus-Strong
+ * plucked-string buffers (one voice per string) routed through the EffectsRack.
+ *
+ * Signal flow: string voices -> EffectsRack -> master bus -> limiter -> destination.
+ * Other sound sources (band, crowd) join at the master bus so the whole mix shares one limiter.
  */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private effectsRack: EffectsRack | null = null;
-  public isReady = false;
+  private masterBus: GainNode | null = null;
 
-  private readonly bufferCache = new Map<string, AudioBuffer>();
-  private readonly activeVoices: Array<ActiveVoice | null> = [null, null, null, null, null, null];
+  private readonly bufferCache = new Map<number, AudioBuffer>();
+  private readonly stringVoices: Array<StringVoice | null> = new Array<StringVoice | null>(STRING_COUNT).fill(null);
 
-  private tuning: TuningKey = 'standard';
   private palmMute = false;
   private pitchOffset = 0;
-  private ampParams: AmpParams = {
-    gain: AMP_PRESETS.crunch.gain,
-    tone: AMP_PRESETS.crunch.tone,
-    reverb: AMP_PRESETS.crunch.reverb,
-    delayTime: AMP_PRESETS.crunch.delayTime,
-    delayMix: AMP_PRESETS.crunch.delayMix,
-    master: 82,
-    isAcoustic: AMP_PRESETS.crunch.acoustic,
-    midScoop: AMP_PRESETS.crunch.midScoop,
-  };
+  private ampParams: AmpParams = presetToAmpParams('crunch', 82);
+  private heldSuspended = false;
+  private prewarmStarted = false;
 
-  private callbacks: AudioEngineCallbacks = {};
-
-  public setCallbacks(callbacks: AudioEngineCallbacks): void {
-    this.callbacks = callbacks;
+  public get isReady(): boolean {
+    return this.ctx !== null;
   }
 
   public getContext(): AudioContext | null {
     return this.ctx;
   }
 
-  public getCurrentTime(): number {
-    return this.ctx ? this.ctx.currentTime : 0;
+  /** Shared pre-limiter mix bus; null until the context has been unlocked by `init()`. */
+  public getMasterBus(): AudioNode | null {
+    return this.masterBus;
   }
 
-  public setTuning(tuning: TuningKey): void {
-    this.tuning = tuning;
+  public getCurrentTime(): number {
+    return this.ctx ? this.ctx.currentTime : 0;
   }
 
   public setPitchOffset(semitones: number): void {
@@ -66,33 +77,18 @@ export class AudioEngine {
   }
 
   public applyPreset(presetKey: PresetKey): void {
-    const p = AMP_PRESETS[presetKey];
-    this.ampParams = {
-      ...this.ampParams,
-      gain: p.gain,
-      tone: p.tone,
-      reverb: p.reverb,
-      delayTime: p.delayTime,
-      delayMix: p.delayMix,
-      isAcoustic: p.acoustic,
-      midScoop: p.midScoop,
-    };
-    if (this.isReady && this.effectsRack) {
-      this.effectsRack.updateParams(this.ampParams);
-    }
+    this.ampParams = presetToAmpParams(presetKey, this.ampParams.master);
+    this.effectsRack?.updateParams(this.ampParams);
   }
 
-  public updateAmpParams(params: Partial<AmpParams>): void {
-    this.ampParams = { ...this.ampParams, ...params };
-    if (this.isReady && this.effectsRack) {
-      this.effectsRack.updateParams(this.ampParams);
-    }
-  }
-
+  /**
+   * Creates the AudioContext on first use and resumes it afterwards. Browsers only allow this
+   * from a user gesture, so every input-driven entry point calls it.
+   */
   public init(): void {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+      if (!this.heldSuspended && this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
+        void this.ctx.resume().catch(() => undefined);
       }
       return;
     }
@@ -101,207 +97,230 @@ export class AudioEngine {
       const AudioContextClass =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.ctx = new AudioContextClass();
-      this.effectsRack = new EffectsRack(this.ctx);
-      this.isReady = true;
+      const ctx = new AudioContextClass({ latencyHint: 'interactive' });
+
+      const masterBus = ctx.createGain();
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -3;
+      limiter.knee.value = 2;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.12;
+      masterBus.connect(limiter);
+      limiter.connect(ctx.destination);
+
+      this.effectsRack = new EffectsRack(ctx, masterBus);
       this.effectsRack.updateParams(this.ampParams);
-      this.callbacks.onReady?.();
+      this.masterBus = masterBus;
+      this.ctx = ctx;
     } catch (err) {
       console.error('Web Audio initialization error:', err);
     }
   }
 
-  private getPluckedBuffer(midiNote: number, palmMute: boolean, isAcoustic: boolean): AudioBuffer {
-    if (!this.ctx) {
-      throw new Error('AudioContext not initialized');
-    }
-
-    const cacheKey = `${midiNote}_${palmMute ? 1 : 0}_${isAcoustic ? 1 : 0}`;
-    const cached = this.bufferCache.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const sampleRate = this.ctx.sampleRate;
-    const freq = 440 * Math.pow(2, (midiNote - 69) / 12);
-    const duration = palmMute ? 0.38 : isAcoustic ? 1.85 : 2.0;
-    const length = Math.floor(sampleRate * duration);
-    const buffer = this.ctx.createBuffer(1, length, sampleRate);
-    const output = buffer.getChannelData(0);
-
-    const N = Math.max(2, Math.round(sampleRate / freq));
-    const ring = new Float32Array(N);
-
-    let prevNoise = 0;
-    const brightness = palmMute ? 0.25 : isAcoustic ? 0.55 : 0.72;
-    for (let i = 0; i < N; i++) {
-      const white = Math.random() * 2 - 1;
-      prevNoise = prevNoise * (1 - brightness) + white * brightness;
-      ring[i] = prevNoise;
-    }
-
-    const baseDecay = palmMute ? 0.968 : isAcoustic ? 0.9945 : 0.9968;
-    const pitchComp = Math.min(0.0025, (freq / 1200) * 0.002);
-    const decay = Math.min(0.9985, baseDecay + pitchComp);
-
-    let ptr = 0;
-    let lastOut = 0;
-    for (let i = 0; i < length; i++) {
-      const current = ring[ptr];
-      let nextIdx = ptr + 1;
-      if (nextIdx === N) nextIdx = 0;
-      const next = ring[nextIdx];
-      let avg = (current + next) * 0.5 * decay;
-      if (palmMute) {
-        avg = avg * 0.72 + lastOut * 0.28;
-      }
-      ring[ptr] = avg;
-      lastOut = avg;
-      output[i] = current;
-      ptr = nextIdx;
-    }
-
-    const fadeSamples = Math.min(length, Math.floor(sampleRate * 0.04));
-    for (let i = 0; i < fadeSamples; i++) {
-      output[length - 1 - i] *= i / fadeSamples;
-    }
-
-    if (this.bufferCache.size > 260) {
-      const firstKey = this.bufferCache.keys().next().value;
-      if (firstKey !== undefined) {
-        this.bufferCache.delete(firstKey);
-      }
-    }
-    this.bufferCache.set(cacheKey, buffer);
-    return buffer;
-  }
-
-  public pluckString(
-    stringIdx: number,
-    fret: number,
-    velocity = 0.88,
-    scheduleTime: number | null = null,
-    customPalmMute: boolean | null = null
-  ): void {
-    this.init();
-    if (!this.isReady || !this.ctx || !this.effectsRack || fret < 0) return;
-
-    const now = scheduleTime !== null ? scheduleTime : this.ctx.currentTime;
-    const midiNote = TUNINGS[this.tuning][stringIdx] + fret + this.pitchOffset;
-    const pm = customPalmMute !== null ? customPalmMute : this.palmMute;
-    const buffer = this.getPluckedBuffer(midiNote, pm, this.ampParams.isAcoustic);
-
-    const prevVoice = this.activeVoices[stringIdx];
-    if (prevVoice) {
-      try {
-        prevVoice.gain.gain.cancelScheduledValues(now);
-        prevVoice.gain.gain.setValueAtTime(prevVoice.gain.gain.value, now);
-        prevVoice.gain.gain.linearRampToValueAtTime(0.0001, now + 0.015);
-        prevVoice.src.stop(now + 0.02);
-      } catch {
-        // Ignore already-stopped source nodes
-      }
-    }
-
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
-
-    const vGain = this.ctx.createGain();
-    vGain.gain.setValueAtTime(velocity * (pm ? 1.12 : 0.95), now);
-
-    src.connect(vGain);
-    vGain.connect(this.effectsRack.inputBus);
-    src.start(now);
-
-    this.activeVoices[stringIdx] = { src, gain: vGain };
-
-    const delayMs = Math.max(0, (now - this.ctx.currentTime) * 1000);
-    if (delayMs < 5) {
-      this.callbacks.onVisualPluck?.(stringIdx, fret, midiNote);
-    } else {
-      setTimeout(() => {
-        this.callbacks.onVisualPluck?.(stringIdx, fret, midiNote);
-      }, delayMs);
+  /**
+   * Freezes the audio clock (and everything already scheduled on it) until `resume()`.
+   * Used while the tab is hidden so songs pause instead of running on unseen.
+   */
+  public suspend(): void {
+    this.heldSuspended = true;
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => undefined);
     }
   }
 
-  public strum(fretted: readonly number[], direction: StrumDirection = 'down', velocityScale = 1): void {
+  public resume(): void {
+    this.heldSuspended = false;
+    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
+      void this.ctx.resume().catch(() => undefined);
+    }
+  }
+
+  public pluckString(stringIdx: number, fret: number, velocity = 0.88, when?: number): void {
     this.init();
-    if (!this.isReady || !this.ctx) return;
+    const ctx = this.ctx;
+    if (!ctx || !this.effectsRack || fret < 0 || stringIdx < 0 || stringIdx >= STRING_COUNT) return;
+
+    const startTime = when ?? ctx.currentTime;
+    const midiNote = STANDARD_TUNING[stringIdx] + fret + this.pitchOffset;
+    const palmMute = this.palmMute;
+
+    const previous = this.stringVoices[stringIdx];
+    if (previous) {
+      // A string can only sound one note: fade the old one out quickly instead of cutting it.
+      const g = previous.gain.gain;
+      g.cancelScheduledValues(startTime);
+      g.setValueAtTime(g.value, startTime);
+      g.linearRampToValueAtTime(0.0001, startTime + VOICE_STEAL_FADE_SEC);
+      previous.src.stop(startTime + VOICE_STEAL_FADE_SEC + 0.005);
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.getPluckedBuffer(ctx, midiNote, palmMute, this.ampParams.isAcoustic);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(velocity * (palmMute ? 1.12 : 0.95), startTime);
+    src.connect(gain);
+    gain.connect(this.effectsRack.inputBus);
+
+    const voice: StringVoice = { src, gain };
+    this.stringVoices[stringIdx] = voice;
+    src.onended = () => {
+      src.disconnect();
+      gain.disconnect();
+      if (this.stringVoices[stringIdx] === voice) this.stringVoices[stringIdx] = null;
+    };
+    src.start(startTime);
+  }
+
+  public strum(frets: FretShape, direction: StrumDirection = 'down', velocityScale = 1): void {
+    this.init();
+    if (!this.ctx) return;
 
     const now = this.ctx.currentTime;
-    const order = direction === 'down' ? [5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5];
-    const staggerSec = direction === 'down' ? 0.018 : 0.014;
-    let offset = 0;
+    const down = direction === 'down';
+    const order = down ? STRUM_ORDER_DOWN : STRUM_ORDER_UP;
+    const staggerSec = down ? 0.018 : 0.014;
+    let played = 0;
 
-    for (const sIdx of order) {
-      const fret = fretted[sIdx];
-      if (fret >= 0) {
-        const vel = Math.max(0.55, (direction === 'down' ? 0.9 - offset * 0.03 : 0.84 - offset * 0.02) * velocityScale);
-        this.pluckString(sIdx, fret, vel, now + offset * staggerSec);
-        offset++;
-      }
+    for (const stringIdx of order) {
+      const fret = frets[stringIdx];
+      if (fret < 0) continue;
+      const base = down ? 0.9 - played * 0.03 : 0.84 - played * 0.02;
+      this.pluckString(stringIdx, fret, Math.max(0.55, base * velocityScale), now + played * staggerSec);
+      played++;
     }
   }
 
-  /**
-   * Short damped scratch when a player misses a rhythm note.
-   */
+  /** Short damped scratch when the player hits a lane with no note on it. */
   public playMissScratch(): void {
     this.init();
-    if (!this.isReady || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
+    const ctx = this.ctx;
+    if (!ctx || !this.masterBus) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(115, now);
     osc.frequency.exponentialRampToValueAtTime(55, now + 0.09);
     gain.gain.setValueAtTime(0.14, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.masterBus);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.11);
   }
 
-  private prewarmStarted = false;
-
   /**
-   * Asynchronously synthesizes common open & chord MIDI buffers across idle slices
-   * so first strums never spike frame time.
+   * Synthesizes the buffers of the most common notes in small timer slices so the first
+   * strums after entering the stage do not have to generate them inside an input handler.
    */
   public prewarmCommonNotes(): void {
     this.init();
-    if (!this.isReady || !this.ctx || this.prewarmStarted) return;
+    const ctx = this.ctx;
+    if (!ctx || this.prewarmStarted) return;
     this.prewarmStarted = true;
 
-    const baseTuning = TUNINGS[this.tuning];
-    const commonFrets = [0, 1, 2, 3, 4, 5, 7];
+    const isAcoustic = this.ampParams.isAcoustic;
     const queue: number[] = [];
-    const seen = new Set<number>();
-    for (const openMidi of baseTuning) {
-      for (const f of commonFrets) {
-        const note = openMidi + f + this.pitchOffset;
-        if (!seen.has(note)) {
-          seen.add(note);
-          queue.push(note);
-        }
+    for (const openMidi of STANDARD_TUNING) {
+      for (const fret of PREWARM_FRETS) {
+        const note = openMidi + fret + this.pitchOffset;
+        if (!queue.includes(note)) queue.push(note);
       }
     }
 
-    const isAcoustic = this.ampParams.isAcoustic;
-    let idx = 0;
+    let next = 0;
     const step = (): void => {
-      if (!this.ctx || idx >= queue.length) return;
-      const end = Math.min(queue.length, idx + 2);
-      while (idx < end) {
-        this.getPluckedBuffer(queue[idx], false, isAcoustic);
-        idx++;
-      }
-      if (idx < queue.length) {
-        setTimeout(step, 14);
-      }
+      this.getPluckedBuffer(ctx, queue[next], false, isAcoustic);
+      next++;
+      if (next < queue.length) setTimeout(step, PREWARM_SLICE_MS);
     };
-    setTimeout(step, 16);
+    setTimeout(step, PREWARM_SLICE_MS);
+  }
+
+  private getPluckedBuffer(ctx: AudioContext, midiNote: number, palmMute: boolean, isAcoustic: boolean): AudioBuffer {
+    const cacheKey = midiNote * 4 + (palmMute ? 2 : 0) + (isAcoustic ? 1 : 0);
+    const cached = this.bufferCache.get(cacheKey);
+    if (cached) {
+      // Re-insert so the Map's insertion order doubles as least-recently-used order.
+      this.bufferCache.delete(cacheKey);
+      this.bufferCache.set(cacheKey, cached);
+      return cached;
+    }
+
+    const durationSec = palmMute ? 0.38 : isAcoustic ? 1.85 : 2.0;
+    const length = Math.floor(ctx.sampleRate * durationSec);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    synthesizePluck(buffer.getChannelData(0), ctx.sampleRate, midiToFrequency(midiNote), palmMute, isAcoustic);
+
+    if (this.bufferCache.size >= MAX_CACHED_BUFFERS) {
+      const oldestKey = this.bufferCache.keys().next().value;
+      if (oldestKey !== undefined) this.bufferCache.delete(oldestKey);
+    }
+    this.bufferCache.set(cacheKey, buffer);
+    return buffer;
+  }
+}
+
+/**
+ * Karplus-Strong plucked string rendered into `output`.
+ *
+ * The loop is: delay line (N samples) -> two-point average of the oldest sample and the one after
+ * it (the string's damping; shortens the loop by 0.5 samples) -> first-order allpass (fractional
+ * delay). The allpass supplies the non-integer part of the period; without it the pitch snaps to
+ * sampleRate / (N - 0.5) and high notes play audibly out of tune.
+ */
+export function synthesizePluck(
+  output: Float32Array,
+  sampleRate: number,
+  freq: number,
+  palmMute: boolean,
+  isAcoustic: boolean
+): void {
+  const length = output.length;
+  const period = sampleRate / freq;
+  // Keep the allpass delay within [0.2, 1.2) samples, where its phase response is well behaved.
+  const delayLen = Math.max(2, Math.floor(period + 0.3));
+  const allpassDelay = Math.max(0.2, period + 0.5 - delayLen);
+  const allpassCoef = (1 - allpassDelay) / (1 + allpassDelay);
+
+  const ring = new Float32Array(delayLen);
+  const brightness = palmMute ? 0.25 : isAcoustic ? 0.55 : 0.72;
+  let noise = 0;
+  for (let i = 0; i < delayLen; i++) {
+    noise = noise * (1 - brightness) + (Math.random() * 2 - 1) * brightness;
+    ring[i] = noise;
+  }
+
+  const baseDecay = palmMute ? 0.968 : isAcoustic ? 0.9945 : 0.9968;
+  const decay = Math.min(0.9985, baseDecay + Math.min(0.0025, (freq / 1200) * 0.002));
+
+  let ptr = 0;
+  let damped = 0;
+  let allpassIn = 0;
+  let allpassOut = 0;
+  for (let i = 0; i < length; i++) {
+    const current = ring[ptr];
+    const nextPtr = ptr + 1 === delayLen ? 0 : ptr + 1;
+    let avg = (current + ring[nextPtr]) * 0.5 * decay;
+    if (palmMute) avg = avg * 0.72 + damped * 0.28;
+    damped = avg;
+
+    allpassOut = allpassCoef * (avg - allpassOut) + allpassIn;
+    allpassIn = avg;
+    ring[ptr] = allpassOut;
+
+    output[i] = current;
+    ptr = nextPtr;
+  }
+
+  const fadeSamples = Math.min(length, Math.floor(sampleRate * 0.04));
+  for (let i = 0; i < fadeSamples; i++) {
+    output[length - 1 - i] *= i / fadeSamples;
   }
 }

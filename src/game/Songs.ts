@@ -1,28 +1,33 @@
 import type { PresetKey } from '../audio/AmpPresets';
+import type { FretShape } from '../theory/tunings';
 
 export type LaneIndex = 0 | 1 | 2 | 3;
+export const LANE_COUNT = 4;
+
+/** Per-note progress while a song is playing; kept outside the (immutable) chart. */
+export const NOTE_PENDING = 0;
+export const NOTE_HIT = 1;
+export const NOTE_MISSED = 2;
 
 export interface RhythmNote {
-  id: number;
   timeSec: number;
   lane: LaneIndex;
   label: string;
-  frets: [number, number, number, number, number, number];
-  isStar?: boolean;
-  hit?: boolean;
-  missed?: boolean;
+  frets: FretShape;
+  isStar: boolean;
 }
 
 export interface BackingStep {
   timeSec: number;
-  kick?: boolean;
-  snare?: boolean;
-  hat?: boolean;
-  openHat?: boolean;
-  crash?: boolean;
+  kick: boolean;
+  snare: boolean;
+  hat: boolean;
+  openHat: boolean;
+  crash: boolean;
+  /** Undefined on steps where the bass rests. */
   bassMidi?: number;
-  bassDur?: number;
-  isDownbeat?: boolean;
+  bassDur: number;
+  isDownbeat: boolean;
 }
 
 export interface ConcertSong {
@@ -33,16 +38,21 @@ export interface ConcertSong {
   bpm: number;
   preset: PresetKey;
   durationSec: number;
-  notes: RhythmNote[];
-  backing: BackingStep[];
+  /** Sorted by timeSec. */
+  notes: readonly RhythmNote[];
+  /** Sorted by timeSec. */
+  backing: readonly BackingStep[];
 }
 
 interface ProgressionBar {
   label: string;
   bassMidi: number;
-  frets: [number, number, number, number, number, number];
-  pattern: Array<{ eighthOffset: number; lane: LaneIndex; isStar?: boolean }>;
+  frets: FretShape;
+  pattern: ReadonlyArray<{ eighthOffset: number; lane: LaneIndex; isStar?: boolean }>;
 }
+
+const MIN_LEAD_IN_SEC = 2.0;
+const OUTRO_SEC = 2.2;
 
 function buildSong(
   id: string,
@@ -51,22 +61,28 @@ function buildSong(
   difficulty: string,
   bpm: number,
   preset: PresetKey,
-  bars: ProgressionBar[],
+  bars: readonly ProgressionBar[],
   repeatCount: number
 ): ConcertSong {
   const beatSec = 60 / bpm;
   const eighthSec = beatSec / 2;
-  const leadInSec = 2.0; // 2-second visual runway before first note
+  // Runway before the first note: long enough for the highway to scroll in and for a full
+  // four-beat count-in, even at slow tempos.
+  const leadInSec = Math.max(MIN_LEAD_IN_SEC, 4 * beatSec + 0.2);
 
   const notes: RhythmNote[] = [];
   const backing: BackingStep[] = [];
-  let noteId = 1;
 
-  // Count-in hi-hats during lead-in
+  // Count-in hi-hats during the lead-in runway
   for (let i = 0; i < 4; i++) {
     backing.push({
       timeSec: leadInSec - (4 - i) * beatSec,
+      kick: false,
+      snare: false,
       hat: true,
+      openHat: false,
+      crash: false,
+      bassDur: 0,
       isDownbeat: i === 0,
     });
   }
@@ -102,18 +118,19 @@ function buildSong(
 
       for (const hit of bar.pattern) {
         notes.push({
-          id: noteId++,
           timeSec: currentTime + hit.eighthOffset * eighthSec,
           lane: hit.lane,
           label: bar.label,
           frets: bar.frets,
-          isStar: hit.isStar,
+          isStar: hit.isStar === true,
         });
       }
 
       currentTime += 8 * eighthSec;
     }
   }
+
+  notes.sort((a, b) => a.timeSec - b.timeSec);
 
   return {
     id,
@@ -122,7 +139,7 @@ function buildSong(
     difficulty,
     bpm,
     preset,
-    durationSec: currentTime + 2.2,
+    durationSec: currentTime + OUTRO_SEC,
     notes,
     backing,
   };

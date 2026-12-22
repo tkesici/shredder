@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   getCoatedDrumheadTextures,
   getCymbalTextures,
@@ -15,7 +16,50 @@ function createCymbalGeometry(radius: number, bellRadius: number): THREE.LatheGe
     new THREE.Vector2(bellRadius + (radius - bellRadius) * 0.72, 0.004),
     new THREE.Vector2(radius, -0.006),
   ];
-  return new THREE.LatheGeometry(pts, 40);
+  const geo = new THREE.LatheGeometry(pts, 40);
+  // The cymbal maps are drawn top-down (concentric lathing), so project UVs planar instead of the lathe's polar unwrap
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, 0.5 + pos.getX(i) / (radius * 2), 0.5 + pos.getZ(i) / (radius * 2));
+  }
+  return geo;
+}
+
+/**
+ * Collapses a static prop hierarchy into one mesh per material (the kit is ~200 tiny parts
+ * but only 8 materials), baking every part's transform into the merged geometry.
+ */
+function mergeStaticMeshesByMaterial(source: THREE.Object3D, target: THREE.Group): void {
+  source.updateMatrixWorld(true);
+  const buckets = new Map<THREE.Material, { geometries: THREE.BufferGeometry[]; castShadow: boolean }>();
+  source.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const material = mesh.material as THREE.Material;
+    let bucket = buckets.get(material);
+    if (!bucket) {
+      bucket = { geometries: [], castShadow: false };
+      buckets.set(material, bucket);
+    }
+    bucket.geometries.push(mesh.geometry.clone().applyMatrix4(mesh.matrixWorld));
+    bucket.castShadow ||= mesh.castShadow;
+  });
+  const disposed = new Set<THREE.BufferGeometry>();
+  source.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh && !disposed.has(mesh.geometry)) {
+      disposed.add(mesh.geometry);
+      mesh.geometry.dispose();
+    }
+  });
+  for (const [material, bucket] of buckets) {
+    const merged = new THREE.Mesh(mergeGeometries(bucket.geometries), material);
+    for (const geo of bucket.geometries) geo.dispose();
+    merged.castShadow = bucket.castShadow;
+    merged.receiveShadow = true;
+    target.add(merged);
+  }
 }
 
 function buildTripodStand(
@@ -93,7 +137,9 @@ function buildDrumThrone(group: THREE.Group, x: number, z: number, yBase: number
  * lathe-profiled lathed B20 bronze cymbals, tripod boom stands, drum throne,
  * pedals, tension lugs, hoops, kick drum spurs, and a Shredder resonant kick head.
  */
-export function buildDetailedDrumKit(riserGroup: THREE.Group): DrumKitTargets {
+export function buildDetailedDrumKit(stageRiserGroup: THREE.Group): DrumKitTargets {
+  // Parts are assembled in a scratch group, then merged per material into `stageRiserGroup`
+  const riserGroup = new THREE.Group();
   const riser = new THREE.Mesh(
     new THREE.BoxGeometry(3.8, 0.36, 2.3),
     new THREE.MeshStandardMaterial({ color: 0x151414, roughness: 0.82, metalness: 0.12 })
@@ -104,6 +150,14 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): DrumKitTargets {
   riserGroup.add(riser);
 
   const yBase = 0.36;
+
+  const rug = new THREE.Mesh(
+    new THREE.BoxGeometry(2.7, 0.006, 2.0),
+    new THREE.MeshStandardMaterial({ color: 0x3a1418, roughness: 0.98, metalness: 0.0 })
+  );
+  rug.position.set(-0.1, yBase + 0.003, -0.1);
+  rug.receiveShadow = true;
+  riserGroup.add(rug);
 
   const shellMat = new THREE.MeshPhysicalMaterial({
     color: 0x450d0c,
@@ -196,11 +250,15 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): DrumKitTargets {
       kickGroup.add(lug);
     }
 
-    const spur = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.48, 8), chromeMat);
-    spur.position.set(side * (kickR + 0.06), -kickR * 0.52, 0.14);
-    spur.rotation.z = side * -0.52;
-    spur.rotation.x = 0.25;
-    kickGroup.add(spur);
+    // Spur: from a shell bracket at the front lower quarter down and outward to the riser
+    const spurTop = new THREE.Vector3(side * kickR * 0.82, -kickR * 0.5, kickLen * 0.3);
+    const spurFoot = new THREE.Vector3(side * (kickR + 0.1), -kickR - 0.02 + 0.006, kickLen * 0.3 + 0.1);
+    const spur = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, spurTop.distanceTo(spurFoot), 8), chromeMat);
+    spur.position.copy(spurTop).lerp(spurFoot, 0.5);
+    spur.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), spurFoot.clone().sub(spurTop).normalize());
+    const spurTip = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), rubberMat);
+    spurTip.position.copy(spurFoot);
+    kickGroup.add(spur, spurTip);
   }
   riserGroup.add(kickGroup);
 
@@ -370,21 +428,24 @@ export function buildDetailedDrumKit(riserGroup: THREE.Group): DrumKitTargets {
   };
 
   // Hi-Hat stand offset forward slightly out of boot toe clearance, connected cleanly above hi-hat pedal
-  addCymbalRig(0.49, -0.05, 0.86, 0.48, -0.06, 0.19, 0.05, 0.02, -0.02, true);
-  addCymbalRig(0.84, 0.28, 0.96, 0.64, 0.18, 0.28, 0.068, -0.16, -0.14, false);
-  addCymbalRig(-0.84, 0.28, 0.98, -0.66, 0.18, 0.3, 0.072, -0.16, 0.14, false);
-  addCymbalRig(-0.74, -0.12, 0.82, -0.56, -0.04, 0.31, 0.076, -0.12, 0.12, false);
+  addCymbalRig(0.49, -0.05, 0.8, 0.48, -0.06, 0.19, 0.05, 0.02, -0.02, true);
+  // Left crash clears the hi-hat pull rod; ride floats right of the rack tom; right crash sits high over the floor tom's far edge
+  addCymbalRig(0.98, 0.42, 1.04, 0.76, 0.28, 0.27, 0.066, -0.16, -0.14, false);
+  addCymbalRig(-1.0, 0.36, 0.98, -0.76, 0.36, 0.26, 0.072, -0.14, 0.12, false);
+  addCymbalRig(-1.16, -0.36, 1.12, -0.93, -0.28, 0.24, 0.062, -0.12, 0.16, false);
+
+  mergeStaticMeshesByMaterial(riserGroup, stageRiserGroup);
 
   return {
     yBase,
     thronePos: new THREE.Vector3(0, yBase + 0.48, -0.58),
     snarePos: new THREE.Vector3(0.22, yBase + 0.72, -0.10),
-    hiHatPos: new THREE.Vector3(0.48, yBase + 0.90, -0.06),
-    tom1Pos: new THREE.Vector3(0.18, yBase + 0.93, 0.13),
-    tom2Pos: new THREE.Vector3(-0.18, yBase + 0.92, 0.13),
+    hiHatPos: new THREE.Vector3(0.48, yBase + 0.83, -0.06),
+    tom1Pos: new THREE.Vector3(0.18, yBase + 0.945, 0.13),
+    tom2Pos: new THREE.Vector3(-0.18, yBase + 0.94, 0.13),
     floorTomPos: new THREE.Vector3(-0.46, yBase + 0.72, -0.10),
-    crashLPos: new THREE.Vector3(0.62, yBase + 1.0, 0.16),
-    ridePos: new THREE.Vector3(-0.54, yBase + 0.86, -0.04),
+    crashLPos: new THREE.Vector3(0.76, yBase + 1.08, 0.28),
+    ridePos: new THREE.Vector3(-0.76, yBase + 1.02, 0.36),
     kickPedalPos: new THREE.Vector3(-0.08, yBase + 0.04, -0.08),
     hiHatPedalPos: new THREE.Vector3(0.40, yBase + 0.04, -0.16),
   };
