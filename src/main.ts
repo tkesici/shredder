@@ -151,6 +151,8 @@ class BootSpinner {
     }
   }
 
+  private readonly savedViewport = new THREE.Vector4();
+
   private readonly tick = (now: number): void => {
     this.rafId = requestAnimationFrame(this.tick);
     const dt = Math.min(0.05, (now - this.lastMs) / 1000);
@@ -165,6 +167,10 @@ class BootSpinner {
     const renderer = this.engine.renderer;
     const canvas = renderer.domElement;
     const stageExposure = renderer.toneMappingExposure;
+    // The GPU warm-up keeps a one-pixel viewport and scissor on this shared renderer between its slices
+    renderer.getViewport(this.savedViewport);
+    const savedScissorTest = renderer.getScissorTest();
+    renderer.setScissorTest(false);
 
     renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight);
     renderer.setClearColor(this.backdrop, 1);
@@ -176,7 +182,8 @@ class BootSpinner {
     renderer.render(this.scene, this.camera);
     renderer.autoClear = true;
     renderer.toneMappingExposure = stageExposure;
-    renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight);
+    renderer.setViewport(this.savedViewport);
+    renderer.setScissorTest(savedScissorTest);
   }
 }
 

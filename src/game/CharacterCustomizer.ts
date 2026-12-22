@@ -403,7 +403,7 @@ function createShadesMesh(fit: HeadFit): THREE.Group {
 }
 
 /** Detaches previously generated head accessories and frees their GPU resources. */
-function removeHeadAccessories(headBone: THREE.Object3D): void {
+export function removeHeadAccessories(headBone: THREE.Object3D): void {
   for (let i = headBone.children.length - 1; i >= 0; i--) {
     const child = headBone.children[i];
     if (!child.name.startsWith('Custom')) continue;

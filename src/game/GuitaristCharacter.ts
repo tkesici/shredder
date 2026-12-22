@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { GuitarGeometrySpec, LoadedCharacterAsset, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
-import { applyCharacterAppearance, DEFAULT_APPEARANCE, type CharacterAppearance } from './CharacterCustomizer';
+import { applyCharacterAppearance, DEFAULT_APPEARANCE, removeHeadAccessories, type CharacterAppearance } from './CharacterCustomizer';
 import { disposeSkeletons } from '../engine/HumanIK';
 import { fretHandX, StandingGuitarHold, strumOffsetFor, type GuitarHoldState } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
@@ -76,6 +76,7 @@ export class GuitaristCharacter {
     if (this.model) {
       this.root.remove(this.model);
       disposeSkeletons(this.model);
+      if (this.headBone) removeHeadAccessories(this.headBone);
     }
 
     this.model = SkeletonUtils.clone(charAsset.template) as THREE.Group;

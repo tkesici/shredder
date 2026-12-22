@@ -186,6 +186,8 @@ export class GameController {
   private beatCount = 0;
 
   private readonly pressedCodes = new Set<string>();
+  /** Lane each physical key is currently holding down. */
+  private readonly heldLanes = new Map<string, LaneIndex>();
   private playInputEnabled = true;
 
   private running = false;
@@ -260,6 +262,7 @@ export class GameController {
     if (this.playInputEnabled === enabled) return;
     this.playInputEnabled = enabled;
     if (!enabled) this.releaseAllInput();
+    this.syncAudioHold();
   }
 
   public toggleMoveScheme(): void {
@@ -619,6 +622,7 @@ export class GameController {
     this.nextBackingIdx = 0;
     this.beatCount = 0;
     this.progressHudTimer = 0;
+    this.syncAudioHold();
   }
 
   private resetScore(): void {
@@ -655,8 +659,20 @@ export class GameController {
 
   private releaseAllInput(): void {
     this.pressedCodes.clear();
+    this.heldLanes.clear();
     this.highway.releaseAllLanes();
     this.stage.setMoveInput(0, 0, false);
+  }
+
+  /**
+   * Letters are matched by what is typed, so the on-screen key labels hold on every layout. Movement
+   * stays on its physical cluster, and a key without a plain Latin letter (Turkish dotless i, Cyrillic)
+   * falls back to its position.
+   */
+  private commandCode(e: KeyboardEvent): string {
+    const keys = MOVE_CODES[this.moveScheme];
+    const isMovement = e.code === keys.left || e.code === keys.right || e.code === keys.forward || e.code === keys.back;
+    return !isMovement && /^[a-z]$/i.test(e.key) ? `Key${e.key.toUpperCase()}` : e.code;
   }
 
   private laneFromCode(code: string): LaneIndex | -1 {
@@ -668,7 +684,7 @@ export class GameController {
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey || isTextEntryTarget(e.target)) return;
-    const code = e.code;
+    const code = this.commandCode(e);
     // A keyboard-focused button or link keeps its native Space/Enter activation
     if ((code === 'Space' || code === 'Enter') && isActivatableTarget(e.target)) return;
     if (DEFAULT_PREVENTED_CODES.has(code)) e.preventDefault();
@@ -676,7 +692,7 @@ export class GameController {
 
     if (this.handleShortcut(code) || !this.playInputEnabled) return;
 
-    this.pressedCodes.add(code);
+    this.pressedCodes.add(e.code);
     this.audio.init();
 
     if (code === 'Enter') {
@@ -687,6 +703,7 @@ export class GameController {
       const lane = this.laneFromCode(code);
       if (lane !== -1) {
         this.highway.setLaneHeld(lane, true);
+        this.heldLanes.set(e.code, lane);
         this.hitRhythmLane(lane);
       }
     } else {
@@ -748,8 +765,11 @@ export class GameController {
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
     this.pressedCodes.delete(e.code);
-    const lane = this.laneFromCode(e.code);
-    if (lane !== -1) this.highway.setLaneHeld(lane, false);
+    // Released by physical key: the typed character may differ from keydown once Shift changes
+    const lane = this.heldLanes.get(e.code);
+    if (lane === undefined) return;
+    this.heldLanes.delete(e.code);
+    this.highway.setLaneHeld(lane, false);
   };
 
   private readonly onWindowBlur = (): void => {
@@ -763,12 +783,17 @@ export class GameController {
   private readonly onVisibilityChange = (): void => {
     if (document.hidden) {
       this.releaseAllInput();
-      this.audio.suspend();
     } else {
-      this.audio.resume();
       this.lastFrameMs = performance.now();
     }
+    this.syncAudioHold();
   };
+
+  /** Freezes the audio clock, and with it the song, while the tab is hidden or a dialog covers a running song. */
+  private syncAudioHold(): void {
+    if (document.hidden || (this.rhythmPlaying && !this.playInputEnabled)) this.audio.suspend();
+    else this.audio.resume();
+  }
 
   // --- HUD --------------------------------------------------------------------------------
 

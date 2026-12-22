@@ -1159,7 +1159,9 @@ export class StageScene {
     const beat = this.elapsed * DRUM_BEATS_PER_SECOND;
     const beatFrac = beat - Math.floor(beat);
     const isFillBar = Math.floor(beat / 4) % 4 === 3;
-    const isBarStart = Math.floor(beat) % 4 === 0;
+    // The left stick lands on whole beats, so half a beat earlier it already heads for the next target.
+    const leftBeat = Math.floor(beat + 0.5);
+    const leftInFill = Math.floor(leftBeat / 4) % 4 === 3;
 
     drummer.position.y = 0.015;
     if (db.spine) db.spine.rotation.x = 0.1 + this.beatPulse * 0.04;
@@ -1187,9 +1189,9 @@ export class StageScene {
     const rightStroke = Math.pow(0.5 + 0.5 * Math.cos(rightPhase * Math.PI * 2), 3);
 
     const leftHit = this.tmpV4;
-    if (isFillBar) {
+    if (leftInFill) {
       leftHit.copy(targets.tom1Pos).y += DRUM_TIP_CLEARANCE;
-    } else if (isBarStart && beatFrac < 0.5) {
+    } else if (leftBeat % 4 === 0) {
       // Near edge of the crash, on top of the bow
       leftHit.copy(targets.crashLPos).add(this.drumCrashEdgeOffset);
     } else {
