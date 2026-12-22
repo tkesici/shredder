@@ -511,7 +511,7 @@ function createButtonGeometry(): THREE.BufferGeometry {
  * The strap is modelled as a taut band made of two planar runs hinged on a fore-aft line through a
  * point on top of the left shoulder: one plane holds the upper strap button, the other the tail
  * button. In each plane the band follows the convex hull of the body's cross-section (plus the
- * button), which is what a tensioned strap does: straight where it spans free, wrapped where it
+ * button and, on the tail side, the back of the guitar), which is what a tensioned strap does: straight where it spans free, wrapped where it
  * touches. Across its width the band is flat and tilts until it rests on the body evenly.
  */
 export class DynamicGuitarStrap {
@@ -532,6 +532,8 @@ export class DynamicGuitarStrap {
   private slotMatrices = new Float32Array(0);
   private vertexPositions = new Float32Array(0);
   private samplePositions = new Float32Array(0);
+  /** Back of the guitar body in character-root space. */
+  private guitarPositions = new Float32Array(0);
 
   private readonly frontRun = createRun();
   private readonly backRun = createRun();
@@ -636,6 +638,7 @@ export class DynamicGuitarStrap {
     let passes = 1;
     if (model !== this.model || spec !== this.spec) {
       if (model !== this.model) this.bindModel(model);
+      if (spec !== this.spec) this.guitarPositions = new Float32Array(spec.bodyBackPoints.length);
       this.spec = spec;
       this.frontRun.tilt.fill(0);
       this.backRun.tilt.fill(0);
@@ -695,6 +698,10 @@ export class DynamicGuitarStrap {
     this.tailAxis.copy(spec.tailStrapPinNormal).transformDirection(this.guitarToRoot);
     this.upperPin.copy(spec.upperStrapPin).applyMatrix4(this.guitarToRoot).addScaledVector(this.upperAxis, BUTTON_SEAT);
     this.tailPin.copy(spec.tailStrapPin).applyMatrix4(this.guitarToRoot).addScaledVector(this.tailAxis, BUTTON_SEAT);
+    const guitarBack = spec.bodyBackPoints;
+    for (let i = 0; i < guitarBack.length; i += 3) {
+      this.tmpA.fromArray(guitarBack, i).applyMatrix4(this.guitarToRoot).toArray(this.guitarPositions, i);
+    }
     this.placeButton(this.buttons[0], this.upperPin, this.upperAxis);
     this.placeButton(this.buttons[1], this.tailPin, this.tailAxis);
   }
@@ -785,7 +792,7 @@ export class DynamicGuitarStrap {
     count: number
   ): boolean {
     // Plane through the shoulder point and the button that contains the torso's fore-aft axis.
-    const { e1, e2, normal, tilt } = run;
+    const { e1, e2, normal } = run;
     e1.copy(this.torsoForward).multiplyScalar(forwardSign);
     const toPin = this.tmpA.subVectors(pin, this.shoulder);
     const pinU = toPin.dot(e1);
@@ -805,15 +812,35 @@ export class DynamicGuitarStrap {
     // Outermost body point per direction, among the cloud points under the strap. Each point is first
     // lowered by the band's tilt at its place across the width, so what is compared is how far it
     // would push the band's centre line out.
+    this.binRadius.fill(0);
+    const found = this.binSamples(this.samplePositions, cloud.sampleCount, run, centreU, centreV, rearLimit);
+    if (found < 8) return false;
+    if (run === this.backRun) {
+      this.binSamples(this.guitarPositions, this.guitarPositions.length / 3, run, centreU, centreV, rearLimit);
+    }
+
+    const pinBin = angleBin(pinU - centreU, pinV - centreV);
+    for (let chain = 0; chain < 3; chain++) this.wrapChain(run, chain, pinU, pinV, pinBin);
+    return this.writeRunStations(run, centreU, centreV, firstStation, stationStep, count);
+  }
+
+  /** Adds the points under the strap to the per-direction maxima and returns how many there were. */
+  private binSamples(
+    samples: Float32Array,
+    sampleCount: number,
+    run: StrapRun,
+    centreU: number,
+    centreV: number,
+    rearLimit: number
+  ): number {
+    const { e1, e2, normal, tilt } = run;
     const { binRadius, binU, binV } = this;
-    binRadius.fill(0);
-    const samples = this.samplePositions;
     const slab = HALF_WIDTH + SLAB_MARGIN;
     const ox = this.shoulder.x;
     const oy = this.shoulder.y;
     const oz = this.shoulder.z;
     let found = 0;
-    for (let s = 0; s < cloud.sampleCount; s++) {
+    for (let s = 0; s < sampleCount; s++) {
       const x = samples[s * 3] - ox;
       const y = samples[s * 3 + 1] - oy;
       const z = samples[s * 3 + 2] - oz;
@@ -838,11 +865,7 @@ export class DynamicGuitarStrap {
         }
       }
     }
-    if (found < 8) return false;
-
-    const pinBin = angleBin(pinU - centreU, pinV - centreV);
-    for (let chain = 0; chain < 3; chain++) this.wrapChain(run, chain, pinU, pinV, pinBin);
-    return this.writeRunStations(run, centreU, centreV, firstStation, stationStep, count);
+    return found;
   }
 
   /**

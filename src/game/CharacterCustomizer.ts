@@ -63,7 +63,7 @@ function getNormalizedAlbedoTexture(sourceMap: THREE.Texture, tintHex: number): 
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return sourceMap;
 
   try {

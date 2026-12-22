@@ -6,6 +6,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PresetKey } from '../audio/AmpPresets';
 import { prewarmCharacterHeadFit, type CharacterId } from './CharacterCustomizer';
+import { applyProceduralFace } from './FaceTexture';
 import { analyzeGuitar } from './GuitarDetail';
 import { buildTorsoSurfaceMap } from './GuitarStrap';
 import { prewarmStageTextures } from './StageTextures';
@@ -126,6 +127,8 @@ export interface GuitarGeometrySpec {
   neckBackZ12: number;
   /** Z of the body back at pickupX. */
   bodyBackZ: number;
+  /** Rearmost surface points of the body on a grid of about 1 cm, xyz triplets. The strap bears on these. */
+  bodyBackPoints: Float32Array;
 }
 
 export interface NormalizedGuitarAsset {
@@ -158,7 +161,7 @@ export interface SecondaryStageAssets {
   bassistClip: THREE.AnimationClip;
   drummerTemplate: THREE.Group;
   drummerClip: THREE.AnimationClip;
-  crowdTemplates: Array<{ template: THREE.Group; clip: THREE.AnimationClip }>;
+  crowdTemplates: THREE.Group[];
   bassGuitar: NormalizedGuitarAsset;
 }
 
@@ -392,9 +395,11 @@ function boneIndexSet(mesh: THREE.SkinnedMesh, names: ReadonlySet<string>): Set<
 interface SleeveExtent {
   origin: THREE.Vector3;
   axis: THREE.Vector3;
-  /** Distance along the upper arm (from the shoulder joint) at which the sleeve hem ends. */
+  /** Distance along the upper arm (from the shoulder joint) that the slanted hem covers all the way round. */
   hem: number;
 }
+
+const HEM_SECTORS = 6;
 
 /** Measures how far down each upper arm the short sleeve reaches, from the suit's own skinning. */
 function measureSleeves(root: THREE.Group, suitMesh: THREE.SkinnedMesh): SleeveExtent[] {
@@ -407,12 +412,19 @@ function measureSleeves(root: THREE.Group, suitMesh: THREE.SkinnedMesh): SleeveE
     const origin = arm.getWorldPosition(new THREE.Vector3());
     const axis = fore.getWorldPosition(new THREE.Vector3()).sub(origin).normalize();
     const suitArmBones = boneIndexSet(suitMesh, new Set([`${side}Arm`]));
-    let hem = 0;
+    // The hem is an open edge: its vertices are the last ones of the sleeve in each direction around the arm.
+    const hemBySector = new Float32Array(HEM_SECTORS);
     for (let i = 0; i < suitMesh.geometry.attributes.position.count; i++) {
       if (skinWeightOn(suitMesh.geometry, i, suitArmBones) < 0.4) continue;
       suitMesh.getVertexPosition(i, v).applyMatrix4(suitMesh.matrixWorld);
-      hem = Math.max(hem, v.sub(origin).dot(axis));
+      const along = v.sub(origin).dot(axis);
+      v.addScaledVector(axis, -along);
+      const angle = Math.atan2(v.z, v.x * axis.y - v.y * axis.x);
+      const sector = Math.min(HEM_SECTORS - 1, Math.floor(((angle + Math.PI) / (2 * Math.PI)) * HEM_SECTORS));
+      hemBySector[sector] = Math.max(hemBySector[sector], along);
     }
+    const covered = hemBySector.filter((along) => along > 0);
+    const hem = covered.length > 0 ? Math.min(...covered) : 0;
     sleeves.push({ origin, axis, hem });
   }
   return sleeves;
@@ -455,6 +467,7 @@ function stripCoveredMakeHumanGeometry(root: THREE.Group): void {
     const geo = bodyMesh.geometry.clone();
     const idxAttr = geo.index!;
     const vertHidden = new Uint8Array(geo.attributes.position.count);
+    const vertBareArm = new Uint8Array(vertHidden.length);
 
     for (let i = 0; i < vertHidden.length; i++) {
       const cw = skinWeightOn(geo, i, coverIdx);
@@ -469,6 +482,7 @@ function stripCoveredMakeHumanGeometry(root: THREE.Group): void {
         const dz = v.z - sleeve.origin.z;
         const alongArm = dx * sleeve.axis.x + dy * sleeve.axis.y + dz * sleeve.axis.z;
         const radialSq = dx * dx + dy * dy + dz * dz - alongArm * alongArm;
+        if (alongArm >= sleeve.hem - HEM_INSET && radialSq < UPPER_ARM_RADIUS * UPPER_ARM_RADIUS) vertBareArm[i] = 1;
         if (alongArm > -0.04 && alongArm < sleeve.hem - HEM_INSET && radialSq < UPPER_ARM_RADIUS * UPPER_ARM_RADIUS) {
           underSleeve = true;
         }
@@ -483,7 +497,10 @@ function stripCoveredMakeHumanGeometry(root: THREE.Group): void {
       const a = idxAttr.getX(i);
       const b = idxAttr.getX(i + 1);
       const c = idxAttr.getX(i + 2);
-      if (vertHidden[a] + vertHidden[b] + vertHidden[c] < 2) {
+      const hidden = vertHidden[a] + vertHidden[b] + vertHidden[c];
+      // The skin mesh is coarse: at the sleeve hem a partly covered triangle stays, or the cut leaves a sawtooth of gaps
+      const crossesHem = hidden === 2 && vertBareArm[a] + vertBareArm[b] + vertBareArm[c] > 0;
+      if (hidden < 2 || crossesHem) {
         kept.push(a, b, c);
       }
     }
@@ -582,7 +599,7 @@ function getShirtTextureWithoutVendorLogo(source: THREE.Texture): THREE.Texture 
   const canvas = document.createElement('canvas');
   canvas.width = image.width;
   canvas.height = image.height;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return source;
   ctx.drawImage(image, 0, 0);
 
@@ -646,7 +663,14 @@ function configureHumanMaterials(root: THREE.Group, isHero: boolean): void {
       mat.metalness = 0.0;
       mat.envMapIntensity = 0.45;
       // Rigs shipped without a skin albedo would otherwise render as chalk-white mannequins
-      if (!mat.map) mat.color.setHex(UNTEXTURED_SKIN_TONE);
+      if (!mat.map) {
+        const headBone = root.getObjectByName('Head');
+        if (headBone && (mesh as THREE.SkinnedMesh).isSkinnedMesh && !mesh.geometry.attributes.uv) {
+          applyProceduralFace(mesh as THREE.SkinnedMesh, headBone, UNTEXTURED_SKIN_TONE);
+        } else {
+          mat.color.setHex(UNTEXTURED_SKIN_TONE);
+        }
+      }
       if (mat.normalScale) mat.normalScale.set(0.75, 0.75);
     } else if (isEye) {
       mat.roughness = 0.12;
@@ -911,7 +935,7 @@ export async function loadCompleteStageBundle(
   for (const raw of [await downloads.crowdLead, await downloads.crowdWoman, await downloads.crowdCasual]) {
     const template = cloneHumanSceneWithIndependentMaterials(raw.scene);
     configureHumanMaterials(template, false);
-    crowdTemplates.push({ template, clip: buildIdleClip(template) });
+    crowdTemplates.push(template);
     await stepDone('Assembling the crowd...');
   }
 

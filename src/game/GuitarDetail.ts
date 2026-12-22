@@ -243,6 +243,53 @@ interface Survey {
   anchorZ: Float32Array;
 }
 
+const BACK_CELL = 0.01;
+
+/** Rearmost point of the body per grid cell; large triangles are sampled so flat low-poly backs are covered too. */
+function sampleBodyBack(root: THREE.Object3D, box: THREE.Box3, bodyEndX: number): Float32Array {
+  const columns = Math.ceil((bodyEndX - box.min.x) / BACK_CELL);
+  const rows = Math.ceil((box.max.y - box.min.y) / BACK_CELL) + 1;
+  const points = new Float32Array(columns * rows * 3).fill(NaN);
+  const add = (x: number, y: number, z: number): void => {
+    const column = Math.max(0, Math.floor((x - box.min.x) / BACK_CELL));
+    if (column >= columns) return;
+    const row = THREE.MathUtils.clamp(Math.floor((y - box.min.y) / BACK_CELL), 0, rows - 1);
+    const o = (row * columns + column) * 3;
+    if (points[o + 2] <= z) return;
+    points[o] = x;
+    points[o + 1] = y;
+    points[o + 2] = z;
+  };
+
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const { index, attributes } = mesh.geometry;
+    const pos = attributes.position;
+    const count = index ? index.count : pos.count;
+    for (let i = 0; i < count; i += 3) {
+      a.fromBufferAttribute(pos, index ? index.getX(i) : i).applyMatrix4(mesh.matrixWorld);
+      b.fromBufferAttribute(pos, index ? index.getX(i + 1) : i + 1).applyMatrix4(mesh.matrixWorld);
+      c.fromBufferAttribute(pos, index ? index.getX(i + 2) : i + 2).applyMatrix4(mesh.matrixWorld);
+      if (Math.min(a.x, b.x, c.x) > bodyEndX) continue;
+      const longest = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a));
+      const steps = THREE.MathUtils.clamp(Math.ceil(longest / BACK_CELL), 1, 48);
+      for (let u = 0; u <= steps; u++) {
+        for (let w = 0; w <= steps - u; w++) {
+          const wb = u / steps;
+          const wc = w / steps;
+          const wa = 1 - wb - wc;
+          add(a.x * wa + b.x * wb + c.x * wc, a.y * wa + b.y * wb + c.y * wc, a.z * wa + b.z * wb + c.z * wc);
+        }
+      }
+    }
+  });
+  return points.filter((value) => !Number.isNaN(value));
+}
+
 function surveyGuitar(root: THREE.Object3D, box: THREE.Box3, profile: GuitarProfile): Survey {
   const minX = box.min.x;
   const bins = Math.max(1, Math.ceil((box.max.x - minX) / BIN));
@@ -527,6 +574,7 @@ export function analyzeGuitar(id: GuitarId, root: THREE.Object3D, box: THREE.Box
     neckBackZNut: neckBackAt(p.nutX),
     neckBackZ12: Math.min(neckBackAt(fret12X), minOver(s, s.zBackCentre, fret12X - REACH, fret12X + REACH)),
     bodyBackZ: minOver(s, s.zMin, p.pickupX - REACH, p.pickupX + REACH),
+    bodyBackPoints: sampleBodyBack(root, box, p.fretboardEndX),
     upperStrapPinNormal: pinNormal(p.upperPin),
     tailStrapPinNormal: pinNormal(p.tailPin),
   };

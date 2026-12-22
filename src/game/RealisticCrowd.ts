@@ -218,7 +218,7 @@ export class RealisticCrowd {
 
     const templateCount = secondary.crowdTemplates.length;
     for (let t = 0; t < templateCount; t++) {
-      const template = secondary.crowdTemplates[t].template;
+      const template = secondary.crowdTemplates[t];
       this.variants.push(this.bakeVariant(template, VARIANT_POSES[(t * 2) % VARIANT_POSES.length]));
       this.variants.push(this.bakeVariant(template, VARIANT_POSES[(t * 2 + 1) % VARIANT_POSES.length]));
     }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { createArmRig, type ArmRig } from '../engine/HumanIK';
+import { createArmRig, disposeSkeletons, type ArmRig } from '../engine/HumanIK';
 import type { GuitarGeometrySpec, LoadedCharacterAsset, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
 import { applyCharacterAppearance, DEFAULT_APPEARANCE, type CharacterAppearance } from './CharacterCustomizer';
 import { fretHandX, poseFrettingArm, posePickingArm, strumOffsetFor } from './GuitarHoldPose';
@@ -120,7 +120,6 @@ function extractArmGeometry(mesh: THREE.SkinnedMesh): THREE.BufferGeometry | nul
  * same hold logic as the third-person player.
  */
 export class PovViewmodel {
-  public static readonly layout = LAYOUT; // TUNING
   public readonly root = new THREE.Group();
   private readonly swayPivot = new THREE.Group();
   private bodyModel: THREE.Group | null = null;
@@ -162,7 +161,10 @@ export class PovViewmodel {
   }
 
   public setCharacter(charAsset: LoadedCharacterAsset, appearance: CharacterAppearance): void {
-    if (this.bodyModel) this.swayPivot.remove(this.bodyModel);
+    if (this.bodyModel) {
+      this.swayPivot.remove(this.bodyModel);
+      disposeSkeletons(this.bodyModel);
+    }
     for (const geometry of this.armGeometries) geometry.dispose();
     this.armGeometries.length = 0;
 

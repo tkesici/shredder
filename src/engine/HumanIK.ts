@@ -493,3 +493,11 @@ export function getDigitTipWorld(chain: DigitChain, scale: number, out: THREE.Ve
   last.getWorldPosition(tmpJoint2);
   return out.add(tmpJoint2);
 }
+
+/** Frees the bone textures of a cloned rig; geometry and materials stay shared with its template. */
+export function disposeSkeletons(model: THREE.Object3D): void {
+  model.traverse((object) => {
+    const mesh = object as THREE.SkinnedMesh;
+    if (mesh.isSkinnedMesh) mesh.skeleton.dispose();
+  });
+}
