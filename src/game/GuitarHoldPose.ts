@@ -9,13 +9,16 @@ import {
   solveTwoBoneArmIK,
   type ArmRig,
 } from '../engine/HumanIK';
+import type { Fingering } from '../theory/fingering';
 import type { GuitarGeometrySpec } from './AssetLoader';
+import { FrettingHand } from './FrettingHand';
 import { buildTorsoSurfaceMap, sampleFrontZ, type TorsoSurfaceMap } from './GuitarStrap';
 
 /**
  * How a player holds a guitar: where a strapped instrument hangs on a standing body, and how the
- * fretting and picking arms, hands and fingers are solved onto it. Everything is derived from the
- * measured guitar spec and the measured rig, so it works for any guitar on any character.
+ * picking arm, hand and fingers are solved onto it (the fretting hand has its own module).
+ * Everything is derived from the measured guitar spec and the measured rig, so it works for any
+ * guitar on any character.
  */
 
 /** A guitar's normalised space expressed in world space: unit axes, uniform scale and both transforms. */
@@ -48,57 +51,6 @@ class GuitarFrame {
   }
 }
 
-interface NeckSection {
-  fretboardZ: number;
-  stringZ: number;
-  backZ: number;
-  halfWidth: number;
-  stringSpan: number;
-}
-
-/** Cross-section of the neck at guitar-space X, interpolated from the spec's nut / 5th / 12th fret measurements. */
-function measureNeckSection(spec: GuitarGeometrySpec, x: number, out: NeckSection): NeckSection {
-  const toFret12 = (spec.nutX - x) / (spec.nutX - spec.fret12X);
-  const alongScale = (spec.nutX - x) / spec.scaleLength;
-  // The back of the neck is only straight up to the heel, so it is extrapolated from nut and 5th fret.
-  const fret5Distance = spec.scaleLength * (1 - 2 ** (-5 / 12));
-  const toFret5 = Math.min((spec.nutX - x) / fret5Distance, 1.6);
-
-  out.fretboardZ = THREE.MathUtils.lerp(spec.fretboardZNut, spec.fretboardZ12, toFret12);
-  out.stringZ = THREE.MathUtils.lerp(spec.stringZNut, spec.stringZBridge, alongScale);
-  out.backZ = THREE.MathUtils.lerp(spec.neckBackZNut, spec.neckBackZ, toFret5);
-  out.halfWidth = THREE.MathUtils.lerp(spec.neckHalfWidthNut, spec.neckHalfWidth12, toFret12);
-  out.stringSpan = THREE.MathUtils.lerp(spec.stringSpanNut, spec.stringSpanBridge, alongScale);
-  return out;
-}
-
-/** Number of separately fretted/picked courses (a 12-string has six pairs). */
-function courseCount(spec: GuitarGeometrySpec): number {
-  return spec.stringCount > 6 ? spec.stringCount / 2 : spec.stringCount;
-}
-
-/** Guitar-space Y of a course given as a six-string index (0 = low E .. 5 = high E), snapped to a real course. */
-function courseY(spec: GuitarGeometrySpec, sixStringIndex: number, span: number): number {
-  const courses = courseCount(spec);
-  const snapped = Math.round((sixStringIndex / 5) * (courses - 1)) / (courses - 1);
-  return spec.neckCenterY + (0.5 - snapped) * span;
-}
-
-interface ChordShape {
-  /** Six-string course index pressed by index, middle, ring and little finger. */
-  readonly courses: readonly [number, number, number, number];
-  /** Fingers that hover above the strings instead of fretting. */
-  readonly lifted: readonly [boolean, boolean, boolean, boolean];
-}
-
-const CHORD_SHAPES: readonly ChordShape[] = [
-  { courses: [3, 1, 2, 4], lifted: [false, false, false, true] }, // E / Em
-  { courses: [4, 2, 1, 3], lifted: [false, false, false, true] }, // C
-  { courses: [1, 0, 4, 5], lifted: [false, false, false, false] }, // G
-  { courses: [3, 5, 4, 2], lifted: [false, false, false, true] }, // D / Dm
-  { courses: [0, 2, 1, 2], lifted: [false, true, false, false] }, // Power / barre root
-];
-
 /** Finger thickness as a fraction of its bone length; rigs with bigger hands have thicker fingers. */
 const FINGER_RADIUS_RATIO = 0.088;
 /** How far past the outer strings the pick travels in a full strum. */
@@ -106,26 +58,8 @@ const STRUM_OVERSHOOT = 0.012;
 /** Distance from the pick mesh's centre to its playing tip (see createGuitarPickMesh). */
 const PICK_TIP_FROM_CENTRE = 0.0135;
 
-/** Where the knuckle row hangs relative to the treble edge of the fretboard: below it and behind its surface. */
-const KNUCKLE_DROP = 0.03;
-const KNUCKLE_SETBACK = 0.006;
-/** Fretting palm inclination (radians the hand axis is raised from guitar +Z toward +Y): neutral and limits. */
-const FRET_PALM_ANGLE = 0.58;
-const FRET_PALM_ANGLE_MIN = 0.2;
-const FRET_PALM_ANGLE_MAX = 0.85;
 /** How far the hand turns from its neutral direction toward the forearm, so the wrist is not over-bent. */
 const WRIST_FOLLOW = 0.5;
-/** Height above the strings of a finger the chord shape does not use. */
-const LIFTED_FINGER_HEIGHT = 0.014;
-/** Fingertip bone-end height above the string plane, in finger radii (the pad compresses a little). */
-const FINGERTIP_PAD = 0.9;
-/** Share of a finger's full length it may span from knuckle to tip; further strings are left to longer fingers. */
-const MAX_FINGER_STRETCH = 0.9;
-/** Across-the-board reach at which a fretting finger lies about 45 degrees to the fretboard. */
-const FLAT_FINGER_REACH = 0.055;
-/** Thumb pad position on the back of the neck: across it (in half widths) and toward the nut from the index knuckle. */
-const THUMB_ACROSS_NECK = 0.3;
-const THUMB_AHEAD_OF_INDEX = 0.006;
 
 /** Neutral picking hand in guitar space: along the strings toward the neck, dropped to the treble side. */
 const PICK_HAND_FORWARD = new THREE.Vector3(0.78, -0.6, -0.16);
@@ -149,21 +83,8 @@ const SLEEVE_CLEARANCE = 0.004;
 const FRETTING_ELBOW_POLE = new THREE.Vector3(0.5, -0.8, -0.35);
 const PICKING_ELBOW_POLE = new THREE.Vector3(-0.75, 0.2, -0.6);
 
-/** Range of the fretting hand along the neck: its knuckle row stays this far from the nut and the 12th fret. */
-const FRET_HAND_NUT_MARGIN = 0.07;
-const FRET_HAND_BODY_MARGIN = 0.03;
-
 /** Where the pick waits between strums, as a strum offset (bass side negative). */
 const PICK_REST_OFFSET = -0.25;
-
-/** Guitar-space X of the fretting hand for a neck position of 0 (by the nut) .. 1 (by the 12th fret). */
-export function fretHandX(spec: GuitarGeometrySpec, neckPosition: number): number {
-  return THREE.MathUtils.lerp(
-    spec.nutX - FRET_HAND_NUT_MARGIN,
-    spec.fret12X + FRET_HAND_BODY_MARGIN,
-    THREE.MathUtils.clamp(neckPosition, 0, 1)
-  );
-}
 
 /**
  * Pick position across the strings (-1 .. +1) for a strum that was triggered with energy 1 and has
@@ -175,7 +96,6 @@ export function strumOffsetFor(strumEnergy: number, direction: number): number {
 }
 
 const frame = new GuitarFrame();
-const neck: NeckSection = { fretboardZ: 0, stringZ: 0, backZ: 0, halfWidth: 0, stringSpan: 0 };
 
 const handForward = new THREE.Vector3();
 const handPalm = new THREE.Vector3();
@@ -191,10 +111,8 @@ const swivelPole = new THREE.Vector3();
 const swivelGoal = new THREE.Vector3();
 const anchorPoint = new THREE.Vector3();
 const knucklePos = new THREE.Vector3();
-const knuckleLocal = new THREE.Vector3();
 const tipTarget = new THREE.Vector3();
 const tipDir = new THREE.Vector3();
-const digitPole = new THREE.Vector3();
 const offset = new THREE.Vector3();
 const pinchPoint = new THREE.Vector3();
 const pickDir = new THREE.Vector3();
@@ -253,96 +171,6 @@ function placeHand(arm: ArmRig, elbowPole: THREE.Vector3): void {
   forearmDir.copy(wristPos).sub(elbowPos).normalize();
   orientBoneAxes(arm.fore, arm.foreAxis, arm.forePalmAxis, forearmDir, handPalm);
   orientBoneAxes(arm.hand, arm.handFingerAxis, arm.handPalmAxis, handForward, handPalm);
-}
-
-/**
- * Orients the fretting hand for a palm inclination (radians the hand's forward axis is raised from the
- * guitar's +Z toward +Y) and sets `wristTarget` so the knuckle row lands on `anchorPoint`.
- */
-function aimFrettingHand(arm: ArmRig, palmAngle: number, scale: number): void {
-  frame.direction(0, Math.sin(palmAngle), Math.cos(palmAngle), handForward);
-  frame.direction(0, Math.cos(palmAngle), -Math.sin(palmAngle), handPalm);
-  computeAxesRotation(arm.handFingerAxis, arm.handPalmAxis, handForward, handPalm, handRotation);
-
-  const indexKnuckle = arm.fingers[0].joints[0].position;
-  const littleKnuckle = arm.fingers[3].joints[0].position;
-  offset.copy(indexKnuckle).add(littleKnuckle).multiplyScalar(0.5 * scale).applyQuaternion(handRotation);
-  wristTarget.copy(anchorPoint).sub(offset);
-}
-
-/**
- * Fretting hand: the palm sits under the neck, the four fingers wrap over the treble edge of the
- * fretboard and press their tips onto the strings of the chord shape, and the thumb pad rests on the
- * back of the neck.
- *
- * @param fretX guitar-space X the knuckles are centred on
- * @param elbowPole world-space direction the elbow should bend toward
- */
-export function poseFrettingArm(
-  arm: ArmRig,
-  guitarMatrixWorld: THREE.Matrix4,
-  spec: GuitarGeometrySpec,
-  fretX: number,
-  shapeIndex: number,
-  elbowPole: THREE.Vector3
-): void {
-  frame.set(guitarMatrixWorld);
-  measureNeckSection(spec, fretX, neck);
-  measureArm(arm);
-  const scale = worldScaleOf(arm.hand);
-  const fingerRadius = fingerLength(arm, 1) * FINGER_RADIUS_RATIO * scale;
-
-  // The row of knuckles hangs below the treble edge of the neck, about level with the neck's back.
-  frame
-    .point(fretX, spec.neckCenterY - neck.halfWidth, neck.fretboardZ, anchorPoint)
-    .addScaledVector(frame.y, -KNUCKLE_DROP * scale)
-    .addScaledVector(frame.z, -KNUCKLE_SETBACK * scale);
-
-  // First pass with the neutral grip shows where the forearm comes from; the palm then leans part of
-  // the way toward it so the wrist is not bent further than the grip needs.
-  aimFrettingHand(arm, FRET_PALM_ANGLE, scale);
-  predictArm(elbowPole);
-  forearmDir.copy(wristPos).sub(elbowPos);
-  const forearmAngle = Math.atan2(forearmDir.dot(frame.y), forearmDir.dot(frame.z));
-  const palmAngle = THREE.MathUtils.clamp(
-    THREE.MathUtils.lerp(FRET_PALM_ANGLE, forearmAngle, WRIST_FOLLOW),
-    FRET_PALM_ANGLE_MIN,
-    FRET_PALM_ANGLE_MAX
-  );
-  aimFrettingHand(arm, palmAngle, scale);
-  placeHand(arm, elbowPole);
-
-  const shape = CHORD_SHAPES[Math.abs(shapeIndex) % CHORD_SHAPES.length];
-  frame.direction(0, -0.35, 1, digitPole);
-  for (let f = 0; f < 4; f++) {
-    const chain = arm.fingers[f];
-    chain.joints[0].getWorldPosition(knucklePos);
-    knuckleLocal.copy(knucklePos).applyMatrix4(frame.inverse);
-
-    measureNeckSection(spec, knuckleLocal.x, neck);
-    const hover = fingerRadius * FINGERTIP_PAD + (shape.lifted[f] ? LIFTED_FINGER_HEIGHT * scale : 0);
-    // A string the finger cannot span without flattening onto the board is approached only as far as it reaches.
-    const stretch = (fingerLength(arm, f) * MAX_FINGER_STRETCH * scale) / frame.scale;
-    const rise = neck.stringZ + hover / frame.scale - knuckleLocal.z;
-    const maxAcross = Math.sqrt(Math.max(0, stretch * stretch - rise * rise));
-    const stringY = Math.min(courseY(spec, shape.courses[f], neck.stringSpan), knuckleLocal.y + maxAcross);
-    frame.point(knuckleLocal.x, stringY, neck.stringZ, tipTarget).addScaledVector(frame.z, hover);
-
-    // Fingers that reach far across the board lie flatter than ones fretting the near strings.
-    const reach = THREE.MathUtils.clamp((stringY - knuckleLocal.y) / FLAT_FINGER_REACH, 0.25, 1.1);
-    frame.direction(0, reach, -1, tipDir);
-    solveDigitChain(chain, tipTarget, tipDir, digitPole, scale);
-  }
-
-  arm.fingers[0].joints[0].getWorldPosition(knucklePos);
-  const indexX = knuckleLocal.copy(knucklePos).applyMatrix4(frame.inverse).x;
-  measureNeckSection(spec, indexX, neck);
-  frame
-    .point(indexX + THUMB_AHEAD_OF_INDEX, spec.neckCenterY + neck.halfWidth * THUMB_ACROSS_NECK, neck.backZ, tipTarget)
-    .addScaledVector(frame.z, -fingerRadius * 1.1);
-  frame.direction(0.3, 1, 0.12, tipDir);
-  frame.direction(0, -0.3, -1, digitPole);
-  solveDigitChain(arm.thumb, tipTarget, tipDir, digitPole, scale);
 }
 
 /**
@@ -420,7 +248,7 @@ export function posePickingArm(
   const indexProximal = index.lengths[0] * scale;
 
   const halfSweep = spec.stringSpanBridge * 0.5 + STRUM_OVERSHOOT;
-  const stringZ = THREE.MathUtils.lerp(spec.stringZNut, spec.stringZBridge, (spec.nutX - spec.pickupX) / spec.scaleLength);
+  const stringZ = spec.stringZ;
 
   // Neutral hand: along the strings pointing at the neck, dropped toward the treble side.
   frame.direction(PICK_HAND_FORWARD.x, PICK_HAND_FORWARD.y, PICK_HAND_FORWARD.z, handForward);
@@ -519,9 +347,9 @@ interface ThighSegment {
 }
 
 export interface GuitarHoldState {
-  /** Guitar-space X the fretting hand is centred on (see fretHandX). */
-  fretX: number;
-  chordShapeIndex: number;
+  /** What the fretting hand holds; null lets it idle with its index finger over `restFret`. */
+  fingering: Fingering | null;
+  restFret: number;
   /** Pick position across the strings, -1 .. +1 (bass side to treble side; see strumOffsetFor). */
   strumOffset: number;
 }
@@ -533,7 +361,7 @@ export interface GuitarHoldState {
  * Must be constructed while the model is still in its bind pose (before its AnimationMixer runs).
  */
 export class StandingGuitarHold {
-  private readonly leftArm: ArmRig | null;
+  private readonly frettingHand: FrettingHand | null;
   private readonly rightArm: ArmRig | null;
   private readonly torso: TorsoSurfaceMap;
   private readonly hips: THREE.Object3D | undefined;
@@ -560,7 +388,8 @@ export class StandingGuitarHold {
   private readonly pole = new THREE.Vector3();
 
   constructor(model: THREE.Object3D) {
-    this.leftArm = createArmRig(model, 'Left');
+    const leftArm = createArmRig(model, 'Left');
+    this.frettingHand = leftArm ? new FrettingHand(model, leftArm) : null;
     this.rightArm = createArmRig(model, 'Right');
     this.torso = buildTorsoSurfaceMap(model);
     this.hips = model.getObjectByName('Hips');
@@ -618,18 +447,22 @@ export class StandingGuitarHold {
     pivot.updateMatrixWorld(true);
   }
 
-  /** Poses both arms onto the guitar. Call after hangGuitar, once the mount's world matrix is current. */
+  /**
+   * Poses both arms onto the guitar. Call after hangGuitar, once the mount's world matrix is current.
+   * `dt` drives the fretting hand's moves between fingerings.
+   */
   public poseArms(
     characterRoot: THREE.Object3D,
     mount: THREE.Object3D,
     spec: GuitarGeometrySpec,
     state: GuitarHoldState,
+    dt: number,
     pick?: THREE.Object3D
   ): void {
     characterRoot.getWorldQuaternion(this.rootRotation);
-    if (this.leftArm) {
+    if (this.frettingHand) {
       this.pole.copy(FRETTING_ELBOW_POLE).applyQuaternion(this.rootRotation);
-      poseFrettingArm(this.leftArm, mount.matrixWorld, spec, state.fretX, state.chordShapeIndex, this.pole);
+      this.frettingHand.update(mount.matrixWorld, spec, state.fingering, state.restFret, this.pole, dt);
     }
     if (this.rightArm) {
       this.pole.copy(PICKING_ELBOW_POLE).applyQuaternion(this.rootRotation);

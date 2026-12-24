@@ -483,6 +483,304 @@ export function curlDigit(
   aimBoneAxis(chain.joints[2], chain.axes[2], tmpChainAim);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Digits posed by joint angles
+// ---------------------------------------------------------------------------------------------
+
+/** Angles that pose one digit, in radians: sideways spread of its first joint, then the flexion of its three joints. */
+export const DIGIT_ANGLE_COUNT = 4;
+
+/**
+ * A digit described in the space of its hand bone, so that it can be posed by anatomical joint
+ * angles whatever local axes and bind pose the rig uses, together with the measured shape of its
+ * skin. Lengths are in model units.
+ */
+export interface DigitModel {
+  readonly chain: DigitChain;
+  /** First joint, in hand space. */
+  readonly base: THREE.Vector3;
+  /**
+   * Hand-space unit frame of the digit at zero angles: `forward` along the straight digit,
+   * `palmward` the way its pad faces and it curls, `side` the way positive spread swings it (the
+   * fingers spread toward the thumb).
+   */
+  readonly forward: THREE.Vector3;
+  readonly palmward: THREE.Vector3;
+  readonly side: THREE.Vector3;
+  /** Per joint, the rotation from bone space to the frame (along the bone, hinge axis, their cross product). */
+  readonly localFrames: readonly [THREE.Quaternion, THREE.Quaternion, THREE.Quaternion];
+  /** The bind pose expressed in digit angles. */
+  readonly restAngles: readonly [number, number, number, number];
+  /** Per phalanx: half the thickness of the flesh, and how far its centreline lies palmward of the bone. */
+  readonly radii: readonly [number, number, number];
+  readonly fleshOffsets: readonly [number, number, number];
+  /** Distance from the last joint to the far end of the fingertip, along the bone. */
+  readonly tipLength: number;
+  /**
+   * Sphere that stands in for the fingertip: its centre in the last phalanx's frame (along the bone,
+   * palmward, along the hinge) and its radius.
+   */
+  readonly tipCentre: THREE.Vector3;
+  readonly tipRadius: number;
+  /** Skin vertices of the last phalanx as triples in that same frame; contact is found on these. */
+  readonly tipSkin: Float32Array;
+}
+
+/** The digits of one hand, ready to be posed by angles. */
+export interface HandModel {
+  /** Index, middle, ring, little. */
+  readonly fingers: readonly DigitModel[];
+  readonly thumb: DigitModel;
+  /** Half the thickness of the palm and how far its mid-plane lies palmward of the hand bone's knuckle plane. */
+  readonly palmHalfThickness: number;
+  readonly palmOffset: number;
+}
+
+/** Smallest bend between two thumb bones in the bind pose from which the thumb's hinge axis can be read. */
+const MIN_BIND_CURL = 0.07;
+/** Part of a phalanx, as fractions of its length, whose skin gives its thickness (clear of the joints). */
+const SHAFT_START = 0.25;
+const SHAFT_END = 0.9;
+/** The pad of a fingertip is looked for beyond this fraction of the tip's length. */
+const PAD_START = 0.35;
+const DEFAULT_DIGIT_RADIUS = 0.008;
+/** Band of the palm between wrist and knuckles, as fractions of the knuckle distance, that gives its thickness. */
+const PALM_BAND_START = 0.35;
+const PALM_BAND_END = 0.85;
+/** Skin weight above which a vertex is taken to move rigidly with a bone. */
+const RIGID_SKIN_WEIGHT = 0.5;
+
+interface PhalanxSkin {
+  /** (along, palmward, hinge) triples of the vertices bound to the phalanx. */
+  readonly points: number[];
+}
+
+const digitForward = new THREE.Vector3();
+const digitHinge = new THREE.Vector3();
+const digitDir = new THREE.Vector3();
+const digitThird = new THREE.Vector3();
+const digitBasis = new THREE.Matrix4();
+const digitRotation = new THREE.Quaternion();
+const digitParentInverse = new THREE.Quaternion();
+
+/**
+ * Builds the angle model of one digit from its bind pose. `forward`, `palmward` and `side` are the
+ * hand-space frame its angles are measured in; `handInverse` is the hand bone's inverse world rotation.
+ */
+function createDigitModel(
+  chain: DigitChain,
+  forward: THREE.Vector3,
+  palmward: THREE.Vector3,
+  side: THREE.Vector3,
+  handInverse: THREE.Quaternion,
+  skin: readonly PhalanxSkin[]
+): DigitModel {
+  const hinge = new THREE.Vector3().crossVectors(forward, palmward);
+  const localFrames: THREE.Quaternion[] = [];
+  const bindDirs: THREE.Vector3[] = [];
+  const boneRotation = new THREE.Quaternion();
+  const boneHinge = new THREE.Vector3();
+  for (let j = 0; j < 3; j++) {
+    chain.joints[j].getWorldQuaternion(boneRotation).premultiply(handInverse);
+    const dir = chain.axes[j].clone().applyQuaternion(boneRotation);
+    bindDirs.push(dir);
+    // The bone hinges about the digit's axis as nearly as its own bind direction allows.
+    boneHinge.copy(hinge).addScaledVector(dir, -hinge.dot(dir)).normalize().applyQuaternion(boneRotation.invert());
+    setOrthonormalBasis(digitBasis, chain.axes[j], boneHinge);
+    localFrames.push(new THREE.Quaternion().setFromRotationMatrix(digitBasis).invert());
+  }
+
+  const spread = Math.atan2(bindDirs[0].dot(side), bindDirs[0].dot(forward));
+  const spreadForward = new THREE.Vector3().copy(forward).multiplyScalar(Math.cos(spread)).addScaledVector(side, Math.sin(spread));
+  const inclination = bindDirs.map((dir) => Math.atan2(dir.dot(palmward), dir.dot(spreadForward)));
+  const restAngles: [number, number, number, number] = [spread, inclination[0], inclination[1] - inclination[0], inclination[2] - inclination[1]];
+
+  const radii: [number, number, number] = [0, 0, 0];
+  const fleshOffsets: [number, number, number] = [0, 0, 0];
+  for (let j = 2; j >= 0; j--) {
+    const points = skin[j].points;
+    const length = chain.lengths[j];
+    let low = Infinity;
+    let high = -Infinity;
+    let left = Infinity;
+    let right = -Infinity;
+    let count = 0;
+    for (let pass = 0; pass < 2 && count < 3; pass++) {
+      // Second pass: too few vertices on the shaft (a coarse mesh), so take the whole phalanx.
+      for (let o = 0; o < points.length; o += 3) {
+        if (pass === 0 && (points[o] < SHAFT_START * length || points[o] > SHAFT_END * length)) continue;
+        low = Math.min(low, points[o + 1]);
+        high = Math.max(high, points[o + 1]);
+        left = Math.min(left, points[o + 2]);
+        right = Math.max(right, points[o + 2]);
+        count++;
+      }
+    }
+    if (count >= 3) {
+      radii[j] = Math.min(high - low, right - left) / 2;
+      fleshOffsets[j] = (high + low) / 2;
+    } else {
+      // No skin of its own: a phalanx is at least as thick as the one after it.
+      radii[j] = j < 2 ? radii[j + 1] : DEFAULT_DIGIT_RADIUS;
+      fleshOffsets[j] = j < 2 ? fleshOffsets[j + 1] : 0;
+    }
+  }
+
+  const tipPoints = skin[2].points;
+  let tipLength = chain.lengths[2];
+  for (let o = 0; o < tipPoints.length; o += 3) tipLength = Math.max(tipLength, tipPoints[o]);
+  let padDepth = -Infinity;
+  let backDepth = -Infinity;
+  let left = Infinity;
+  let right = -Infinity;
+  for (let o = 0; o < tipPoints.length; o += 3) {
+    if (tipPoints[o] < PAD_START * tipLength) continue;
+    padDepth = Math.max(padDepth, tipPoints[o + 1]);
+    backDepth = Math.max(backDepth, -tipPoints[o + 1]);
+    left = Math.min(left, tipPoints[o + 2]);
+    right = Math.max(right, tipPoints[o + 2]);
+  }
+  const hasPad = Number.isFinite(padDepth) && padDepth + backDepth > 0;
+  const tipRadius = hasPad ? Math.min((padDepth + backDepth) / 2, (right - left) / 2, tipLength / 2) : radii[2];
+  const tipCentre = hasPad
+    ? new THREE.Vector3(tipLength - tipRadius, padDepth - tipRadius, (left + right) / 2)
+    : new THREE.Vector3(tipLength - tipRadius, 0, 0);
+
+  return {
+    chain,
+    base: chain.joints[0].position.clone(),
+    forward,
+    palmward,
+    side,
+    localFrames: [localFrames[0], localFrames[1], localFrames[2]],
+    restAngles,
+    radii,
+    fleshOffsets,
+    tipLength,
+    tipCentre,
+    tipRadius,
+    tipSkin: new Float32Array(tipPoints),
+  };
+}
+
+/**
+ * Measures the digits of one hand for posing by angles, including their skin. Like createArmRig it
+ * needs the model in its bind pose. Returns null if a digit does not hang directly off the hand bone.
+ */
+export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel | null {
+  const chains = [...arm.fingers, arm.thumb];
+  if (chains.some((chain) => chain.joints[0].parent !== arm.hand)) return null;
+
+  model.updateMatrixWorld(true);
+  const handRotation = arm.hand.getWorldQuaternion(new THREE.Quaternion());
+  const handInverse = handRotation.clone().invert();
+  const handPosition = arm.hand.getWorldPosition(new THREE.Vector3());
+  const worldScale = new THREE.Vector3().setFromMatrixColumn(arm.hand.matrixWorld, 0).length();
+
+  // The thumb curls about its own axis, which its bind pose shows as the bend between its bones.
+  const thumbDirs = arm.thumb.joints.map((joint, j) =>
+    arm.thumb.axes[j].clone().applyQuaternion(joint.getWorldQuaternion(new THREE.Quaternion()).premultiply(handInverse))
+  );
+  const thumbForward = thumbDirs[0];
+  const thumbHinge = new THREE.Vector3().crossVectors(thumbDirs[0], thumbDirs[1]);
+  if (thumbHinge.length() < MIN_BIND_CURL) {
+    // A straight bind pose: the thumb then sweeps across the palm, toward the little finger.
+    thumbHinge.crossVectors(arm.handPalmAxis, thumbForward);
+    if (digitDir.crossVectors(thumbHinge, thumbForward).dot(arm.handThumbSideAxis) > 0) thumbHinge.negate();
+  }
+  thumbHinge.addScaledVector(thumbForward, -thumbHinge.dot(thumbForward)).normalize();
+  const thumbPalmward = new THREE.Vector3().crossVectors(thumbHinge, thumbForward);
+
+  const frames = chains.map((_chain, d) =>
+    d < 4
+      ? { forward: arm.handFingerAxis, palmward: arm.handPalmAxis, side: arm.handThumbSideAxis }
+      : { forward: thumbForward, palmward: thumbPalmward, side: thumbHinge }
+  );
+
+  // World-space bind frame of every digit bone, to sort the skin into.
+  const boneSlots = new Map<THREE.Object3D, number>();
+  const boneOrigins: THREE.Vector3[] = [];
+  const boneAxes: THREE.Vector3[][] = [];
+  const skin: PhalanxSkin[][] = [];
+  const boneRotation = new THREE.Quaternion();
+  chains.forEach((chain, d) => {
+    skin.push([{ points: [] }, { points: [] }, { points: [] }]);
+    const hinge = new THREE.Vector3().crossVectors(frames[d].forward, frames[d].palmward).applyQuaternion(handRotation);
+    for (let j = 0; j < 3; j++) {
+      const joint = chain.joints[j];
+      boneSlots.set(joint, d * 3 + j);
+      boneOrigins.push(joint.getWorldPosition(new THREE.Vector3()));
+      const along = chain.axes[j].clone().applyQuaternion(joint.getWorldQuaternion(boneRotation));
+      const across = hinge.clone().addScaledVector(along, -hinge.dot(along)).normalize();
+      boneAxes.push([along, new THREE.Vector3().crossVectors(across, along), across]);
+    }
+  });
+
+  const palm = { low: Infinity, high: -Infinity };
+  const palmNormal = arm.handPalmAxis.clone().applyQuaternion(handRotation);
+  const fingerDir = arm.handFingerAxis.clone().applyQuaternion(handRotation);
+  const thumbSide = arm.handThumbSideAxis.clone().applyQuaternion(handRotation);
+  const knuckleDistance = arm.fingers[1].joints[0].position.length() * worldScale;
+  // The ball of the thumb would double the reading, so only the half below the middle knuckle counts.
+  const middleKnuckleSide = arm.fingers[1].joints[0].position.dot(arm.handThumbSideAxis) * worldScale;
+  const vertex = new THREE.Vector3();
+  model.traverse((object) => {
+    const mesh = object as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || !mesh.skeleton.bones.includes(arm.hand as THREE.Bone)) return;
+    const slotOfBone = mesh.skeleton.bones.map((bone) => (bone === arm.hand ? -2 : (boneSlots.get(bone) ?? -1)));
+    const skinIndex = mesh.geometry.attributes.skinIndex;
+    const skinWeight = mesh.geometry.attributes.skinWeight;
+    for (let i = 0; i < skinIndex.count; i++) {
+      let slot = -1;
+      for (let k = 0; k < 4; k++) {
+        if (skinWeight.getComponent(i, k) >= RIGID_SKIN_WEIGHT) slot = slotOfBone[skinIndex.getComponent(i, k)];
+      }
+      if (slot === -1) continue;
+      mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld);
+      if (slot === -2) {
+        vertex.sub(handPosition);
+        const along = vertex.dot(fingerDir) / knuckleDistance;
+        if (along < PALM_BAND_START || along > PALM_BAND_END || vertex.dot(thumbSide) > middleKnuckleSide) continue;
+        palm.low = Math.min(palm.low, vertex.dot(palmNormal));
+        palm.high = Math.max(palm.high, vertex.dot(palmNormal));
+        continue;
+      }
+      vertex.sub(boneOrigins[slot]).divideScalar(worldScale);
+      const axes = boneAxes[slot];
+      skin[Math.floor(slot / 3)][slot % 3].points.push(vertex.dot(axes[0]), vertex.dot(axes[1]), vertex.dot(axes[2]));
+    }
+  });
+
+  const digits = chains.map((chain, d) => createDigitModel(chain, frames[d].forward, frames[d].palmward, frames[d].side, handInverse, skin[d]));
+  const hasPalm = palm.high > palm.low;
+  return {
+    fingers: digits.slice(0, 4),
+    thumb: digits[4],
+    palmHalfThickness: hasPalm ? (palm.high - palm.low) / (2 * worldScale) : digits[1].radii[0],
+    palmOffset: hasPalm ? (palm.high + palm.low) / (2 * worldScale) : 0,
+  };
+}
+
+/**
+ * Poses a digit from its angles (`angles[offset]` spread, then the flexion of its three joints),
+ * writing the local rotation of its three bones.
+ */
+export function poseDigit(digit: DigitModel, angles: ArrayLike<number>, offset = 0): void {
+  const spread = angles[offset];
+  digitForward.copy(digit.forward).multiplyScalar(Math.cos(spread)).addScaledVector(digit.side, Math.sin(spread));
+  digitHinge.crossVectors(digitForward, digit.palmward);
+  digitParentInverse.identity();
+  let inclination = 0;
+  for (let j = 0; j < 3; j++) {
+    inclination += angles[offset + 1 + j];
+    digitDir.copy(digitForward).multiplyScalar(Math.cos(inclination)).addScaledVector(digit.palmward, Math.sin(inclination));
+    digitBasis.makeBasis(digitDir, digitHinge, digitThird.crossVectors(digitDir, digitHinge));
+    digitRotation.setFromRotationMatrix(digitBasis).multiply(digit.localFrames[j]);
+    digit.chain.joints[j].quaternion.copy(digitParentInverse).multiply(digitRotation);
+    digitParentInverse.copy(digitRotation).invert();
+  }
+}
+
 const tmpTipQ = new THREE.Quaternion();
 
 /** World position of a digit's tip (end of the last phalanx). */

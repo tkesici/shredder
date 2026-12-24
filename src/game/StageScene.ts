@@ -3,6 +3,8 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { PresetKey } from '../audio/AmpPresets';
 import { ConcertRenderer } from '../engine/ConcertRenderer';
 import { alignBoneBasisYZ, solveTwoBoneArmIK } from '../engine/HumanIK';
+import { bassNoteFingering } from '../theory/fingering';
+import type { FretShape } from '../theory/tunings';
 import { buildConcertArena, type ArenaBuildResult } from './ArenaBuilder';
 import {
   GUITAR_CATALOG,
@@ -16,6 +18,7 @@ import {
 } from './AssetLoader';
 import type { CharacterAppearance } from './CharacterCustomizer';
 import { buildDetailedDrumKit, type DrumKitTargets } from './DrumKitBuilder';
+import { REST_FRET } from './FrettingHand';
 import { StandingGuitarHold, type GuitarHoldState } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
@@ -174,8 +177,7 @@ export class StageScene {
   private bassMount: THREE.Group | null = null;
   private bassPick: THREE.Mesh | null = null;
   private bassSpec: GuitarGeometrySpec | null = null;
-  private readonly bassHoldState: GuitarHoldState = { fretX: 0, chordShapeIndex: 4, strumOffset: 0 };
-  private bassLineTime = 0;
+  private readonly bassHoldState: GuitarHoldState = { fingering: null, restFret: REST_FRET, strumOffset: 0 };
 
   private drummerMixer: THREE.AnimationMixer | null = null;
   private drummerModel: THREE.Group | null = null;
@@ -739,35 +741,31 @@ export class StageScene {
     this.hype = THREE.MathUtils.clamp(hype01, 0, 1);
   }
 
-  public triggerGuitarHit(
-    direction: 'down' | 'up' = 'down',
-    stringIdx?: number,
-    fretRatio = 0.28,
-    chordIdx = 0
-  ): void {
-    if (stringIdx !== undefined) {
-      this.triggerStringPluck(stringIdx, fretRatio, chordIdx);
+  /** The lead plays the chord shape `frets`: one string of it when `pluck` is set, otherwise a strum. */
+  public triggerGuitarHit(direction: 'down' | 'up', frets: FretShape, pluck = false): void {
+    if (pluck) {
+      this.guitarist.triggerStringPluck(frets);
+      this.povViewmodel.triggerStringPluck(frets);
     } else {
-      this.triggerStrum(direction, fretRatio, chordIdx);
+      this.guitarist.triggerStrum(direction, frets);
+      this.povViewmodel.triggerStrum(direction, frets);
     }
   }
 
-  public triggerStrum(direction: 'down' | 'up' = 'down', fretRatio = 0.28, chordIdx = 0): void {
-    this.guitarist.triggerStrum(direction, fretRatio, chordIdx);
-    this.povViewmodel.triggerStrum(direction, fretRatio, chordIdx);
-  }
-
-  public triggerStringPluck(stringIdx: number, fretRatio = 0.35, chordIdx = 0): void {
-    this.guitarist.triggerStringPluck(stringIdx, fretRatio, chordIdx);
-    this.povViewmodel.triggerStringPluck(stringIdx, fretRatio, chordIdx);
+  /** The bassist frets the note (MIDI number, any octave) the backing track sounds now. */
+  public triggerBassNote(midi: number): void {
+    this.bassHoldState.fingering = bassNoteFingering(midi);
   }
 
   public triggerBeat(isDownbeat = false): void {
     this.beatPulse = Math.max(this.beatPulse, isDownbeat ? 1.0 : 0.6);
   }
 
-  public triggerRockJump(): boolean {
-    return this.guitarist.triggerRockJump();
+  /** Starts the lead's rock jump with a strum of `frets`; false while a jump is still in the air. */
+  public triggerRockJump(frets: FretShape): boolean {
+    if (!this.guitarist.triggerRockJump(frets)) return false;
+    this.povViewmodel.triggerStrum('down', frets);
+    return true;
   }
 
   private readonly invalidateThumbLayout = (): void => {
@@ -973,13 +971,10 @@ export class StageScene {
       const spec = this.bassSpec;
       this.bassistHold.hangGuitar(this.bassistModel, this.bassPivot, this.bassMount, spec);
 
-      // Walks a slow root-note line between the 3rd and 7th fret and picks on the beat.
-      this.bassLineTime += dt;
-      const linePhase = 0.5 + 0.5 * Math.sin(this.bassLineTime * 0.45);
+      // Frets whatever note the backing track last sounded (see triggerBassNote) and picks on the beat.
       const hold = this.bassHoldState;
-      hold.fretX = spec.nutX - spec.scaleLength * THREE.MathUtils.lerp(0.19, 0.31, linePhase);
       hold.strumOffset = -0.55 + this.beatPulse * 0.35;
-      this.bassistHold.poseArms(this.bassistModel, this.bassMount, spec, hold, this.bassPick ?? undefined);
+      this.bassistHold.poseArms(this.bassistModel, this.bassMount, spec, hold, dt, this.bassPick ?? undefined);
 
       this.bassistStrap?.update(this.bassistModel, this.bassistModel, this.bassMount, spec);
     }

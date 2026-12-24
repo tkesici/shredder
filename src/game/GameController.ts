@@ -102,6 +102,7 @@ const CHEER_COOLDOWN_MS = 2600;
 const PROGRESS_HUD_INTERVAL_SEC = 0.1;
 const MAX_FRAME_DT_SEC = 0.05;
 const BEAT_QUEUE_SIZE = 16;
+const BASS_QUEUE_SIZE = 16;
 /** Minimum accuracy (%) for 5, 4, 3 and 2 stars. */
 const STAR_THRESHOLDS = [92, 80, 65, 45] as const;
 
@@ -152,7 +153,6 @@ export class GameController {
   private backingBandOn = true;
 
   private activeChord: ChordDefinition = CHORD_BANKS.open[1];
-  private activeChordIdx = 1;
   private lastReadout = this.activeChord.name;
 
   private score = 0;
@@ -184,6 +184,12 @@ export class GameController {
   private readonly beatDownbeats = new Uint8Array(BEAT_QUEUE_SIZE);
   private beatHead = 0;
   private beatCount = 0;
+
+  // Bass notes are queued the same way, so the bassist frets each one as it sounds
+  private readonly bassTimes = new Float64Array(BASS_QUEUE_SIZE);
+  private readonly bassNotes = new Uint8Array(BASS_QUEUE_SIZE);
+  private bassHead = 0;
+  private bassCount = 0;
 
   private readonly pressedCodes = new Set<string>();
   /** Lane each physical key is currently holding down. */
@@ -274,7 +280,6 @@ export class GameController {
 
   public toggleChordBank(): void {
     this.chordBank = this.chordBank === 'open' ? 'power' : 'open';
-    this.activeChordIdx = 0;
     this.activeChord = CHORD_BANKS[this.chordBank][0];
     this.callbacks.onToast(this.chordBank === 'open' ? 'Open Chords Selected' : 'Rock Power Chords Selected');
     this.markHudDirty();
@@ -359,13 +364,11 @@ export class GameController {
   }
 
   private selectAndStrumChord(chord: ChordDefinition, direction: StrumDirection = 'down'): void {
-    const bankIdx = CHORD_BANKS[this.chordBank].indexOf(chord);
     this.activeChord = chord;
-    this.activeChordIdx = Math.max(0, bankIdx);
     this.lastReadout = chord.name;
 
     this.audio.strum(chord.frets, direction);
-    this.stage.triggerGuitarHit(direction, undefined, this.fretRatio(chord.frets), this.activeChordIdx);
+    this.stage.triggerGuitarHit(direction, chord.frets);
 
     // The backing bass follows the lowest sounding string of the last chord
     for (let s = STRING_COUNT - 1; s >= 0; s--) {
@@ -383,14 +386,14 @@ export class GameController {
     const fret = Math.max(0, this.activeChord.frets[stringIdx]);
     this.audio.pluckString(stringIdx, fret);
     this.lastReadout = `${midiToNoteName(STANDARD_TUNING[stringIdx] + fret)} · ${this.activeChord.name}`;
-    this.stage.triggerGuitarHit('down', stringIdx, Math.min(1, fret / 10), this.activeChordIdx);
+    this.stage.triggerGuitarHit('down', this.activeChord.frets, true);
 
     if (this.mode === 'freeplay') this.rewardFreeplayHit(8, 0.018);
     this.markHudDirty();
   }
 
   private triggerRockShowJump(): void {
-    if (!this.stage.triggerRockJump()) return;
+    if (!this.stage.triggerRockJump(this.activeChord.frets)) return;
     this.audio.strum(this.activeChord.frets, 'down', 1.1);
     this.hype = Math.min(1, this.hype + 0.05);
   }
@@ -438,7 +441,7 @@ export class GameController {
 
     this.lastReadout = note.label;
     this.audio.strum(note.frets, 'down', isPerfect ? 1.05 : 0.88);
-    this.stage.triggerGuitarHit('down', undefined, this.fretRatio(note.frets), lane);
+    this.stage.triggerGuitarHit('down', note.frets);
 
     const comboMultiplier = Math.min(4, 1 + Math.floor(this.combo / 8));
     const points = ((isPerfect ? 150 : 90) + (note.isStar ? 100 : 0)) * comboMultiplier;
@@ -482,6 +485,7 @@ export class GameController {
     }
 
     this.fireDueBeats(audioNow);
+    this.fireDueBassNotes(audioNow);
     this.stage.setHype(this.hype);
     if (this.hudDirty) this.flushHud();
   }
@@ -518,7 +522,10 @@ export class GameController {
     if (step.hat) this.bandAudio.playHiHat(false, when);
     if (step.openHat) this.bandAudio.playHiHat(true, when);
     if (step.crash) this.bandAudio.playCrash(when);
-    if (step.bassMidi !== undefined) this.bandAudio.playBassNote(step.bassMidi, step.bassDur, when);
+    if (step.bassMidi !== undefined) {
+      this.bandAudio.playBassNote(step.bassMidi, step.bassDur, when);
+      this.queueBassNote(when, step.bassMidi);
+    }
     if (step.kick || step.snare) this.queueBeat(when, step.isDownbeat);
   }
 
@@ -535,7 +542,10 @@ export class GameController {
       if (kick) this.bandAudio.playKick(when);
       if (snare) this.bandAudio.playSnare(when);
       this.bandAudio.playHiHat(step === 7, when);
-      if (step % 2 === 0) this.bandAudio.playBassNote(this.grooveRootMidi, FREEPLAY_BASS_SEC, when);
+      if (step % 2 === 0) {
+        this.bandAudio.playBassNote(this.grooveRootMidi, FREEPLAY_BASS_SEC, when);
+        this.queueBassNote(when, this.grooveRootMidi);
+      }
       if (kick || snare) this.queueBeat(when, step === 0);
 
       this.grooveStep = (step + 1) % 8;
@@ -564,6 +574,25 @@ export class GameController {
       this.stage.triggerBeat(this.beatDownbeats[this.beatHead] === 1);
       this.beatHead = (this.beatHead + 1) % BEAT_QUEUE_SIZE;
       this.beatCount--;
+    }
+  }
+
+  private queueBassNote(audioTime: number, midi: number): void {
+    if (this.bassCount === BASS_QUEUE_SIZE) {
+      this.bassHead = (this.bassHead + 1) % BASS_QUEUE_SIZE;
+      this.bassCount--;
+    }
+    const tail = (this.bassHead + this.bassCount) % BASS_QUEUE_SIZE;
+    this.bassTimes[tail] = audioTime;
+    this.bassNotes[tail] = midi;
+    this.bassCount++;
+  }
+
+  private fireDueBassNotes(audioNow: number): void {
+    while (this.bassCount > 0 && this.bassTimes[this.bassHead] <= audioNow) {
+      this.stage.triggerBassNote(this.bassNotes[this.bassHead]);
+      this.bassHead = (this.bassHead + 1) % BASS_QUEUE_SIZE;
+      this.bassCount--;
     }
   }
 
@@ -597,6 +626,7 @@ export class GameController {
     this.rhythmPlaying = false;
     this.songElapsed = this.song.durationSec;
     this.beatCount = 0;
+    this.bassCount = 0;
     this.bandAudio.playCrowdCheer(0.95);
 
     const judged = this.hitsCount + this.missesCount;
@@ -621,6 +651,7 @@ export class GameController {
     this.noteCursor = 0;
     this.nextBackingIdx = 0;
     this.beatCount = 0;
+    this.bassCount = 0;
     this.progressHudTimer = 0;
     this.syncAudioHold();
   }
@@ -637,14 +668,6 @@ export class GameController {
     if (this.preset !== preset) this.markHudDirty();
     this.preset = preset;
     this.audio.applyPreset(preset);
-  }
-
-  /** Normalised hand position on the neck (0 = nut) for the fretting-hand animation. */
-  private fretRatio(frets: readonly number[]): number {
-    for (const fret of frets) {
-      if (fret > 0) return Math.min(1, fret / 10);
-    }
-    return 0.2;
   }
 
   // --- Input ------------------------------------------------------------------------------

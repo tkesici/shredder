@@ -3,7 +3,9 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { GuitarGeometrySpec, LoadedCharacterAsset, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
 import { applyCharacterAppearance, DEFAULT_APPEARANCE, removeHeadAccessories, type CharacterAppearance } from './CharacterCustomizer';
 import { disposeSkeletons } from '../engine/HumanIK';
-import { fretHandX, StandingGuitarHold, strumOffsetFor, type GuitarHoldState } from './GuitarHoldPose';
+import type { FretShape } from '../theory/tunings';
+import { fingeringOn, REST_FRET } from './FrettingHand';
+import { StandingGuitarHold, strumOffsetFor, type GuitarHoldState } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { createGuitarPickMesh } from './PovViewmodel';
 
@@ -36,14 +38,13 @@ export class GuitaristCharacter {
   private guitarSpec: GuitarGeometrySpec;
 
   private hold!: StandingGuitarHold;
-  private readonly holdState: GuitarHoldState = { fretX: 0, chordShapeIndex: 0, strumOffset: 0 };
+  private readonly holdState: GuitarHoldState = { fingering: null, restFret: REST_FRET, strumOffset: 0 };
+  /** Chord shape the fretting hand holds; null until the first chord is played. */
+  private heldShape: FretShape | null = null;
   private headBone: THREE.Object3D | undefined;
 
   private strumEnergy = 0;
   private strumDir = 1;
-  private targetFretSlide = 0.28;
-  private fretSlide = 0.28;
-  private chordShapeIdx = 0;
   private jumpHeight = 0;
   private jumpVelocity = 0;
   private rockPoseTimer = 0;
@@ -109,6 +110,8 @@ export class GuitaristCharacter {
     this.guitarModelSlot.clear();
     this.guitarModelSlot.add(guitar.root.clone());
     this.guitarSpec = guitar.spec;
+    // The same shape is fingered differently on a bass.
+    if (this.heldShape) this.holdShape(this.heldShape);
   }
 
   public setVisible(visible: boolean): void {
@@ -117,25 +120,30 @@ export class GuitaristCharacter {
     this.strapRig.group.visible = visible;
   }
 
-  public triggerStrum(direction: 'down' | 'up' = 'down', fretRatio = 0.28, chordIdx = 0): void {
+  /** Strums the chord shape `frets`, which the fretting hand moves to. */
+  public triggerStrum(direction: 'down' | 'up', frets: FretShape): void {
     this.strumEnergy = 1.0;
     this.strumDir = direction === 'down' ? 1 : -1;
-    this.targetFretSlide = fretRatio;
-    this.chordShapeIdx = chordIdx;
+    this.holdShape(frets);
   }
 
-  public triggerStringPluck(_stringIdx: number, fretRatio = 0.35, chordIdx = 0): void {
+  /** Picks one string of the chord shape `frets`. */
+  public triggerStringPluck(frets: FretShape): void {
     this.strumEnergy = Math.max(this.strumEnergy, 0.72);
-    this.targetFretSlide = fretRatio;
-    this.chordShapeIdx = chordIdx;
+    this.holdShape(frets);
   }
 
-  public triggerRockJump(): boolean {
+  public triggerRockJump(frets: FretShape): boolean {
     if (this.jumpHeight > 0.05) return false;
     this.jumpVelocity = 5.6;
     this.rockPoseTimer = 0.8;
-    this.triggerStrum('down', 0.45, this.chordShapeIdx);
+    this.triggerStrum('down', frets);
     return true;
+  }
+
+  private holdShape(frets: FretShape): void {
+    this.heldShape = frets;
+    this.holdState.fingering = fingeringOn(this.guitarSpec, frets);
   }
 
   private setAnimState(next: AnimState): void {
@@ -175,7 +183,6 @@ export class GuitaristCharacter {
     this.model.position.y = this.jumpHeight;
 
     this.strumEnergy = Math.max(0, this.strumEnergy - dt * 3.4);
-    this.fretSlide = THREE.MathUtils.lerp(this.fretSlide, this.targetFretSlide, Math.min(1, dt * 12));
 
     if (!this.model.visible) return;
 
@@ -193,10 +200,8 @@ export class GuitaristCharacter {
     this.root.updateMatrixWorld(true);
     this.hold.hangGuitar(this.root, this.guitarPivot, this.guitarMount, spec);
 
-    this.holdState.fretX = fretHandX(spec, this.fretSlide);
-    this.holdState.chordShapeIndex = this.chordShapeIdx;
     this.holdState.strumOffset = strumOffsetFor(this.strumEnergy, this.strumDir);
-    this.hold.poseArms(this.root, this.guitarMount, spec, this.holdState, this.pickMesh);
+    this.hold.poseArms(this.root, this.guitarMount, spec, this.holdState, dt, this.pickMesh);
 
     this.strapRig.update(this.root, this.model, this.guitarMount, spec);
   }

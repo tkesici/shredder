@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { createArmRig, disposeSkeletons, type ArmRig } from '../engine/HumanIK';
+import type { Fingering } from '../theory/fingering';
+import type { FretShape } from '../theory/tunings';
 import type { GuitarGeometrySpec, LoadedCharacterAsset, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
 import { applyCharacterAppearance, DEFAULT_APPEARANCE, type CharacterAppearance } from './CharacterCustomizer';
-import { fretHandX, poseFrettingArm, posePickingArm, strumOffsetFor } from './GuitarHoldPose';
+import { fretWireX, stringPlaneZ } from './FretboardGeometry';
+import { fingeringOn, FrettingHand, REST_FRET } from './FrettingHand';
+import { posePickingArm, strumOffsetFor } from './GuitarHoldPose';
 
 export function createGuitarPickMesh(): THREE.Mesh {
   const shape = new THREE.Shape();
@@ -66,11 +70,8 @@ const BASE_ATTITUDE = new THREE.Quaternion().setFromRotationMatrix(
 );
 const axisTurn = new THREE.Quaternion();
 
-/** Neck position (0 = nut, 1 = 12th fret) the layout is centred on. */
-const LAYOUT_NECK_POSITION = 0.35;
-const REST_NECK_POSITION = 0.28;
-/** Furthest the fretting hand strays from the layout anchor along the neck; a long neck's first frets are out of reach. */
-const MAX_FRET_HAND_REACH = 0.31;
+/** Fret (fractional) the fretting hand is taken to be at when the guitar is laid out in the view. */
+const LAYOUT_FRET = 4.5;
 /** Skin weight on arm bones from which a vertex is drawn in first person. */
 const ARM_WEIGHT_THRESHOLD = 0.45;
 const ARM_BONE_PATTERN = /^(Left|Right)(Arm|ForeArm|Hand)/;
@@ -130,7 +131,7 @@ export class PovViewmodel {
   /** Guitar-space X of the point midway between the hands, which sits on the layout anchor. */
   private handsX = 0;
 
-  private leftArm: ArmRig | null = null;
+  private frettingHand: FrettingHand | null = null;
   private rightArm: ArmRig | null = null;
 
   private readonly pole = new THREE.Vector3();
@@ -139,9 +140,9 @@ export class PovViewmodel {
 
   private strumEnergy = 0;
   private strumDir = 1;
-  private targetFretSlide = REST_NECK_POSITION;
-  private currentFretSlide = REST_NECK_POSITION;
-  private chordShapeIdx = 0;
+  /** Chord shape the fretting hand holds (null until the first chord) and its fingering on the current guitar. */
+  private heldShape: FretShape | null = null;
+  private fingering: Fingering | null = null;
   private walkTime = 0;
   private lookLagX = 0;
   private lookLagY = 0;
@@ -189,7 +190,8 @@ export class PovViewmodel {
     this.placeBody();
 
     // Measured now, while the fresh clone is still in its bind pose.
-    this.leftArm = createArmRig(body, 'Left');
+    const leftArm = createArmRig(body, 'Left');
+    this.frettingHand = leftArm ? new FrettingHand(body, leftArm) : null;
     this.rightArm = createArmRig(body, 'Right');
 
     applyCharacterAppearance(body, appearance, { skipHeadAccessories: true });
@@ -224,6 +226,8 @@ export class PovViewmodel {
     this.guitarMount.add(guitar.root.clone());
     this.guitarSpec = guitar.spec;
     this.layoutGuitar();
+    // The same shape is fingered differently on a bass.
+    if (this.heldShape) this.holdShape(this.heldShape);
   }
 
   /** Orients the guitar for the eye and puts the point midway between the two hands on the layout anchor. */
@@ -236,10 +240,8 @@ export class PovViewmodel {
       .premultiply(axisTurn.setFromAxisAngle(UP_AXIS, -LAYOUT.neckYaw))
       .premultiply(axisTurn.setFromAxisAngle(BACK_AXIS, -LAYOUT.neckRise));
 
-    this.handsX = (fretHandX(spec, LAYOUT_NECK_POSITION) + spec.pickupX) / 2;
-    const toNut = (spec.nutX - this.handsX) / spec.scaleLength;
-    const stringZ = THREE.MathUtils.lerp(spec.stringZNut, spec.stringZBridge, toNut);
-    this.anchorOffset.set(this.handsX, spec.neckCenterY, stringZ).applyQuaternion(mount.quaternion);
+    this.handsX = (fretWireX(spec, LAYOUT_FRET) + spec.pickupX) / 2;
+    this.anchorOffset.set(this.handsX, spec.neckCenterY, stringPlaneZ(spec, this.handsX)).applyQuaternion(mount.quaternion);
     mount.position.copy(LAYOUT.anchor).sub(this.anchorOffset);
   }
 
@@ -257,17 +259,22 @@ export class PovViewmodel {
     this.lookLagY = THREE.MathUtils.clamp(this.lookLagY + deltaPitch * 0.14, -0.02, 0.02);
   }
 
-  public triggerStrum(direction: 'down' | 'up' = 'down', fretRatio = REST_NECK_POSITION, chordIdx = 0): void {
+  /** Strums the chord shape `frets`, which the fretting hand moves to. */
+  public triggerStrum(direction: 'down' | 'up', frets: FretShape): void {
     this.strumEnergy = 1.0;
     this.strumDir = direction === 'down' ? 1 : -1;
-    this.targetFretSlide = fretRatio;
-    this.chordShapeIdx = chordIdx;
+    this.holdShape(frets);
   }
 
-  public triggerStringPluck(_stringIdx: number, fretRatio = 0.35, chordIdx = 0): void {
+  /** Picks one string of the chord shape `frets`. */
+  public triggerStringPluck(frets: FretShape): void {
     this.strumEnergy = Math.max(this.strumEnergy, 0.72);
-    this.targetFretSlide = fretRatio;
-    this.chordShapeIdx = chordIdx;
+    this.holdShape(frets);
+  }
+
+  private holdShape(frets: FretShape): void {
+    this.heldShape = frets;
+    this.fingering = fingeringOn(this.guitarSpec, frets);
   }
 
   /** Call once per frame after the camera has been placed; the arms are solved in world space. */
@@ -285,7 +292,6 @@ export class PovViewmodel {
     this.lookLagY = THREE.MathUtils.lerp(this.lookLagY, 0, settle);
 
     this.strumEnergy = Math.max(0, this.strumEnergy - dt * 3.8);
-    this.currentFretSlide = THREE.MathUtils.lerp(this.currentFretSlide, this.targetFretSlide, Math.min(1, dt * 14));
     // Swells and fades (zero at the instant of the strum) so the guitar never snaps.
     const strumKick = 4 * this.strumEnergy * (1 - this.strumEnergy);
 
@@ -298,10 +304,9 @@ export class PovViewmodel {
     this.root.getWorldQuaternion(this.rootRotation);
     const spec = this.guitarSpec;
 
-    if (this.leftArm) {
-      const fretX = Math.min(fretHandX(spec, this.currentFretSlide), this.handsX + MAX_FRET_HAND_REACH);
+    if (this.frettingHand) {
       this.pole.copy(LAYOUT.frettingElbowPole).applyQuaternion(this.rootRotation);
-      poseFrettingArm(this.leftArm, this.guitarMount.matrixWorld, spec, fretX, this.chordShapeIdx, this.pole);
+      this.frettingHand.update(this.guitarMount.matrixWorld, spec, this.fingering, REST_FRET, this.pole, dt);
     }
 
     if (this.rightArm) {
