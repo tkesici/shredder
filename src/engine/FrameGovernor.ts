@@ -1,5 +1,10 @@
 /**
- * Dynamic-resolution governor: watches frame intervals and trades render resolution for frame rate.
+ * Quality governor: watches frame intervals and trades render quality for frame rate.
+ *
+ * Quality has two dimensions. Resolution (`scale`) is given up first, a step at a time; only when
+ * it is exhausted and frames are still long does the governor move to a cheaper effects `tier`
+ * (0 is the richest). On the way back resolution recovers first as well: a richer tier is only tried
+ * once the cheaper one holds the starting resolution.
  *
  * Under vsync a comfortable frame and a barely-made frame look identical, so headroom cannot be
  * measured directly. The governor therefore drops quality as soon as frames run long, and only
@@ -7,7 +12,8 @@
  * next one so a device that cannot hold a level is not bounced on and off it.
  *
  * Long frames are not always the GPU's fault: browsers cap the frame rate to save power. When several
- * steps down bring no shorter frames, the original resolution is restored and that interval accepted.
+ * steps down bring no shorter frames, the quality the descent started from is restored and that
+ * interval accepted, so a machine that is merely frame-capped loses neither resolution nor effects.
  */
 export class FrameGovernor {
   /** Frame interval (ms) above which the device is considered to be struggling (~48 FPS). */
@@ -24,6 +30,8 @@ export class FrameGovernor {
   private static readonly USEFUL_GAIN = 0.92;
   private static readonly SLOW_WINDOW_MS = 900;
   private static readonly BASE_PROBE_WAIT_MS = 4000;
+  /** Calm time at the starting resolution before a richer effects tier is tried. */
+  private static readonly BASE_TIER_PROBE_WAIT_MS = 8000;
   private static readonly MAX_PROBE_WAIT_MS = 300000;
   /** A lone interval longer than this is a tab switch or one-off hitch, not steady-state load. */
   private static readonly OUTLIER_MS = 250;
@@ -31,16 +39,23 @@ export class FrameGovernor {
   private static readonly OUTLIER_RUN = 3;
 
   private scaleValue: number;
+  private tierValue = 0;
   private averageMs = 16.7;
   private lastFrameMs = -1;
   private slowForMs = 0;
   private slowFrames = 0;
   private calmForMs = 0;
   private probeWaitMs = FrameGovernor.BASE_PROBE_WAIT_MS;
+  private tierProbeWaitMs = FrameGovernor.BASE_TIER_PROBE_WAIT_MS;
   private msSinceProbe = Number.POSITIVE_INFINITY;
+  /** The most recent probe raised the tier rather than the resolution. */
+  private probedTier = false;
+  /** The most recent quality change was a probe upwards (and so, if still standing, a probe that held). */
+  private lastChangeWasProbe = false;
   private outlierRun = 0;
-  /** Scale and frame interval where the current descent began. */
+  /** Scale, tier and frame interval where the current descent began. */
   private descentScale = 0;
+  private descentTier = 0;
   private descentMs = 0;
   private descentSteps = 0;
   /** Frame interval that lowering the resolution could not improve; 0 while none is known. */
@@ -50,10 +65,14 @@ export class FrameGovernor {
   private windowMs = 0;
   private windowFrames = 0;
 
+  /**
+   * @param tierCount Number of effects tiers the caller offers; 1 keeps the tier fixed at 0.
+   */
   constructor(
     private readonly minScale: number,
     private readonly maxScale: number,
-    initialScale: number
+    initialScale: number,
+    private readonly tierCount = 1
   ) {
     this.scaleValue = initialScale;
   }
@@ -62,7 +81,12 @@ export class FrameGovernor {
     return this.scaleValue;
   }
 
-  /** Forgets timing history (after a pause, a resize or a scene change) without touching the scale. */
+  /** Index of the effects tier to render with: 0 is the richest, `tierCount - 1` the cheapest. */
+  public get tier(): number {
+    return this.tierValue;
+  }
+
+  /** Forgets timing history (after a pause, a resize or a scene change) without touching scale or tier. */
   public reset(): void {
     this.lastFrameMs = -1;
     this.slowForMs = 0;
@@ -74,7 +98,7 @@ export class FrameGovernor {
     this.windowFrames = 0;
   }
 
-  /** Feeds one frame timestamp; returns true when the scale changed and should be applied. */
+  /** Feeds one frame timestamp; returns true when scale or tier changed and should be applied. */
   public sample(nowMs: number): boolean {
     const last = this.lastFrameMs;
     this.lastFrameMs = nowMs;
@@ -104,23 +128,39 @@ export class FrameGovernor {
       this.slowFrames++;
       if (this.slowForMs < FrameGovernor.SLOW_WINDOW_MS) return false;
       const meanMs = this.slowForMs / this.slowFrames;
+      const lastTier = this.tierCount - 1;
+      if (this.probedTier && this.msSinceProbe < FrameGovernor.BASE_PROBE_WAIT_MS && this.tierValue < lastTier) {
+        // The tier just tried is too heavy: go straight back instead of walking the resolution down first
+        this.probedTier = false;
+        this.descentSteps = 0;
+        // Whatever follows is not this probe's doing, so it must not lengthen the resolution probe wait as well
+        this.msSinceProbe = Number.POSITIVE_INFINITY;
+        this.tierProbeWaitMs = Math.min(FrameGovernor.MAX_PROBE_WAIT_MS, this.tierProbeWaitMs * 2);
+        return this.apply(this.scaleValue, this.tierValue + 1);
+      }
       if (this.descentSteps > 0 && meanMs < this.descentMs * FrameGovernor.USEFUL_GAIN) this.descentSteps = 0;
-      const outOfSteps = this.descentSteps >= FrameGovernor.TRIAL_STEPS || this.scaleValue <= this.minScale;
+      const canDescend = this.scaleValue > this.minScale || this.tierValue < lastTier;
+      const outOfSteps = this.descentSteps >= FrameGovernor.TRIAL_STEPS || !canDescend;
       if (this.descentSteps > 0 && outOfSteps) {
         this.acceptedMs = meanMs;
         this.descentSteps = 0;
-        return this.applyScale(this.descentScale);
+        return this.apply(this.descentScale, this.descentTier);
       }
-      if (this.scaleValue > this.minScale) {
+      if (canDescend) {
         if (this.descentSteps === 0) {
           this.descentScale = this.scaleValue;
+          this.descentTier = this.tierValue;
           this.descentMs = meanMs;
         }
         this.descentSteps++;
         if (this.msSinceProbe < FrameGovernor.BASE_PROBE_WAIT_MS) {
           this.probeWaitMs = Math.min(FrameGovernor.MAX_PROBE_WAIT_MS, this.probeWaitMs * 2);
+          // One failed probe lengthens the wait once, however many steps the way back down takes
+          this.msSinceProbe = Number.POSITIVE_INFINITY;
         }
-        return this.applyScale(this.scaleValue * FrameGovernor.STEP);
+        // Resolution first; effects only once the resolution has nothing left to give
+        if (this.scaleValue > this.minScale) return this.apply(this.scaleValue * FrameGovernor.STEP, this.tierValue);
+        return this.apply(this.scaleValue, this.tierValue + 1);
       }
     } else {
       this.slowForMs = 0;
@@ -130,9 +170,23 @@ export class FrameGovernor {
         this.acceptedMs = 0;
       }
       this.calmForMs = this.averageMs < this.calmLimitMs() ? this.calmForMs + interval : 0;
-      if (this.calmForMs >= this.probeWaitMs && this.scaleValue < this.maxScale) {
+      // A cheaper tier may recover up to the starting resolution; going beyond it is the richest tier's privilege
+      const scaleCeiling = this.tierValue === 0 ? this.maxScale : Math.min(1, this.maxScale);
+      const probeScale = this.calmForMs >= this.probeWaitMs && this.scaleValue < scaleCeiling;
+      const probeTier = this.calmForMs >= this.tierProbeWaitMs && this.tierValue > 0 && this.scaleValue >= scaleCeiling;
+      if (probeScale || probeTier) {
+        if (this.lastChangeWasProbe) {
+          // The previous probe held, so whatever made earlier ones fail is over: climb at the base pace again
+          this.probeWaitMs = FrameGovernor.BASE_PROBE_WAIT_MS;
+          this.tierProbeWaitMs = FrameGovernor.BASE_TIER_PROBE_WAIT_MS;
+        }
         this.msSinceProbe = 0;
-        return this.applyScale(this.scaleValue / FrameGovernor.STEP);
+        this.probedTier = probeTier;
+        const changed = probeScale
+          ? this.apply(Math.min(scaleCeiling, this.scaleValue / FrameGovernor.STEP), this.tierValue)
+          : this.apply(this.scaleValue, this.tierValue - 1);
+        this.lastChangeWasProbe = true;
+        return changed;
       }
     }
     return false;
@@ -151,15 +205,18 @@ export class FrameGovernor {
     this.windowFrames = 0;
   }
 
-  private applyScale(next: number): boolean {
-    const clamped = Math.min(this.maxScale, Math.max(this.minScale, next));
+  private apply(nextScale: number, nextTier: number): boolean {
+    const scale = Math.min(this.maxScale, Math.max(this.minScale, nextScale));
+    const tier = Math.min(this.tierCount - 1, Math.max(0, nextTier));
     this.slowForMs = 0;
     this.slowFrames = 0;
     this.calmForMs = 0;
-    // The new resolution needs a few frames before the average reflects it
+    // The new quality needs a few frames before the average reflects it
     this.averageMs = 16.7;
-    if (Math.abs(clamped - this.scaleValue) < 1e-3) return false;
-    this.scaleValue = clamped;
+    if (Math.abs(scale - this.scaleValue) < 1e-3 && tier === this.tierValue) return false;
+    this.scaleValue = scale;
+    this.tierValue = tier;
+    this.lastChangeWasProbe = false;
     return true;
   }
 }

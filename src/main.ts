@@ -40,6 +40,9 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Tone-curve exposure of the boot spinner: brighter than the stage, the guitar sits on a plain backdrop. */
+const BOOT_SPINNER_EXPOSURE = 1.38;
+
 /**
  * The spinning red Stratocaster of the boot screen, drawn by the game's own renderer into the
  * stage canvas behind the (temporarily see-through) boot overlay. Sharing the renderer means a
@@ -90,7 +93,8 @@ class BootSpinner {
   public async setStrat(strat: NormalizedGuitarAsset): Promise<void> {
     const model = strat.root.clone();
     model.scale.setScalar(1.06);
-    await this.engine.renderer.compileAsync(model, this.camera, this.scene);
+    await this.engine.createPrograms([model], this.camera, this.scene);
+    await this.engine.whenProgramsLinked();
     await this.engine.uploadTextures([model]);
     if (this.finished) return;
     this.pivot.clear();
@@ -151,8 +155,6 @@ class BootSpinner {
     }
   }
 
-  private readonly savedViewport = new THREE.Vector4();
-
   private readonly tick = (now: number): void => {
     this.rafId = requestAnimationFrame(this.tick);
     const dt = Math.min(0.05, (now - this.lastMs) / 1000);
@@ -166,24 +168,10 @@ class BootSpinner {
   private draw(): void {
     const renderer = this.engine.renderer;
     const canvas = renderer.domElement;
-    const stageExposure = renderer.toneMappingExposure;
-    // The GPU warm-up keeps a one-pixel viewport and scissor on this shared renderer between its slices
-    renderer.getViewport(this.savedViewport);
-    const savedScissorTest = renderer.getScissorTest();
-    renderer.setScissorTest(false);
-
     renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight);
     renderer.setClearColor(this.backdrop, 1);
     renderer.clear();
-
-    renderer.setViewport(this.slot);
-    renderer.toneMappingExposure = 1.38;
-    renderer.autoClear = false;
-    renderer.render(this.scene, this.camera);
-    renderer.autoClear = true;
-    renderer.toneMappingExposure = stageExposure;
-    renderer.setViewport(this.savedViewport);
-    renderer.setScissorTest(savedScissorTest);
+    this.engine.renderInset(this.scene, this.camera, this.slot, BOOT_SPINNER_EXPOSURE);
   }
 }
 

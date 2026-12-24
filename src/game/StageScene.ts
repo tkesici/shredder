@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { PresetKey } from '../audio/AmpPresets';
-import { ConcertRenderer } from '../engine/ConcertRenderer';
+import { ConcertRenderer, type QualityTier } from '../engine/ConcertRenderer';
 import { alignBoneBasisYZ, solveTwoBoneArmIK } from '../engine/HumanIK';
 import { buildConcertArena, type ArenaBuildResult } from './ArenaBuilder';
 import {
@@ -161,7 +161,9 @@ export class StageScene {
   private readonly camLookCurrent = new THREE.Vector3(0, STAGE_Y + 1.05, 1.85);
   private povWalkBob = 0;
 
-  private readonly lightRig = new StageLightRig(STAGE_Y);
+  private readonly lightRig: StageLightRig;
+  /** Quality tier the light rig was last set up for; the renderer may change tier at any frame. */
+  private lightTier: QualityTier | null = null;
   private arena: ArenaBuildResult;
   private pedalPads: PedalPad[] = [];
   private activePadPreset: PresetKey | null = null;
@@ -240,6 +242,7 @@ export class StageScene {
     engine.attachScene(this.scene);
     engine.setEnvironmentTexture(assets.envTexture);
 
+    this.lightRig = new StageLightRig(STAGE_Y, engine.hazeUniforms);
     this.setupLights();
     this.scene.add(this.venueRoot);
     const arena = buildConcertArena(this.venueRoot, STAGE_Y, assets, assets.initialVenueId);
@@ -346,6 +349,7 @@ export class StageScene {
   private setupLights(): void {
     this.lightRig.setVenue(this.assets.initialVenueId);
     this.scene.add(this.lightRig.root);
+    this.engine.addHazeVolume(this.lightRig.haze);
   }
 
   private buildDrumKitRiser(): void {
@@ -786,28 +790,23 @@ export class StageScene {
       slot.onScreen = rect.width >= 6 && rect.height >= 6 && w >= 4 && h >= 4;
       if (!slot.onScreen) continue;
       // The viewport keeps the card's full size even when the card is partly scrolled out of the
-      // canvas, so the guitar slides out of view instead of being squeezed; the scissor clips it.
+      // canvas, so the guitar slides out of view instead of being squeezed; the canvas edge clips it.
       slot.viewport.set(rect.left, canvasH - rect.bottom, rect.width, rect.height);
       slot.aspect = rect.width / rect.height;
     }
   }
 
-  /** Draws the spinning guitar of every visible dock card straight into the stage canvas. */
+  /** Draws the spinning guitar of every visible dock card into the stage canvas, over the finished frame. */
   private renderThumbOverlay(dt: number): void {
     if (this.previewMode === 'off' || this.thumbSlots.length === 0) return;
 
-    const renderer = this.engine.renderer;
-    const dom = renderer.domElement;
+    const dom = this.engine.getDomElement();
     const fullW = dom.clientWidth;
     const fullH = dom.clientHeight;
     if (fullW < 10 || fullH < 10) return;
 
     this.thumbLayoutAgeS += dt;
     if (this.thumbLayoutAgeS > THUMB_REMEASURE_INTERVAL_S) this.measureThumbSlots(fullW, fullH);
-
-    const prevAutoClear = renderer.autoClear;
-    renderer.autoClear = false;
-    renderer.setScissorTest(true);
 
     const t = this.elapsed * 0.85;
     for (let i = 0; i < this.thumbSlots.length; i++) {
@@ -822,24 +821,9 @@ export class StageScene {
       slot.pivot.visible = true;
       slot.pivot.rotation.y = t + slot.phase;
       slot.pivot.rotation.x = -0.45 + Math.sin(t * 1.4 + slot.phase) * 0.12;
-
-      const v = slot.viewport;
-      renderer.setViewport(v);
-      renderer.setScissor(
-        Math.max(0, v.x),
-        Math.max(0, v.y),
-        Math.min(v.x + v.z, fullW) - Math.max(0, v.x),
-        Math.min(v.y + v.w, fullH) - Math.max(0, v.y)
-      );
-      renderer.clearDepth();
-      renderer.render(this.thumbScene, this.thumbCamera);
-
+      this.engine.renderInset(this.thumbScene, this.thumbCamera, slot.viewport);
       slot.pivot.visible = false;
     }
-
-    renderer.setScissorTest(false);
-    renderer.setViewport(0, 0, fullW, fullH);
-    renderer.autoClear = prevAutoClear;
   }
 
   private readonly renderFrame = (now: number): void => {
@@ -895,7 +879,7 @@ export class StageScene {
     for (const venue of this.venueCache.values()) venue.arena.dispose();
     this.venueCache.clear();
 
-    for (const root of [this.scene, this.thumbScene]) {
+    for (const root of [this.scene, this.thumbScene, this.lightRig.haze]) {
       root.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;
@@ -1011,7 +995,12 @@ export class StageScene {
       }
     }
 
-    this.lightRig.update(dt, this.elapsed, this.beatPulse, this.hype, this.playerX, this.playerZ);
+    const tier = this.engine.qualityTier;
+    if (tier !== this.lightTier) {
+      this.lightTier = tier;
+      this.lightRig.setQuality(tier);
+    }
+    this.lightRig.update(dt, this.elapsed, this.beatPulse, this.hype, this.playerX, this.playerZ, this.camera);
     this.arena.update(this.elapsed, this.beatPulse, this.hype);
 
     this.crowd.update(dt, this.elapsed, this.playerX, this.playerZ, this.hype, this.beatPulse);

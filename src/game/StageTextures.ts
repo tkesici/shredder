@@ -639,6 +639,58 @@ export function getSoftGlowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+let hazeNoiseTexture: THREE.DataTexture | null = null;
+
+/**
+ * Tileable cloudy noise (one channel, 0..1 around 0.5) that light shafts are modulated with, so
+ * the haze they cut through drifts instead of hanging in the air like glass.
+ */
+export function getHazeNoiseTexture(): THREE.DataTexture {
+  if (hazeNoiseTexture) return hazeNoiseTexture;
+
+  const SIZE = 128;
+  const OCTAVES = [
+    { cells: 4, weight: 0.5 },
+    { cells: 8, weight: 0.3 },
+    { cells: 16, weight: 0.2 },
+  ];
+  const random = seededRandom(0xfade);
+  const data = new Uint8Array(SIZE * SIZE);
+  const sum = new Float32Array(SIZE * SIZE);
+  for (const { cells, weight } of OCTAVES) {
+    const lattice = Float32Array.from({ length: cells * cells }, () => random());
+    const cell = SIZE / cells;
+    for (let y = 0; y < SIZE; y++) {
+      const gy = y / cell;
+      const y0 = Math.floor(gy);
+      const fy = gy - y0;
+      const sy = fy * fy * (3 - 2 * fy);
+      for (let x = 0; x < SIZE; x++) {
+        const gx = x / cell;
+        const x0 = Math.floor(gx);
+        const fx = gx - x0;
+        const sx = fx * fx * (3 - 2 * fx);
+        // Lattice indices wrap, which is what makes the texture tile
+        const x1 = (x0 + 1) % cells;
+        const y1 = (y0 + 1) % cells;
+        const top = lattice[y0 * cells + x0] * (1 - sx) + lattice[y0 * cells + x1] * sx;
+        const bottom = lattice[y1 * cells + x0] * (1 - sx) + lattice[y1 * cells + x1] * sx;
+        sum[y * SIZE + x] += (top * (1 - sy) + bottom * sy) * weight;
+      }
+    }
+  }
+  for (let i = 0; i < data.length; i++) data[i] = Math.round(sum[i] * 255);
+
+  const texture = new THREE.DataTexture(data, SIZE, SIZE, THREE.RedFormat);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  hazeNoiseTexture = texture;
+  return texture;
+}
+
 /**
  * Generates and caches all procedural PBR stage maps upfront during the loading bar
  * so entering the stage never triggers synchronous canvas pixel generation.
@@ -654,4 +706,5 @@ export function prewarmStageTextures(): void {
   getNightSkyTexture();
   getTourBannerTexture();
   getSoftGlowTexture();
+  getHazeNoiseTexture();
 }
