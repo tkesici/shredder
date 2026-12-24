@@ -93,7 +93,11 @@ export interface GuitarGeometrySpec {
   upperStrapPinNormal: THREE.Vector3;
   /** Unit outward direction of the tail strap button (-X). */
   tailStrapPinNormal: THREE.Vector3;
-  /** Nut-to-saddle distance; fret n sits at nutX - scaleLength * (1 - 2^(-n/12)). */
+  /**
+   * Scale the frets are laid out with: fret n sits at nutX - scaleLength * (1 - 2^(-n/12)). On scanned
+   * models the saddle is not exactly this far from the nut, so anything about the strings themselves
+   * is interpolated between nutX and bridgeX instead.
+   */
   scaleLength: number;
   /** Number of strings (6, 12 in six courses, or 4). */
   stringCount: number;
@@ -111,7 +115,11 @@ export interface GuitarGeometrySpec {
   fretboardZNut: number;
   /** Z of the fretboard surface on the centreline at the 12th fret (linear between nut and 12th). */
   fretboardZ12: number;
-  /** Z of the string plane at the nut. */
+  /** How far the fretboard's edges lie below its centreline (the cross-section is a parabola; 0 on a flat board). */
+  fretboardCrown: number;
+  /** Height of the fret wires' crown above the fretboard (0 on a board without frets). */
+  fretHeight: number;
+  /** Z of the string plane, on which the undersides of all strings lie, at the nut. */
   stringZNut: number;
   /** Z of the string plane at the saddle (strings are straight between nutX and bridgeX). */
   stringZBridge: number;
@@ -121,6 +129,13 @@ export interface GuitarGeometrySpec {
   stringSpanNut: number;
   /** Y distance between the two outer strings (courses) at the saddle. */
   stringSpanBridge: number;
+  /** String radius per course from the bass side (+Y) to the treble side; the thicker string of a paired course. */
+  stringRadii: readonly number[];
+  /**
+   * Cross-section of the back of the neck: depth below the fretboard at evenly spaced fractions of
+   * the half width, centreline first and edge last, relative to the depth on the centreline.
+   */
+  neckBackProfile: Float32Array;
   /** Z of the back of the neck on its centreline just below the nut. */
   neckBackZNut: number;
   /** Z of the back surface on the centreline under the 12th fret (the heel on some models). */

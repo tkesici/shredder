@@ -14,6 +14,11 @@ interface GuitarProfile {
   nutX: number;
   /** String break point on the bridge saddle. */
   saddleX: number;
+  /**
+   * Scale the modelled fret wires are laid out with, where that is not the nut-to-saddle distance
+   * (fitted to the wires: fret n sits at nutX - fretScale * (1 - 2^(-n/12))).
+   */
+  fretScale?: number;
   /** Body-side end of the fretboard. */
   fretboardEndX: number;
   /** Picking position: between the pickups, or the sound-hole centre. */
@@ -25,11 +30,28 @@ interface GuitarProfile {
   tailPin: PinSeed;
   /** Hand-modelled low-poly mesh: long faces leave most slices without a vertex of the neck surface. */
   lowPoly?: boolean;
-  /** Strings/frets already modelled in the GLB: heights measured once, nothing is generated. */
-  scanStrings?: { fretboardZNut: number; fretboardZ12: number; stringZNut: number; stringZBridge: number; spanNut: number; spanBridge: number };
+  /** Strings/frets already modelled in the GLB: measured once from the mesh, nothing is generated. */
+  scanStrings?: ScannedStrings;
   /** Models without usable strings/frets get a procedural fretboard, frets, nut and strings. */
   detail?: DetailStyle;
   material: MaterialTuning;
+}
+
+interface ScannedStrings {
+  /** Fretboard surface on the centreline at the nut and at the 12th fret. */
+  fretboardZNut: number;
+  fretboardZ12: number;
+  /** How far the board's edges lie below its centreline. */
+  crown: number;
+  /** Crown of the fret wires above the board (0 where the model has none). */
+  fretHeight: number;
+  /** Plane through the undersides of the strings, at the nut and at the saddle. */
+  stringZNut: number;
+  stringZBridge: number;
+  spanNut: number;
+  spanBridge: number;
+  /** String radii, low-E (+Y) first. */
+  radii: readonly number[];
 }
 
 interface PinSeed {
@@ -112,8 +134,9 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
     material: GENERATED_MESH,
   },
   sunburst: {
-    nutX: 0.32,
-    saddleX: -0.318,
+    nutX: 0.3188,
+    saddleX: -0.315,
+    fretScale: 0.6266,
     fretboardEndX: -0.14,
     pickupX: -0.215,
     stringCount: 6,
@@ -121,12 +144,23 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
     lowPoly: true,
     upperPin: { x: -0.058, y: 0.06, nx: 0.6, ny: 0.8 },
     tailPin: { x: -0.5, y: 0, nx: -1, ny: 0 },
-    scanStrings: { fretboardZNut: 0.0111, fretboardZ12: 0.031, stringZNut: 0.0129, stringZBridge: 0.0525, spanNut: 0.036, spanBridge: 0.051 },
+    scanStrings: {
+      fretboardZNut: 0.01151,
+      fretboardZ12: 0.03137,
+      crown: 0.00015,
+      fretHeight: 0.00094,
+      stringZNut: 0.01288,
+      stringZBridge: 0.05275,
+      spanNut: 0.035,
+      spanBridge: 0.0477,
+      radii: [0.0004, 0.0003, 0.00025, 0.00015, 0.00015, 0.0001],
+    },
     material: { envMapIntensity: 1.0, normalScale: 1, minRoughness: 0.22 },
   },
   ibanez: {
-    nutX: 0.293,
+    nutX: 0.2937,
     saddleX: -0.345,
+    fretScale: 0.6466,
     fretboardEndX: -0.2,
     pickupX: -0.265,
     stringCount: 6,
@@ -134,7 +168,17 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
     lowPoly: true,
     upperPin: { x: -0.04, y: 0.1, nx: 0.8, ny: 0.6 },
     tailPin: { x: -0.5, y: -0.005, nx: -1, ny: 0 },
-    scanStrings: { fretboardZNut: 0.0223, fretboardZ12: 0.0223, stringZNut: 0.0255, stringZBridge: 0.0265, spanNut: 0.036, spanBridge: 0.053 },
+    scanStrings: {
+      fretboardZNut: 0.0246,
+      fretboardZ12: 0.0246,
+      crown: 0.00117,
+      fretHeight: 0.00117,
+      stringZNut: 0.02746,
+      stringZBridge: 0.02746,
+      spanNut: 0.037,
+      spanBridge: 0.0453,
+      radii: [0.00055, 0.00045, 0.0004, 0.00035, 0.0003, 0.00023],
+    },
     material: { envMapIntensity: 0.9, normalScale: 0.6, minRoughness: 0.38 },
   },
   acoustic: {
@@ -206,7 +250,20 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
     fretCount: 20,
     upperPin: { x: -0.047, y: 0.103, nx: 0.8, ny: 0.6 },
     tailPin: { x: -0.56, y: -0.003, nx: -1, ny: 0 },
-    scanStrings: { fretboardZNut: 0.0255, fretboardZ12: 0.0258, stringZNut: 0.027, stringZBridge: 0.0335, spanNut: 0.029, spanBridge: 0.052 },
+    // The scan has no fret wires, and its strings are ridges fused to the board: their undersides
+    // are tabulated as the ridge tops less a string's thickness, which puts them inside the board
+    // near the nut.
+    scanStrings: {
+      fretboardZNut: 0.0255,
+      fretboardZ12: 0.0258,
+      crown: 0,
+      fretHeight: 0,
+      stringZNut: 0.02424,
+      stringZBridge: 0.0316,
+      spanNut: 0.0371,
+      spanBridge: 0.0611,
+      radii: [0.00125, 0.001, 0.0009, 0.0007],
+    },
     material: GENERATED_MESH,
   },
 };
@@ -428,6 +485,91 @@ function neckEnvelope(s: Survey, data: Float32Array, x0: number, x1: number, sig
 }
 
 // ---------------------------------------------------------------------------------------------
+// Neck cross-section
+// ---------------------------------------------------------------------------------------------
+
+/** Number of samples of the neck's back from its centreline (first) to its edge (last). */
+export const NECK_PROFILE_SAMPLES = 11;
+/** Where along the scale the cross-section is read: between the 3rd and 4th fret, clear of nut and heel. */
+const NECK_PROFILE_STATION = 1 - 2 ** (-3.5 / 12);
+/** The section is averaged over three slices this far apart, which evens out stray polygons. */
+const NECK_PROFILE_SLICE_SPACING = 0.004;
+/** The outermost sample sits just inside the edge, where a vertical line still meets the neck. */
+const NECK_PROFILE_EDGE_INSET = 0.985;
+
+/**
+ * Shape of the back of the neck: for sample i, how deep the back lies below the fretboard at the
+ * fraction i / (NECK_PROFILE_SAMPLES - 1) of the half width, relative to the depth on the
+ * centreline. Necks differ a lot here (flat, round, V), and the fretting thumb rests on this surface.
+ */
+function sampleNeckBackProfile(
+  root: THREE.Object3D,
+  stationX: number,
+  centerY: number,
+  halfWidthAt: (x: number) => number,
+  boardZAt: (x: number) => number
+): Float32Array {
+  const reach = NECK_PROFILE_SLICE_SPACING + 0.001;
+  const maxHalfWidth = halfWidthAt(stationX - reach) + 0.002;
+  // Triangles that can meet any of the vertical lines sampled below, as flat xyz triples.
+  const triangles: number[] = [];
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const { index, attributes } = mesh.geometry;
+    const pos = attributes.position;
+    const count = index ? index.count : pos.count;
+    for (let i = 0; i < count; i += 3) {
+      a.fromBufferAttribute(pos, index ? index.getX(i) : i).applyMatrix4(mesh.matrixWorld);
+      b.fromBufferAttribute(pos, index ? index.getX(i + 1) : i + 1).applyMatrix4(mesh.matrixWorld);
+      c.fromBufferAttribute(pos, index ? index.getX(i + 2) : i + 2).applyMatrix4(mesh.matrixWorld);
+      if (Math.max(a.x, b.x, c.x) < stationX - reach || Math.min(a.x, b.x, c.x) > stationX + reach) continue;
+      if (Math.min(a.y, b.y, c.y) > centerY + maxHalfWidth || Math.max(a.y, b.y, c.y) < centerY - maxHalfWidth) continue;
+      triangles.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    }
+  });
+
+  const lowestZ = (x: number, y: number): number => {
+    let lowest = Infinity;
+    for (let o = 0; o < triangles.length; o += 9) {
+      const ax = triangles[o], ay = triangles[o + 1], bx = triangles[o + 3], by = triangles[o + 4], cx = triangles[o + 6], cy = triangles[o + 7];
+      const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (Math.abs(det) < 1e-14) continue;
+      const u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det;
+      const v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det;
+      if (u < 0 || v < 0 || u + v > 1) continue;
+      lowest = Math.min(lowest, u * triangles[o + 2] + v * triangles[o + 5] + (1 - u - v) * triangles[o + 8]);
+    }
+    return lowest;
+  };
+
+  const profile = new Float32Array(NECK_PROFILE_SAMPLES);
+  const hits = new Uint8Array(NECK_PROFILE_SAMPLES);
+  for (let slice = -1; slice <= 1; slice++) {
+    const x = stationX + slice * NECK_PROFILE_SLICE_SPACING;
+    const halfWidth = halfWidthAt(x);
+    const boardZ = boardZAt(x);
+    const centreDepth = boardZ - lowestZ(x, centerY);
+    if (!(centreDepth > 0) || !Number.isFinite(centreDepth)) continue;
+    for (let i = 0; i < NECK_PROFILE_SAMPLES; i++) {
+      const across = Math.min(i / (NECK_PROFILE_SAMPLES - 1), NECK_PROFILE_EDGE_INSET) * halfWidth;
+      for (const side of [-1, 1]) {
+        const depth = boardZ - lowestZ(x, centerY + side * across);
+        if (!Number.isFinite(depth)) continue;
+        profile[i] += THREE.MathUtils.clamp(depth / centreDepth, 0, 1.5);
+        hits[i]++;
+      }
+    }
+  }
+  // A sample no line reached (the edge of a neck narrower than measured) repeats its inner neighbour.
+  for (let i = 0; i < NECK_PROFILE_SAMPLES; i++) profile[i] = hits[i] > 0 ? profile[i] / hits[i] : i > 0 ? profile[i - 1] : 1;
+  return profile;
+}
+
+// ---------------------------------------------------------------------------------------------
 // String / fretboard layout
 // ---------------------------------------------------------------------------------------------
 
@@ -511,7 +653,7 @@ export function analyzeGuitar(id: GuitarId, root: THREE.Object3D, box: THREE.Box
   tuneScanMaterials(root, p.material);
   const s = surveyGuitar(root, box, p);
 
-  const scaleLength = p.nutX - p.saddleX;
+  const scaleLength = p.fretScale ?? p.nutX - p.saddleX;
   const fret12X = p.nutX - scaleLength / 2;
   const fret5X = p.nutX - scaleLength * (1 - 2 ** (-5 / 12));
 
@@ -538,6 +680,7 @@ export function analyzeGuitar(id: GuitarId, root: THREE.Object3D, box: THREE.Box
     ? fitStringLayout(s, p, p.detail, neckHalfWidthNut)
     : { ...p.scanStrings!, fretboardZEnd: lineAt(p.fretboardEndX, p.nutX, p.scanStrings!.fretboardZNut, fret12X, p.scanStrings!.fretboardZ12) };
   const fretboardZ12 = lineAt(fret12X, p.nutX, layout.fretboardZNut, p.fretboardEndX, layout.fretboardZEnd);
+  const boardZAt = (x: number): number => lineAt(x, p.nutX, layout.fretboardZNut, fret12X, fretboardZ12);
   const stringZ = lineAt(p.pickupX, p.nutX, layout.stringZNut, p.saddleX, layout.stringZBridge);
 
   const bodyX0 = box.min.x + 0.02;
@@ -571,6 +714,10 @@ export function analyzeGuitar(id: GuitarId, root: THREE.Object3D, box: THREE.Box
     stringZ,
     stringSpanNut: layout.spanNut,
     stringSpanBridge: layout.spanBridge,
+    stringRadii: p.detail ? courseRadii(p, p.detail) : p.scanStrings!.radii,
+    fretHeight: p.detail ? FRET_HEIGHT : p.scanStrings!.fretHeight,
+    fretboardCrown: p.detail ? p.detail.crown : p.scanStrings!.crown,
+    neckBackProfile: sampleNeckBackProfile(root, p.nutX - scaleLength * NECK_PROFILE_STATION, neckCenterY, halfWidthAt, boardZAt),
     neckBackZNut: neckBackAt(p.nutX),
     neckBackZ12: Math.min(neckBackAt(fret12X), minOver(s, s.zBackCentre, fret12X - REACH, fret12X + REACH)),
     bodyBackZ: minOver(s, s.zMin, p.pickupX - REACH, p.pickupX + REACH),
@@ -777,6 +924,13 @@ function stringGauges(p: GuitarProfile, style: DetailStyle): StringGauge[] {
   if (p.stringCount !== 12) return six;
   // 12-string: each course is the normal string plus a thin octave (or unison) partner on its bass side.
   return six.flatMap((main, course) => [{ radius: course < 4 ? 0.00028 : main.radius, ...plain }, main]);
+}
+
+/** Radius of each course's thicker string, low-E first: the one a fretting finger or a pick meets. */
+function courseRadii(p: GuitarProfile, style: DetailStyle): number[] {
+  const radii = stringGauges(p, style).map((gauge) => gauge.radius);
+  if (p.stringCount !== 12) return radii;
+  return Array.from({ length: radii.length / 2 }, (_, course) => Math.max(radii[course * 2], radii[course * 2 + 1]));
 }
 
 function buildDetail(p: GuitarProfile, style: DetailStyle, s: Survey, spec: GuitarGeometrySpec, layout: StringLayout): THREE.Group {
