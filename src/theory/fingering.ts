@@ -247,6 +247,9 @@ export function bassFingeringFor(frets: FretShape): Fingering {
   return fingering;
 }
 
+/** Number of pitch classes, and so of different fingerings bassNoteFingering can return. */
+export const BASS_NOTE_COUNT = 12;
+
 /** One finger stopping a single bass note (any octave of `midi`) low on the E or A string. */
 export function bassNoteFingering(midi: number): Fingering {
   const pitchClass = ((midi % 12) + 12) % 12;

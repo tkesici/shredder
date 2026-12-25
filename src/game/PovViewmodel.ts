@@ -6,7 +6,7 @@ import type { FretShape } from '../theory/tunings';
 import type { GuitarGeometrySpec, LoadedCharacterAsset, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
 import { applyCharacterAppearance, DEFAULT_APPEARANCE, type CharacterAppearance } from './CharacterCustomizer';
 import { fretWireX, stringPlaneZ } from './FretboardGeometry';
-import { fingeringOn, FrettingHand, REST_FRET } from './FrettingHand';
+import { chordBankFingerings, fingeringOn, FrettingHand, REST_FRET } from './FrettingHand';
 import { posePickingArm, strumOffsetFor } from './GuitarHoldPose';
 
 export function createGuitarPickMesh(): THREE.Mesh {
@@ -192,6 +192,7 @@ export class PovViewmodel {
     // Measured now, while the fresh clone is still in its bind pose.
     const leftArm = createArmRig(body, 'Left');
     this.frettingHand = leftArm ? new FrettingHand(body, leftArm) : null;
+    this.frettingHand?.prepare(chordBankFingerings(this.guitarSpec));
     this.rightArm = createArmRig(body, 'Right');
 
     applyCharacterAppearance(body, appearance, { skipHeadAccessories: true });
@@ -226,6 +227,7 @@ export class PovViewmodel {
     this.guitarMount.add(guitar.root.clone());
     this.guitarSpec = guitar.spec;
     this.layoutGuitar();
+    this.frettingHand?.prepare(chordBankFingerings(guitar.spec));
     // The same shape is fingered differently on a bass.
     if (this.heldShape) this.holdShape(this.heldShape);
   }

@@ -155,15 +155,16 @@ export function aimBoneAxis(bone: THREE.Object3D, localAxis: THREE.Vector3, worl
 }
 
 /** Fraction of the fully stretched limb length beyond which the reach is eased out instead of followed. */
-const SOFT_REACH_START = 0.94;
+export const SOFT_REACH_START = 0.94;
 /** A limb is never driven fully straight, which would make the bend direction flip from frame to frame. */
 const MAX_REACH = 0.998;
 
 /**
  * Pure geometry of a two-bone limb: where the middle joint and the end land for a limb rooted at
  * `rootPos` with segment lengths `l1`, `l2` reaching for `target` and bending toward `pole`.
- * Targets beyond reach are approached asymptotically (the limb never snaps straight) and targets too
- * close are clamped to the fully folded limb. If `pole` is parallel to the limb, `fallbackBend` is used.
+ * Targets further than the share `softReachStart` of the stretched limb are approached
+ * asymptotically (the limb never snaps straight) and targets too close are clamped to the fully
+ * folded limb. If `pole` is parallel to the limb, `fallbackBend` is used.
  */
 export function computeTwoBoneJoints(
   rootPos: THREE.Vector3,
@@ -173,11 +174,12 @@ export function computeTwoBoneJoints(
   pole: THREE.Vector3,
   fallbackBend: THREE.Vector3,
   outMid: THREE.Vector3,
-  outEnd: THREE.Vector3
+  outEnd: THREE.Vector3,
+  softReachStart = SOFT_REACH_START
 ): void {
   const full = l1 + l2;
-  const softStart = full * SOFT_REACH_START;
-  const softRange = full * (MAX_REACH - SOFT_REACH_START);
+  const softStart = full * softReachStart;
+  const softRange = full * (MAX_REACH - softReachStart);
 
   tmpDir.copy(target).sub(rootPos);
   let d = tmpDir.length();
@@ -221,7 +223,8 @@ export function solveTwoBoneArmIK(
   foreBone: THREE.Object3D | undefined,
   handBone: THREE.Object3D | undefined,
   targetWorldPos: THREE.Vector3,
-  poleDirWorld: THREE.Vector3
+  poleDirWorld: THREE.Vector3,
+  softReachStart = SOFT_REACH_START
 ): void {
   if (!upperBone || !foreBone || !handBone) return;
 
@@ -234,7 +237,7 @@ export function solveTwoBoneArmIK(
   if (!(l1 > 1e-4) || !(l2 > 1e-4)) return;
 
   tmpFallback.copy(tmpElbow).sub(tmpRoot);
-  computeTwoBoneJoints(tmpRoot, l1, l2, targetWorldPos, poleDirWorld, tmpFallback, tmpElbow, tmpEnd);
+  computeTwoBoneJoints(tmpRoot, l1, l2, targetWorldPos, poleDirWorld, tmpFallback, tmpElbow, tmpEnd, softReachStart);
 
   tmpAim.copy(tmpElbow).sub(tmpRoot);
   aimBoneWorldDirection(upperBone, foreBone, tmpAim);

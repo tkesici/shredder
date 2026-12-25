@@ -14,6 +14,7 @@ import {
   type DigitModel,
   type HandModel,
 } from '../engine/HumanIK';
+import { CHORD_BANKS } from '../theory/chords';
 import { bassFingeringFor, fingeringFor, type Fingering } from '../theory/fingering';
 import type { FretShape } from '../theory/tunings';
 import type { GuitarGeometrySpec } from './AssetLoader';
@@ -170,7 +171,7 @@ const UNIT_OVERLAP = 0.001;
 const UNIT_OVERLAP_LIMIT = 0.0005;
 const UNIT_STRING_CLEARANCE = 0.0006;
 const UNIT_THUMB_REACH = 0.002;
-const UNIT_ARM_REACH = 0.005;
+const UNIT_ARM_REACH = 0.002;
 const UNIT_ELBOW_SWING = 30 * DEG;
 const UNIT_HAND_PLACE = 0.004;
 const UNIT_BARRE_SLANT = 0.003;
@@ -196,8 +197,14 @@ const STRING_CLEARANCE = 0.0015;
 const STRING_CLEARANCE_MIN = 0.0003;
 /** Share of the thumb tip's stand-in sphere that has to stay out of the neck; the pad gives way by the rest. */
 const THUMB_TIP_FIRMNESS = 0.85;
-/** Share of the stretched arm's length the wrist may be from the shoulder. */
-const ARM_REACH_SHARE = 0.96;
+/**
+ * Share of the stretched arm's length the wrist may be from the shoulder where a fingering is
+ * worked out, and the share up to which the arm then follows the hand exactly. The gap between
+ * them is what a walking or running body takes its shoulder away from the neck by; a fingertip has
+ * to stay on its string through that, so the arm may straighten further than limbs usually do.
+ */
+const ARM_REACH_SHARE = 0.9;
+const ARM_FOLLOW_SHARE = 0.99;
 /** The knuckles hang at least this far outside the treble edge of the fretboard. */
 const KNUCKLE_OUTSIDE_EDGE = 0.002;
 
@@ -406,6 +413,11 @@ export function fingeringOn(spec: GuitarGeometrySpec, frets: FretShape): Fingeri
   return courseCount(spec) < SIX_STRING_COURSES ? bassFingeringFor(frets) : fingeringFor(frets);
 }
 
+/** Fingerings of every chord the player's keys can call up, on this instrument. */
+export function chordBankFingerings(spec: GuitarGeometrySpec): Fingering[] {
+  return Object.values(CHORD_BANKS).flatMap((bank) => bank.map((chord) => fingeringOn(spec, chord.frets)));
+}
+
 export class FrettingHand {
   private readonly arm: ArmRig;
   private readonly hand: HandModel | null;
@@ -415,6 +427,10 @@ export class FrettingHand {
   private spec: GuitarGeometrySpec | null = null;
   private readonly placements = new Map<Fingering, HandPlacement>();
   private readonly restPlacements = new Map<number, HandPlacement>();
+
+  /** Fingerings announced by prepare and not worked out yet, the next one last. */
+  private readonly announced: Fingering[] = [];
+  private solvedThisFrame = false;
 
   private target: HandPlacement | null = null;
   private readonly from = new HandPlacement();
@@ -537,22 +553,12 @@ export class FrettingHand {
       this.target = null;
     }
 
-    const useFingering = fingering !== null && fingering.placements.length > 0 ? fingering : null;
     const restKey = Math.round(restFret);
-    let placement = useFingering ? this.placements.get(useFingering) : this.restPlacements.get(restKey);
-    if (!placement) {
-      placement = this.solve(guitarMatrixWorld, spec, useFingering, restKey, elbowPole);
-      if (useFingering) {
-        // A fingering this hand cannot manage here gives way to the simpler one it names, if any.
-        const simpler = useFingering.simpler;
-        if (simpler && this.unmet > UNMET_LIMIT) {
-          const held = simpler.placements.length > 0 ? simpler : null;
-          placement = (held ? this.placements.get(held) : this.restPlacements.get(restKey)) ?? this.solve(guitarMatrixWorld, spec, held, restKey, elbowPole);
-          if (held) this.placements.set(held, placement);
-          else this.restPlacements.set(restKey, placement);
-        }
-        this.placements.set(useFingering, placement);
-      } else this.restPlacements.set(restKey, placement);
+    this.solvedThisFrame = false;
+    const placement = this.placementFor(guitarMatrixWorld, spec, fingering, restKey, elbowPole);
+    // A frame that had nothing to work out works out one of the fingerings announced by prepare.
+    while (!this.solvedThisFrame && this.announced.length > 0) {
+      this.placementFor(guitarMatrixWorld, spec, this.announced.pop()!, restKey, elbowPole);
     }
 
     if (placement !== this.target) {
@@ -602,7 +608,7 @@ export class FrettingHand {
     worldHandRotation.copy(guitarRotation).multiply(this.current.rotation);
     arm.upper.getWorldPosition(scratchA);
     swungPole.copy(elbowPole).applyAxisAngle(scratchB.copy(worldWrist).sub(scratchA).normalize(), this.current.elbowSwing);
-    solveTwoBoneArmIK(arm.upper, arm.fore, arm.hand, worldWrist, swungPole);
+    solveTwoBoneArmIK(arm.upper, arm.fore, arm.hand, worldWrist, swungPole, ARM_FOLLOW_SHARE);
 
     arm.fore.getWorldPosition(elbowWorld);
     arm.hand.getWorldPosition(scratchA);
@@ -614,6 +620,36 @@ export class FrettingHand {
 
     for (let f = 0; f < FINGER_COUNT; f++) poseDigit(hand.fingers[f], this.current.angles, f * DIGIT_ANGLE_COUNT);
     poseDigit(hand.thumb, this.current.angles, THUMB * DIGIT_ANGLE_COUNT);
+  }
+
+  /**
+   * Announces fingerings that are likely to be asked for on the current guitar. They are worked
+   * out one per frame while nothing else is, so that the first chord of each kind does not cost a
+   * frame its time; anything still waiting from an earlier call is dropped.
+   */
+  public prepare(fingerings: readonly Fingering[]): void {
+    this.announced.length = 0;
+    for (let i = fingerings.length - 1; i >= 0; i--) this.announced.push(fingerings[i]);
+  }
+
+  /** How the hand holds a fingering (null or empty: how it idles), worked out on first use and kept for the guitar. */
+  private placementFor(
+    guitarMatrixWorld: THREE.Matrix4,
+    spec: GuitarGeometrySpec,
+    fingering: Fingering | null,
+    restFret: number,
+    elbowPole: THREE.Vector3
+  ): HandPlacement {
+    const held = fingering !== null && fingering.placements.length > 0 ? fingering : null;
+    let placement = held ? this.placements.get(held) : this.restPlacements.get(restFret);
+    if (placement) return placement;
+    placement = this.solve(guitarMatrixWorld, spec, held, restFret, elbowPole);
+    this.solvedThisFrame = true;
+    // A fingering this hand cannot manage here gives way to the simpler one it names, if any.
+    if (held?.simpler && this.unmet > UNMET_LIMIT) placement = this.placementFor(guitarMatrixWorld, spec, held.simpler, restFret, elbowPole);
+    if (held) this.placements.set(held, placement);
+    else this.restPlacements.set(restFret, placement);
+    return placement;
   }
 
   // --- Solving a fingering ----------------------------------------------------------------------
@@ -1172,7 +1208,7 @@ export class FrettingHand {
 
     // Wrist: comfortable for the forearm that comes from this shoulder.
     swungPole.copy(this.pole).applyAxisAngle(scratchB.copy(this.wrist).sub(this.shoulder).normalize(), this.elbowSwing);
-    computeTwoBoneJoints(this.shoulder, this.upperLength, this.foreLength, this.wrist, swungPole, swungPole, scratchB, scratchC);
+    computeTwoBoneJoints(this.shoulder, this.upperLength, this.foreLength, this.wrist, swungPole, swungPole, scratchB, scratchC, ARM_FOLLOW_SHARE);
     const forearm = scratchC.copy(this.wrist).sub(scratchB).normalize().applyQuaternion(this.inverse);
     const arm = this.arm;
     const alongHand = forearm.dot(arm.handFingerAxis);

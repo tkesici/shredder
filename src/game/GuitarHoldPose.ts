@@ -447,6 +447,11 @@ export class StandingGuitarHold {
     pivot.updateMatrixWorld(true);
   }
 
+  /** Announces fingerings the player is likely to hold on the guitar in use (see FrettingHand.prepare). */
+  public prepareFingerings(fingerings: readonly Fingering[]): void {
+    this.frettingHand?.prepare(fingerings);
+  }
+
   /**
    * Poses both arms onto the guitar. Call after hangGuitar, once the mount's world matrix is current.
    * `dt` drives the fretting hand's moves between fingerings.

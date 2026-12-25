@@ -3,7 +3,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { PresetKey } from '../audio/AmpPresets';
 import { ConcertRenderer } from '../engine/ConcertRenderer';
 import { alignBoneBasisYZ, solveTwoBoneArmIK } from '../engine/HumanIK';
-import { bassNoteFingering } from '../theory/fingering';
+import { BASS_NOTE_COUNT, bassNoteFingering } from '../theory/fingering';
 import type { FretShape } from '../theory/tunings';
 import { buildConcertArena, type ArenaBuildResult } from './ArenaBuilder';
 import {
@@ -458,6 +458,7 @@ export class StageScene {
 
     // Measured before the mixer first runs, while the clone is still in its bind pose.
     this.bassistHold = new StandingGuitarHold(bassist);
+    this.bassistHold.prepareFingerings(Array.from({ length: BASS_NOTE_COUNT }, (_, pitchClass) => bassNoteFingering(pitchClass)));
 
     const bassPivot = new THREE.Group();
     const bassMount = new THREE.Group();

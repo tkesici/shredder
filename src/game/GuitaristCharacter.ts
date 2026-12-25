@@ -4,7 +4,7 @@ import type { GuitarGeometrySpec, LoadedCharacterAsset, NormalizedGuitarAsset, S
 import { applyCharacterAppearance, DEFAULT_APPEARANCE, removeHeadAccessories, type CharacterAppearance } from './CharacterCustomizer';
 import { disposeSkeletons } from '../engine/HumanIK';
 import type { FretShape } from '../theory/tunings';
-import { fingeringOn, REST_FRET } from './FrettingHand';
+import { chordBankFingerings, fingeringOn, REST_FRET } from './FrettingHand';
 import { StandingGuitarHold, strumOffsetFor, type GuitarHoldState } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { createGuitarPickMesh } from './PovViewmodel';
@@ -96,6 +96,7 @@ export class GuitaristCharacter {
     this.headBone = this.model.getObjectByName('Head');
     // Measured now, while the fresh clone is still in its bind pose.
     this.hold = new StandingGuitarHold(this.model);
+    this.hold.prepareFingerings(chordBankFingerings(this.guitarSpec));
 
     applyCharacterAppearance(this.model, appearance);
   }
@@ -110,6 +111,8 @@ export class GuitaristCharacter {
     this.guitarModelSlot.clear();
     this.guitarModelSlot.add(guitar.root.clone());
     this.guitarSpec = guitar.spec;
+    // The first guitar is set before there is a character to hold it; setCharacter announces for that one.
+    if (this.model) this.hold.prepareFingerings(chordBankFingerings(guitar.spec));
     // The same shape is fingered differently on a bass.
     if (this.heldShape) this.holdShape(this.heldShape);
   }
