@@ -11,7 +11,7 @@ import {
 } from '../engine/HumanIK';
 import type { Fingering } from '../theory/fingering';
 import type { GuitarGeometrySpec } from './AssetLoader';
-import { FrettingHand } from './FrettingHand';
+import { FrettingHand, type FrettingStance } from './FrettingHand';
 import { buildTorsoSurfaceMap, sampleFrontZ, type TorsoSurfaceMap } from './GuitarStrap';
 
 /**
@@ -338,6 +338,115 @@ const LONG_BODY_SHIFT = 0.8;
 const THIN_BODY_DEPTH = 0.05;
 const RAISE_PER_BODY_DEPTH = 1.2;
 
+/** Moments of each of a body's animation clips, evenly spread over it, at which its shoulder's place over the neck is measured. */
+const STANCE_MOMENTS_PER_CLIP = 12;
+
+/** One animated property of one bone, as a clip's track has it. */
+interface PosedProperty {
+  readonly node: THREE.Object3D;
+  readonly property: 'position' | 'quaternion' | 'scale';
+  readonly times: ArrayLike<number>;
+  readonly values: ArrayLike<number>;
+}
+
+const keyBefore = new THREE.Quaternion();
+const keyAfter = new THREE.Quaternion();
+
+/**
+ * Puts a rig into the pose one of its animation clips has at a given moment, and back into the
+ * pose it was in: for measuring, in the middle of a frame and without a mixer, what the body does
+ * in the course of a clip.
+ */
+class ClipPoser {
+  private readonly clips: PosedProperty[][] = [];
+  private readonly durations: number[] = [];
+  private readonly nodes: THREE.Object3D[] = [];
+  /** Position, quaternion and scale of every node the clips move, as `hold` found them. */
+  private readonly held: Float64Array;
+
+  constructor(model: THREE.Object3D, clips: readonly THREE.AnimationClip[]) {
+    const seen = new Set<THREE.Object3D>();
+    for (const clip of clips) {
+      const properties: PosedProperty[] = [];
+      for (const track of clip.tracks) {
+        const path = THREE.PropertyBinding.parseTrackName(track.name);
+        const node: THREE.Object3D | undefined = THREE.PropertyBinding.findNode(model, path.nodeName);
+        const property = path.propertyName;
+        if (!node?.isObject3D || track.times.length === 0) continue;
+        if (property !== 'position' && property !== 'quaternion' && property !== 'scale') continue;
+        properties.push({ node, property, times: track.times, values: track.values });
+        if (!seen.has(node)) {
+          seen.add(node);
+          this.nodes.push(node);
+        }
+      }
+      this.clips.push(properties);
+      this.durations.push(clip.duration);
+    }
+    this.held = new Float64Array(this.nodes.length * 10);
+  }
+
+  public get clipCount(): number {
+    return this.clips.length;
+  }
+
+  /** Remembers the rig as it is. */
+  public hold(): void {
+    this.nodes.forEach((node, i) => {
+      node.position.toArray(this.held, i * 10);
+      node.quaternion.toArray(this.held, i * 10 + 3);
+      node.scale.toArray(this.held, i * 10 + 7);
+    });
+  }
+
+  /** Puts the rig back as `hold` found it. */
+  public release(): void {
+    this.nodes.forEach((node, i) => {
+      node.position.fromArray(this.held, i * 10);
+      node.quaternion.fromArray(this.held, i * 10 + 3);
+      node.scale.fromArray(this.held, i * 10 + 7);
+    });
+  }
+
+  /** Poses the rig as clip `clip` has it the share `phase` (0 .. 1) of the way through. */
+  public pose(clip: number, phase: number): void {
+    const time = this.durations[clip] * phase;
+    for (const { node, property, times, values } of this.clips[clip]) {
+      let before = 0;
+      let after = times.length - 1;
+      while (after - before > 1) {
+        const middle = (before + after) >> 1;
+        if (times[middle] <= time) before = middle;
+        else after = middle;
+      }
+      const span = times[after] - times[before];
+      const share = span > 0 ? THREE.MathUtils.clamp((time - times[before]) / span, 0, 1) : 0;
+      if (property === 'quaternion') {
+        node.quaternion.slerpQuaternions(keyBefore.fromArray(values, before * 4), keyAfter.fromArray(values, after * 4), share);
+      } else {
+        const a = before * 3;
+        const b = after * 3;
+        node[property].set(
+          values[a] + (values[b] - values[a]) * share,
+          values[a + 1] + (values[b + 1] - values[a + 1]) * share,
+          values[a + 2] + (values[b + 2] - values[a + 2]) * share
+        );
+      }
+    }
+  }
+}
+
+/**
+ * A way of wearing the guitar: the attitude of normalised guitar space in the wearer's own space.
+ * Each object stands for one way, and what is measured for it is kept under it.
+ */
+export interface GuitarWear {
+  readonly attitude: THREE.Quaternion;
+}
+
+const NO_TURN = new THREE.Quaternion();
+const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
+
 interface ThighSegment {
   readonly hip: THREE.Object3D;
   readonly knee: THREE.Object3D;
@@ -374,7 +483,15 @@ export class StandingGuitarHold {
   private readonly backSamples: THREE.Vector3[] = [];
   private sampledSpec: GuitarGeometrySpec | null = null;
 
+  private readonly model: THREE.Object3D;
+  private readonly leftArm: ArmRig | null;
+  private readonly poser: ClipPoser;
+  /** What frettingStance has measured, per guitar and way of wearing it. */
+  private readonly stances = new Map<GuitarGeometrySpec, Map<GuitarWear, FrettingStance>>();
+
   private readonly guitarToRoot = new THREE.Matrix4();
+  private readonly guitarRotation = new THREE.Quaternion();
+  private readonly hangPosition = new THREE.Vector3();
   private readonly rootInverse = new THREE.Matrix4();
   private readonly rootRotation = new THREE.Quaternion();
   private readonly spineRotation = new THREE.Quaternion();
@@ -387,9 +504,16 @@ export class StandingGuitarHold {
   private readonly anchorOffset = new THREE.Vector3();
   private readonly pole = new THREE.Vector3();
 
-  constructor(model: THREE.Object3D) {
+  /**
+   * `clips` are the animations the body will play, the one it rests in first: the fretting hand's
+   * reach is measured over them (see frettingStance). `yieldsToPlayer`: see FrettingHand.
+   */
+  constructor(model: THREE.Object3D, clips: readonly THREE.AnimationClip[], yieldsToPlayer = false) {
+    this.model = model;
+    this.poser = new ClipPoser(model, clips);
     const leftArm = createArmRig(model, 'Left');
-    this.frettingHand = leftArm ? new FrettingHand(model, leftArm) : null;
+    this.leftArm = leftArm;
+    this.frettingHand = leftArm ? new FrettingHand(model, leftArm, yieldsToPlayer) : null;
     this.rightArm = createArmRig(model, 'Right');
     this.torso = buildTorsoSurfaceMap(model);
     this.hips = model.getObjectByName('Hips');
@@ -418,8 +542,8 @@ export class StandingGuitarHold {
   }
 
   /**
-   * Positions `pivot` (a child of `characterRoot`; its rotation and that of `mount` below it are left
-   * alone) so the guitar hangs at the hip with its back just clear of the torso and thighs.
+   * Positions `pivot` (a child of `characterRoot`; its rotation and that of `mount`, its child, are
+   * left alone) so the guitar hangs at the hip with its back just clear of the torso and thighs.
    * `mount` is the node whose local space is normalised guitar space.
    */
   public hangGuitar(
@@ -429,22 +553,47 @@ export class StandingGuitarHold {
     spec: GuitarGeometrySpec
   ): void {
     if (!this.hips || !this.spine2) return;
-    this.rootInverse.copy(characterRoot.matrixWorld).invert();
-    this.hips.getWorldPosition(this.hipsPos).applyMatrix4(this.rootInverse);
-    this.spine2.getWorldPosition(this.spinePos).applyMatrix4(this.rootInverse);
+    this.readBody(characterRoot, this.hips, this.spine2);
+    this.solveHang(spec, pivot.quaternion, mount.quaternion, pivot.position);
+    pivot.updateMatrixWorld(true);
+  }
 
+  /** Reads where the body is, in the character root's space: what the guitar hangs from and has to keep clear of. */
+  private readBody(characterRoot: THREE.Object3D, hips: THREE.Object3D, spine2: THREE.Object3D): void {
+    this.rootInverse.copy(characterRoot.matrixWorld).invert();
+    hips.getWorldPosition(this.hipsPos).applyMatrix4(this.rootInverse);
+    spine2.getWorldPosition(this.spinePos).applyMatrix4(this.rootInverse);
+
+    characterRoot.getWorldQuaternion(this.rootRotation);
+    spine2.getWorldQuaternion(this.spineRotation);
+    // Rotation of the upper spine away from the pose the torso map was measured in.
+    this.spineDelta.copy(this.rootRotation).invert().multiply(this.spineRotation);
+    this.spineDeltaInverse.copy(this.torso.restSp2Quat).invert();
+    this.spineDelta.multiply(this.spineDeltaInverse);
+    this.spineDeltaInverse.copy(this.spineDelta).invert();
+
+    for (const thigh of this.thighs) {
+      thigh.hip.getWorldPosition(thigh.hipPos).applyMatrix4(this.rootInverse);
+      thigh.knee.getWorldPosition(thigh.kneePos).applyMatrix4(this.rootInverse);
+    }
+  }
+
+  /**
+   * Where the guitar's pivot goes (character-root space, into `out`) for the body as readBody
+   * found it, with the pivot and the mount below it turned as given.
+   */
+  private solveHang(spec: GuitarGeometrySpec, pivotRotation: THREE.Quaternion, mountRotation: THREE.Quaternion, out: THREE.Vector3): void {
     const deepBodyRaise = Math.max(0, spec.frontZ - spec.bodyBackZ - THIN_BODY_DEPTH) * RAISE_PER_BODY_DEPTH;
-    // Hang the picking position at the right hip; the rest of the guitar follows from the mount rotation.
+    // Hang the picking position at the right hip; the rest of the guitar follows from its attitude.
     const anchorX = spec.pickupX + Math.max(0, spec.length - 1) * LONG_BODY_SHIFT;
-    this.anchorOffset.set(anchorX, 0, 0).applyQuaternion(mount.quaternion).applyQuaternion(pivot.quaternion);
-    pivot.position.set(
+    this.guitarRotation.copy(pivotRotation).multiply(mountRotation);
+    this.anchorOffset.set(anchorX, 0, 0).applyQuaternion(this.guitarRotation);
+    out.set(
       this.hipsPos.x - HANG_RIGHT_OF_HIPS * this.torsoLength - this.anchorOffset.x,
       this.hipsPos.y + this.hangHeight + deepBodyRaise - this.anchorOffset.y,
       this.hipsPos.z
     );
-    pivot.updateMatrixWorld(true);
-    pivot.position.z += this.measureForwardShift(characterRoot, mount, spec);
-    pivot.updateMatrixWorld(true);
+    out.z += this.measureForwardShift(spec, out);
   }
 
   /** Announces fingerings the player is likely to hold on the guitar in use (see FrettingHand.prepare). */
@@ -452,22 +601,94 @@ export class StandingGuitarHold {
     this.frettingHand?.prepare(fingerings);
   }
 
+  /** See FrettingHand.settle. */
+  public settleFrettingHand(): void {
+    this.frettingHand?.settle();
+  }
+
+  /**
+   * Where the fretting arm starts from for a guitar worn one way: the shoulder over the neck with
+   * the body at rest, and where the body's animations take it from there. Measured on first use,
+   * by putting the rig through moments of its clips and hanging the guitar on each, and kept.
+   * `characterRoot`'s world matrix must be current. Null for a rig without a fretting arm.
+   */
+  public frettingStance(characterRoot: THREE.Object3D, spec: GuitarGeometrySpec, wear: GuitarWear): FrettingStance | null {
+    const arm = this.leftArm;
+    if (!arm || !this.hips || !this.spine2) return null;
+    let worn = this.stances.get(spec);
+    if (!worn) {
+      worn = new Map();
+      this.stances.set(spec, worn);
+    }
+    let stance = worn.get(wear);
+    if (stance) return stance;
+
+    const shoulders: THREE.Vector3[] = [];
+    const poser = this.poser;
+    poser.hold();
+    for (let clip = 0; clip < poser.clipCount; clip++) {
+      for (let moment = 0; moment < STANCE_MOMENTS_PER_CLIP; moment++) {
+        poser.pose(clip, moment / STANCE_MOMENTS_PER_CLIP);
+        this.model.updateMatrixWorld(true);
+        shoulders.push(this.shoulderOverGuitar(characterRoot, arm, spec, wear, this.hips, this.spine2));
+      }
+    }
+    poser.release();
+    this.model.updateMatrixWorld(true);
+    // A rig without clips stands as it is.
+    if (shoulders.length === 0) shoulders.push(this.shoulderOverGuitar(characterRoot, arm, spec, wear, this.hips, this.spine2));
+
+    // Bone lengths are the same in any pose; the guitar is as large as the character root makes it.
+    const rootScale = worldScaleOf(characterRoot);
+    arm.upper.getWorldPosition(shoulderPos);
+    arm.fore.getWorldPosition(elbowPos);
+    arm.hand.getWorldPosition(wristPos);
+    stance = {
+      spec,
+      shoulder: shoulders[0],
+      sway: shoulders.slice(1),
+      pole: FRETTING_ELBOW_POLE.clone().applyQuaternion(this.guitarRotation.copy(wear.attitude).invert()).normalize(),
+      upperArmLength: shoulderPos.distanceTo(elbowPos) / rootScale,
+      forearmLength: elbowPos.distanceTo(wristPos) / rootScale,
+      handUnit: worldScaleOf(arm.hand) / rootScale,
+    };
+    worn.set(wear, stance);
+    return stance;
+  }
+
+  /** The fretting shoulder in the space of the guitar as it hangs on the body in the pose the rig is in now. */
+  private shoulderOverGuitar(
+    characterRoot: THREE.Object3D,
+    arm: ArmRig,
+    spec: GuitarGeometrySpec,
+    wear: GuitarWear,
+    hips: THREE.Object3D,
+    spine2: THREE.Object3D
+  ): THREE.Vector3 {
+    this.readBody(characterRoot, hips, spine2);
+    this.solveHang(spec, NO_TURN, wear.attitude, this.hangPosition);
+    this.guitarToRoot.compose(this.hangPosition, wear.attitude, UNIT_SCALE).invert();
+    return arm.upper.getWorldPosition(new THREE.Vector3()).applyMatrix4(this.rootInverse).applyMatrix4(this.guitarToRoot);
+  }
+
   /**
    * Poses both arms onto the guitar. Call after hangGuitar, once the mount's world matrix is current.
-   * `dt` drives the fretting hand's moves between fingerings.
+   * `stance` is what frettingStance returned for the guitar and the way it is worn; `dt` drives the
+   * fretting hand's moves between fingerings.
    */
   public poseArms(
     characterRoot: THREE.Object3D,
     mount: THREE.Object3D,
     spec: GuitarGeometrySpec,
+    stance: FrettingStance | null,
     state: GuitarHoldState,
     dt: number,
     pick?: THREE.Object3D
   ): void {
     characterRoot.getWorldQuaternion(this.rootRotation);
-    if (this.frettingHand) {
+    if (this.frettingHand && stance) {
       this.pole.copy(FRETTING_ELBOW_POLE).applyQuaternion(this.rootRotation);
-      this.frettingHand.update(mount.matrixWorld, spec, state.fingering, state.restFret, this.pole, dt);
+      this.frettingHand.update(mount.matrixWorld, stance, state.fingering, state.restFret, this.pole, dt);
     }
     if (this.rightArm) {
       this.pole.copy(PICKING_ELBOW_POLE).applyQuaternion(this.rootRotation);
@@ -497,24 +718,13 @@ export class StandingGuitarHold {
     );
   }
 
-  /** How far along the character's forward axis the guitar must move to clear the body by BODY_CLEARANCE. */
-  private measureForwardShift(characterRoot: THREE.Object3D, mount: THREE.Object3D, spec: GuitarGeometrySpec): number {
-    if (!this.spine2) return 0;
+  /**
+   * How far along the character's forward axis the guitar must move from `pivotPosition`, turned
+   * as `guitarRotation` has it, to clear the body readBody found by BODY_CLEARANCE.
+   */
+  private measureForwardShift(spec: GuitarGeometrySpec, pivotPosition: THREE.Vector3): number {
     if (this.sampledSpec !== spec) this.rebuildBackSamples(spec);
-
-    this.guitarToRoot.multiplyMatrices(this.rootInverse, mount.matrixWorld);
-    characterRoot.getWorldQuaternion(this.rootRotation);
-    this.spine2.getWorldQuaternion(this.spineRotation);
-    // Rotation of the upper spine away from the pose the torso map was measured in.
-    this.spineDelta.copy(this.rootRotation).invert().multiply(this.spineRotation);
-    this.spineDeltaInverse.copy(this.torso.restSp2Quat).invert();
-    this.spineDelta.multiply(this.spineDeltaInverse);
-    this.spineDeltaInverse.copy(this.spineDelta).invert();
-
-    for (const thigh of this.thighs) {
-      thigh.hip.getWorldPosition(thigh.hipPos).applyMatrix4(this.rootInverse);
-      thigh.knee.getWorldPosition(thigh.kneePos).applyMatrix4(this.rootInverse);
-    }
+    this.guitarToRoot.compose(pivotPosition, this.guitarRotation, UNIT_SCALE);
 
     let shift = -Infinity;
     for (const backSample of this.backSamples) {

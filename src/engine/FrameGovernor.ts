@@ -91,14 +91,17 @@ export class FrameGovernor {
     return this.tierValue;
   }
 
-  /** Forgets timing history (after a pause, a resize or a scene change) without touching scale or tier. */
+  /**
+   * Forgets timing history (after a pause, a resize or a scene change) without touching scale or tier.
+   * A descent in progress is kept: it remembers the quality it started from, and a frame-capped
+   * device, which never runs calm enough to be probed back up, has nothing else to return there by.
+   */
   public reset(): void {
     this.lastFrameMs = -1;
     this.slowForMs = 0;
     this.slowFrames = 0;
     this.calmForMs = 0;
     this.outlierRun = 0;
-    this.descentSteps = 0;
     this.windowMs = 0;
     this.windowFrames = 0;
   }

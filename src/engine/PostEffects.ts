@@ -16,7 +16,35 @@ const AO_DOWNSCALE = 2;
 const AO_MAX_RADIUS_TEXELS = 28;
 /** Beyond this view distance occlusion fades out: the far arena is haze and silhouettes. */
 const AO_FADE_END_M = 45;
+/**
+ * Close to the camera the texel limit cuts the sampling disk down to a fraction of AO_RADIUS_M, and
+ * what it still finds there is cut off at the disk's rim while at full strength: a grey halo with
+ * a hard, toothed edge around whatever is held up to the lens. Occlusion therefore fades out as the
+ * disk loses its reach: complete from AO_FULL_REACH of the radius on, gone at AO_NO_REACH. Through
+ * the play cameras' 60 degree lens and in a frame 600 pixels high that is from 0.9 m down to 0.3 m,
+ * and twice as far in a frame of 1200. Contact that close is the shadow maps' part.
+ */
+const AO_FULL_REACH = 0.24;
+const AO_NO_REACH = 0.07;
 const AO_SAMPLES = 8;
+/** A tap has to rise this far above the surface (metres) to count as an occluder, plus AO_BIAS_PER_M for every metre of view distance. */
+const AO_BIAS_M = 0.012;
+const AO_BIAS_PER_M = 0.002;
+/**
+ * Added to a tap's squared distance (square metres) before it divides the tap's weight. Without it
+ * the weight has no bound as an occluder comes close, and thin things a few centimetres off the
+ * floor (the legs of a stand) soot the deck around them; with it, anything nearer than its root
+ * (14 cm) weighs as if it were that far away.
+ */
+const AO_NEAR_SOFTENING_M2 = 0.02;
+/** The blur only averages taps whose depth is within this share of the centre's: the same surface, not what lies behind it. */
+const AO_BLUR_DEPTH_TOLERANCE = 0.03;
+/**
+ * Where the vignette begins and where it would be complete, as squared distance from the frame's
+ * centre in frame widths and heights. The corners lie at 0.5, so they stop short of the full darkening.
+ */
+const VIGNETTE_START = 0.12;
+const VIGNETTE_END = 0.62;
 /** Display code value (0..1, sRGB-encoded) of an 18 % grey card: the pivot the grade's contrast turns around. */
 const DISPLAY_MID_GREY = 0.46;
 
@@ -169,8 +197,9 @@ const AO_FRAGMENT_SHADER = /* glsl */ `
     vec3 dy = abs(up.z) < abs(down.z) ? up : down;
     vec3 normal = normalize(cross(dx, dy));
 
-    // World radius projected to depth texels at this depth
-    float diskTexels = min(${(AO_MAX_RADIUS_TEXELS * AO_DOWNSCALE).toFixed(1)}, RADIUS * float(size.y) / (uProjection.y * -p.z * 2.0));
+    // World radius projected to depth texels at this depth, and as much of it as is sampled
+    float radiusTexels = RADIUS * float(size.y) / (uProjection.y * -p.z * 2.0);
+    float diskTexels = min(${(AO_MAX_RADIUS_TEXELS * AO_DOWNSCALE).toFixed(1)}, radiusTexels);
     // Sixteen spiral rotations interleaved over 4x4 texels; the blur's 4x4 footprint averages one full period
     vec2 cell = mod(floor(gl_FragCoord.xy), 4.0);
     float spin = fract((cell.x * 4.0 + cell.y) * 0.4375) * TAU;
@@ -184,10 +213,11 @@ const AO_FRAGMENT_SHADER = /* glsl */ `
       float vv = dot(v, v);
       float f = max(RADIUS * RADIUS - vv, 0.0);
       // The bias grows with distance, where depth precision and the rebuilt normal get coarser
-      sum += f * f * f * max((dot(v, normal) + p.z * 0.002 - 0.012) / (vv + 0.004), 0.0);
+      sum += f * f * f * max((dot(v, normal) + p.z * ${AO_BIAS_PER_M.toFixed(4)} - ${AO_BIAS_M.toFixed(4)}) / (vv + ${AO_NEAR_SOFTENING_M2.toFixed(4)}), 0.0);
     }
     float occlusion = sum * ${(5 / (AO_SAMPLES * AO_RADIUS_M ** 6)).toFixed(2)};
     float fade = smoothstep(${AO_FADE_END_M.toFixed(1)}, ${(AO_FADE_END_M * 0.6).toFixed(1)}, -p.z);
+    fade *= smoothstep(${AO_NO_REACH.toFixed(3)}, ${AO_FULL_REACH.toFixed(3)}, diskTexels / radiusTexels);
     gl_FragColor = vec4(1.0 - clamp(occlusion, 0.0, 1.0) * fade, packedDepth, 1.0);
   }
 `;
@@ -210,7 +240,7 @@ const AO_BLUR_FRAGMENT_SHADER = /* glsl */ `
     for (int y = -2; y < 2; y++) {
       for (int x = -2; x < 2; x++) {
         vec3 s = texture2D(tOcclusion, vUv + vec2(float(x), float(y)) * uTexel).rgb;
-        float weight = max(0.0, 1.0 - abs(unpackDepth(s.gb) - centre) / (centre * 0.03 + 1e-5));
+        float weight = max(0.0, 1.0 - abs(unpackDepth(s.gb) - centre) / (centre * ${AO_BLUR_DEPTH_TOLERANCE.toFixed(3)} + 1e-5));
         sum += s.r * weight;
         weightSum += weight;
       }
@@ -291,7 +321,7 @@ const OUTPUT_FRAGMENT_SHADER = /* glsl */ `
     if (uBloom > 0.0) color += texture2D(tBloom, vUv).rgb * uBloom;
 
     vec2 fromCentre = vUv - 0.5;
-    color *= 1.0 - uVignette * smoothstep(0.12, 0.62, dot(fromCentre, fromCentre));
+    color *= 1.0 - uVignette * smoothstep(${VIGNETTE_START.toFixed(2)}, ${VIGNETTE_END.toFixed(2)}, dot(fromCentre, fromCentre));
 
     color = acesFilmic(color);
     float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));

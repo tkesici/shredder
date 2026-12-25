@@ -36,15 +36,17 @@ import {
  * barre across the strings it stops, lets unused fingers hover, rests the thumb on the back of the
  * neck, and moves between fingerings the way a hand does.
  *
- * A fingering is solved once per guitar, in guitar space. A search over the hand's position and
- * turn (and the elbow's swing), among the places the arm can bring the hand to, starts from a
- * sweep of plausible grips and looks for the one from which every finger reaches with its joints
- * in range, nothing of the hand's skin is inside the neck, sounding strings are left alone and
- * the wrist suits the arm; among such grips it prefers relaxed ones. Fingers are stand-in spheres and rods while the search runs and the hand's real
- * skin, posed without the renderer, where it matters: where a pad touches, what is inside the
- * neck, how a barre lies. With the hand in place the pads, a barre, the idle fingers and the
- * thumb are each settled on that skin. Every frame then only brings the arm to the stored pose
- * and blends toward the next one.
+ * A fingering is solved once per guitar and way of wearing it, in guitar space, against where the
+ * body's shoulder is at rest and where its movements take it (see FrettingStance): never against
+ * the frame it happens to be asked for in. A search over the hand's position and turn (and the
+ * elbow's swing), among the places the arm can bring the hand to, starts from a sweep of plausible
+ * grips and looks for the one from which every finger reaches with its joints in range, nothing
+ * of the hand's skin is inside the neck, sounding strings are left alone and the wrist suits the
+ * arm; among such grips it prefers relaxed ones. Fingers are stand-in spheres and rods while the
+ * search runs and the hand's real skin, posed without the renderer, where it matters: where a pad
+ * touches, what is inside the neck, how a barre lies. With the hand in place the pads, a barre,
+ * the idle fingers and the thumb are each settled on that skin. Every frame then only brings the
+ * arm to the stored pose and blends toward the next one.
  */
 
 const DEG = Math.PI / 180;
@@ -95,6 +97,8 @@ const BARRE_OVERSHOOT_MAX = 0.016;
 /** A barring finger crosses its strings between these shares of the fret space behind the wire. */
 const BARRE_NEAREST = 0.12;
 const BARRE_FURTHEST = 0.7;
+/** Least share of a barring finger's direction that counts as lying across the strings, where the place it crosses one is worked out. */
+const MIN_BARRE_ACROSS = 0.05;
 /** A barring finger may be rolled this far onto its side before it counts. */
 const FREE_BARRE_ROLL = 12 * DEG;
 /** A barring finger may bend this much at its two outer joints to lie on all of its strings. */
@@ -111,9 +115,15 @@ const BARRE_FLOAT_WEIGHT = 3;
 const BARRE_BOARD_WEIGHT = 6;
 /** Weight of the outer joints' bend against the gaps to the strings (per radian, in metres of gap). */
 const BARRE_BEND_COST = 0.002;
-/** Height of an unused fingertip above the strings, and how high it may rise to stay out of a busy finger's way. */
-const HOVER_HEIGHT = 0.009;
-const HOVER_HEIGHT_MAX = 0.012;
+/**
+ * Heights above the strings an unused fingertip is set to hover at, in order of preference: the
+ * usual one, then higher ones that keep it out of a busy finger's way.
+ */
+const HOVER_HEIGHTS: readonly number[] = [0.009, 0.012, 0.015];
+const HOVER_HEIGHT = HOVER_HEIGHTS[0];
+const HOVER_HEIGHT_MAX = HOVER_HEIGHTS[1];
+/** Height above the strings beyond which an unused finger no longer hovers over them but stands up from them. */
+const IDLE_HEIGHT_LIMIT = HOVER_HEIGHTS[2];
 /** Skin up to this far behind the fretboard's surface still counts as lying on it rather than behind the neck. */
 const BOARD_SURFACE_MARGIN = 0.001;
 /** No skin of an unused finger comes nearer to the strings than this. */
@@ -123,8 +133,12 @@ const IDLE_MIDDLE_JOINT_MIN = 40 * DEG;
 /** Ways an unused finger may deviate from its waiting pose to keep clear of its neighbours: sideways and by curling. */
 const IDLE_SPREAD_SHIFTS: readonly number[] = [0, -6 * DEG, 6 * DEG, -12 * DEG, 12 * DEG];
 const IDLE_MIDDLE_JOINTS: readonly number[] = [0, 60 * DEG, 85 * DEG, 105 * DEG];
-/** Knuckle flexions tried for an unused finger that cannot hover over the strings and waits beside the neck or curled up instead. */
-const IDLE_KNUCKLES: readonly number[] = [-10 * DEG, 10 * DEG, 35 * DEG, 60 * DEG, 85 * DEG];
+/**
+ * Knuckle flexions tried for an unused finger that cannot hover over the strings and waits beside
+ * the neck or curled up instead. Curling comes first, which is what a resting finger does; bent
+ * back it points away from the hand, and where it is over the fretboard it stands up from it.
+ */
+const IDLE_KNUCKLES: readonly number[] = [35 * DEG, 60 * DEG, 85 * DEG, 10 * DEG, -10 * DEG];
 /**
  * Cost of an unused finger's pose per millimetre it is short of its room over the strings or deep
  * in the neck, and per millimetre it runs into a neighbour beyond what flesh gives way, against
@@ -132,9 +146,17 @@ const IDLE_KNUCKLES: readonly number[] = [-10 * DEG, 10 * DEG, 35 * DEG, 60 * DE
  */
 const IDLE_BLOCKED_WEIGHT = 30;
 const IDLE_OVERLAP_WEIGHT = 10;
-/** Cost of being held at a flexion of its own, beside the neck or curled up, rather than hovering over the strings, and of hovering higher than usual. */
+/** Cost of being held at a flexion of its own, beside the neck or curled up, rather than hovering over the strings. */
 const IDLE_HELD_COST = 3;
+/**
+ * Cost of an unused finger's height above the strings: of hovering at HOVER_HEIGHT_MAX instead of
+ * HOVER_HEIGHT, then per millimetre up to IDLE_HEIGHT_LIMIT, then per millimetre it stands up
+ * beyond that, which is as bad as running as far into a neighbour: between fingers that leave it
+ * no room, a finger stays down among them, where flesh gives, and does not point away from them.
+ */
 const IDLE_HIGH_HOVER_COST = 1;
+const IDLE_RAISED_WEIGHT = 1;
+const IDLE_STANDING_WEIGHT = IDLE_OVERLAP_WEIGHT;
 const IDLE_UNIT_SPREAD = 10 * DEG;
 const IDLE_UNIT_MIDDLE_JOINT = 60 * DEG;
 /** Knuckle angles sampled, and halvings that follow, when a finger is set to a height above the strings. */
@@ -202,17 +224,25 @@ const FINGER_SQUEEZE = 0.0015;
 /** Height by which a finger clears every string it passes over without stopping it, and the least it may clear one by. */
 const STRING_CLEARANCE = 0.0015;
 const STRING_CLEARANCE_MIN = 0.0003;
+/** Length of string either side of a finger's root that is looked at for touching it. */
+const ROOT_STRING_REACH = 0.02;
 /** Share of the thumb tip's stand-in sphere that has to stay out of the neck; the pad gives way by the rest. */
 const THUMB_TIP_FIRMNESS = 0.85;
 /**
- * Share of the stretched arm's length the wrist is at most from the shoulder where a fingering is
- * worked out (no hand further out is ever considered, see keepInReach), and the share up to which
- * the arm then follows the hand exactly. The gap between them is what a walking or running body
- * takes its shoulder away from the neck by; a fingertip has to stay on its string through that,
- * so the arm may straighten further than limbs usually do.
+ * Shares of the stretched arm's length. Where a fingering is worked out, the wrist is at most the
+ * first from the shoulder of the body at rest and at most the second from wherever the moving body
+ * takes its shoulder (no hand further out is ever considered, see keepInReach). Up to the third
+ * the arm then follows the hand exactly: a fingertip has to stay on its string while the body
+ * walks, so the arm may straighten further than limbs usually do. The gap between the last two
+ * covers what lies between the measured moments of a movement.
  */
 const ARM_REACH_SHARE = 0.9;
+const ARM_SWAY_REACH_SHARE = 0.98;
 const ARM_FOLLOW_SHARE = 0.99;
+/** Rounds of bringing a wrist back inside every reach it has to stay in; each deals with the one it is furthest outside. */
+const REACH_ROUNDS = 4;
+/** Distance beyond its reach, in metres, that a wrist brought back to it may still be found at. */
+const REACH_TOLERANCE = 1e-7;
 /** The knuckles hang at least this far outside the treble edge of the fretboard. */
 const KNUCKLE_OUTSIDE_EDGE = 0.002;
 
@@ -245,6 +275,12 @@ const UNMET_LIMIT = 300;
  * Short of that the hand still reads as holding the chord, which an idle hand does not.
  */
 const UNMET_GIVE_UP = 2500;
+/**
+ * Gap left between a pressing finger's skin and its string, once the hand is settled, from which
+ * the fingering counts as beyond the hand whatever else it meets: a finger that floats over its
+ * string is not fretting it.
+ */
+const PRESS_GAP_GIVE_UP = 0.0015;
 const SEARCH_ITERATIONS = 28;
 /** Tries per iteration at finding a step that lowers the cost, each more cautious than the last. */
 const SEARCH_STEP_ATTEMPTS = 6;
@@ -326,8 +362,16 @@ const CHANGE_HAND_DEPTH = 0.0005;
 const MOVES_WITH_HAND: readonly boolean[] = [true, false, false, true, false, false, true, false, false, true, false, false, true, true, false, true];
 /** Points of a change, as shares of its duration, at which hand and digits are checked for clearing the strings and the neck. */
 const CHANGE_CHECKPOINTS: readonly number[] = [0.15, 0.3, 0.5, 0.7, 0.85];
-/** Least height above the strings of a finger passing over them during a change. */
+/**
+ * Least height above the strings of a finger passing over them in the middle of a change. Toward
+ * either end of the change less is asked: a finger that presses a string there starts and ends
+ * below their tops (see detourFor).
+ */
 const CHANGE_CLEARANCE = 0.001;
+/** How many of FINGER_DETOURS, from the first, only lift the fingertip: the ones a finger takes over the fretboard. */
+const GENTLE_FINGER_DETOURS = 5;
+/** Depth by which a finger may miss its room on the way, strings or neck, before a detour counts as failing it. */
+const DETOUR_TOLERANCE = 0.001;
 /** Change of a digit's joint angles, or distance the hand travels, from which the digit counts as moving to another place. */
 const MOVING_DIGIT_ANGLE = 6 * DEG;
 const MOVING_HAND_DISTANCE = 0.004;
@@ -371,6 +415,41 @@ interface ReachTable {
   readonly bearing: Float32Array;
 }
 
+/**
+ * Where a body's fretting arm starts from, as the guitar it wears sees it (everything in guitar
+ * space). Fingerings are worked out against this, so a hand's place on the neck does not depend on
+ * what the body happened to be doing in the frame the fingering was first asked for; whoever owns
+ * the body measures it (see StandingGuitarHold.frettingStance). One object stands for one guitar
+ * worn one way on one body: what a hand has worked out is kept by it.
+ */
+export interface FrettingStance {
+  readonly spec: GuitarGeometrySpec;
+  /** The shoulder joint with the body at rest. */
+  readonly shoulder: THREE.Vector3;
+  /** Where else the body's movements take the shoulder: walking, running. */
+  readonly sway: readonly THREE.Vector3[];
+  /** Unit direction the elbow bends toward. */
+  readonly pole: THREE.Vector3;
+  readonly upperArmLength: number;
+  readonly forearmLength: number;
+  /** Length of one unit of the hand's model. */
+  readonly handUnit: number;
+}
+
+/** What a hand has worked out for one stance. */
+class StanceMemory {
+  /**
+   * Per fingering asked for: how the hand holds it, or the simpler fingering it shows in its stead,
+   * or null where it shows the idle hand.
+   */
+  public readonly held = new Map<Fingering, HandPlacement | Fingering | null>();
+  /** How the hand idles, by the fret its index finger waits over. */
+  public readonly idle = new Map<number, HandPlacement>();
+  /** How many of the hand's announced fingerings are known to be worked out, for which announcement. */
+  public prepared = 0;
+  public announcement = -1;
+}
+
 const scratchA = new THREE.Vector3();
 const scratchB = new THREE.Vector3();
 const scratchC = new THREE.Vector3();
@@ -378,7 +457,6 @@ const scratchD = new THREE.Vector3();
 const scratchQ = new THREE.Quaternion();
 const scratchQ2 = new THREE.Quaternion();
 const guitarRotation = new THREE.Quaternion();
-const guitarInverse = new THREE.Matrix4();
 const guitarPosition = new THREE.Vector3();
 const guitarScaleVec = new THREE.Vector3();
 const worldWrist = new THREE.Vector3();
@@ -387,7 +465,6 @@ const worldPalm = new THREE.Vector3();
 const elbowWorld = new THREE.Vector3();
 const forearmDir = new THREE.Vector3();
 const parentRotation = new THREE.Quaternion();
-const scaleProbe = new THREE.Vector3();
 const swungPole = new THREE.Vector3();
 
 function clamp(value: number, min: number, max: number): number {
@@ -483,19 +560,39 @@ const PREPARE_SPACING_MS = 120;
  * and the chord change it may have started, are on screen for about that long.
  */
 const PREPARE_QUIET_AFTER_HIT_MS = 300;
+/**
+ * Longest a hand that gives way to the player (see FrettingHand's constructor) puts off a
+ * fingering it needs now because the player has just played.
+ */
+const YIELD_TO_PLAYER_MS = 600;
+/** A hand that has not asked for its turn at preparing for this long is no longer waiting for one. */
+const TURN_CLAIM_MS = 250;
 /** When a fingering was last worked out by any hand, and when the player last hit the strings (performance.now()). */
 let lastSolvedAt = -Infinity;
 let lastHitAt = -Infinity;
-/** Counts the player's hits, by which every hand can tell whether one fell in the frame it is posing. */
-let hitCount = 0;
+/**
+ * Hands take turns at preparing: which one prepared last, and which other one has asked for the
+ * next turn, and when. Hands are known by a number so that none is kept alive from here.
+ */
+let lastPreparedBy = 0;
+let nextInTurn = 0;
+let nextInTurnAskedAt = -Infinity;
+let handCount = 0;
 
 /**
  * Tells the fretting hands that the player has just hit the strings. They keep the frame of a hit,
  * and the moments after it, free of everything but the fingering it calls for (see FrettingHand.prepare).
  */
 export function notePlayerHit(): void {
-  hitCount++;
   lastHitAt = performance.now();
+}
+
+/** Whether every fret a fingering stops lies on the instrument's fretboard. */
+function onFretboard(spec: GuitarGeometrySpec, fingering: Fingering): boolean {
+  for (const placement of fingering.placements) {
+    if (placement.fret > spec.fretCount) return false;
+  }
+  return true;
 }
 
 /** Fingerings of every chord the player's keys can call up, on this instrument. */
@@ -509,14 +606,19 @@ export class FrettingHand {
   private readonly reach: ReachTable[] = [];
   private readonly thumbReach: ReachTable | null = null;
 
+  private readonly id = ++handCount;
+  private readonly yieldsToPlayer: boolean;
+  /** What has been worked out, per stance: kept for as long as the hand lives, so coming back to a guitar costs nothing. */
+  private readonly memories = new Map<FrettingStance, StanceMemory>();
+  /** Guitar the hand was last posed on. */
   private spec: GuitarGeometrySpec | null = null;
-  private readonly placements = new Map<Fingering, HandPlacement>();
-  private readonly restPlacements = new Map<number, HandPlacement>();
 
-  /** Fingerings announced by prepare and not worked out yet, the next one last. */
+  /** Fingerings announced by prepare, in the order they are worked out in, and a count of the announcements. */
   private readonly announced: Fingering[] = [];
-  /** The count of the player's hits (see notePlayerHit) when this hand last looked. */
-  private heardHits = hitCount;
+  private announcement = 0;
+  /** The fingering last asked for and when it was first asked for (performance.now()). */
+  private asked: Fingering | null = null;
+  private askedAt = -Infinity;
 
   private target: HandPlacement | null = null;
   private readonly from = new HandPlacement();
@@ -537,7 +639,12 @@ export class FrettingHand {
   private readonly tasks: FingerTask[] = [];
   /** Hand model units to guitar units. */
   private unit = 1;
+  /** The stance being searched: its shoulder at rest and in movement, its elbow pole and arm lengths. */
   private readonly shoulder = new THREE.Vector3();
+  private sway: readonly THREE.Vector3[] = [];
+  private reachedFrom: THREE.Vector3 = this.shoulder;
+  /** Whether a fingering has been worked out since update last cleared this. */
+  private searched = false;
   private readonly pole = new THREE.Vector3();
   private upperLength = 0;
   private foreLength = 0;
@@ -601,9 +708,14 @@ export class FrettingHand {
   private readonly contactPoint = new THREE.Vector3();
   private readonly pressDirection = new THREE.Vector3(0, 0, -1);
 
-  /** `model` must still be in its bind pose (see createArmRig). */
-  constructor(model: THREE.Object3D, arm: ArmRig) {
+  /**
+   * `model` must still be in its bind pose (see createArmRig). A hand that `yieldsToPlayer` puts
+   * off working out a fingering it needs while the player has only just played, and shows the
+   * previous one a little longer: right for a band member, whose hand nobody watches that closely.
+   */
+  constructor(model: THREE.Object3D, arm: ArmRig, yieldsToPlayer = false) {
     this.arm = arm;
+    this.yieldsToPlayer = yieldsToPlayer;
     this.hand = createHandModel(model, arm);
     for (let d = 0; d < DIGIT_COUNT; d++) {
       for (let j = 0; j < 4; j++) this.joints.push(new THREE.Vector3());
@@ -619,11 +731,12 @@ export class FrettingHand {
   /**
    * Poses the arm, hand and fingers on the guitar. `fingering` is what the hand holds (null: it
    * idles with its index finger over `restFret`); a change from the previous call starts a timed
-   * move. `elbowPole` is the world-space direction the elbow bends toward.
+   * move. `stance` names the guitar and how the body wears it; `elbowPole` is the world-space
+   * direction the elbow bends toward in this frame.
    */
   public update(
     guitarMatrixWorld: THREE.Matrix4,
-    spec: GuitarGeometrySpec,
+    stance: FrettingStance,
     fingering: Fingering | null,
     restFret: number,
     elbowPole: THREE.Vector3,
@@ -632,14 +745,32 @@ export class FrettingHand {
     const hand = this.hand;
     if (!hand) return;
     const arm = this.arm;
-    this.adopt(spec);
+    const spec = stance.spec;
+    // What the hand shows belongs to the guitar it was worked out on: on another it starts afresh.
+    if (spec !== this.spec) {
+      this.spec = spec;
+      this.target = null;
+    }
+    this.unit = stance.handUnit;
 
     const restKey = Math.round(restFret);
-    const placement = this.placementFor(guitarMatrixWorld, spec, fingering, restKey, elbowPole);
+    const memory = this.memoryOf(stance);
+    const now = performance.now();
+    if (fingering !== this.asked) {
+      this.asked = fingering;
+      this.askedAt = now;
+    }
+    // At most one fingering is worked out in a frame: one that turns out to need a simpler one in
+    // its stead leaves the hand as it is for a frame longer. Only a hand with nothing to show yet
+    // cannot wait.
+    let searches = this.target === null ? Infinity : 1;
+    if (this.yieldsToPlayer && this.target !== null && now - lastHitAt < PREPARE_QUIET_AFTER_HIT_MS && now - this.askedAt < YIELD_TO_PLAYER_MS) searches = 0;
+    this.searched = false;
+    const placement = this.placementFor(stance, memory, fingering, restKey, searches) ?? this.target;
+    if (!placement) return;
     // A hand that is neither asked for another fingering nor on its way to one has the frame to
     // spare for what prepare announced.
-    const playerHit = this.hearHit();
-    if (!playerHit && placement === this.target && this.changeProgress >= 1) this.prepareNext(guitarMatrixWorld, spec, restKey, elbowPole);
+    if (!this.searched && placement === this.target && this.changeProgress >= 1) this.prepareNext(stance, memory, restKey);
     guitarMatrixWorld.decompose(guitarPosition, guitarRotation, guitarScaleVec);
 
     if (placement !== this.target) {
@@ -696,71 +827,74 @@ export class FrettingHand {
   }
 
   /**
-   * Announces fingerings that are likely to be asked for on the current guitar. They are worked
-   * out one at a time, thinly spread over the frames in which the player is not playing, so that
-   * the first chord of each kind does not cost its frame the search; anything still waiting from
-   * an earlier call is dropped. The hand's idle pose comes first, and what a fingering falls back
-   * on before the fingering itself, so that no frame has to work out two.
+   * Announces fingerings that are likely to be asked for. They are worked out one at a time for
+   * whatever stance the hand is then posed in, thinly spread over the frames in which the player
+   * is not playing, so that the first chord of each kind does not cost its frame the search. The
+   * hand's idle pose comes first, and what a fingering falls back on before the fingering itself.
    */
   public prepare(fingerings: readonly Fingering[]): void {
     this.announced.length = 0;
-    for (let i = fingerings.length - 1; i >= 0; i--) {
-      this.announced.push(fingerings[i]);
-      const simpler = fingerings[i].simpler;
-      if (simpler) this.announced.push(simpler);
-    }
     this.announced.push(OPEN_FINGERING);
-  }
-
-  /** Whether fingerings announced by prepare are still waiting to be worked out. */
-  public get hasAnnounced(): boolean {
-    return this.announced.length > 0;
+    for (const fingering of fingerings) {
+      if (fingering.simpler) this.announced.push(fingering.simpler);
+      this.announced.push(fingering);
+    }
+    this.announcement++;
   }
 
   /**
-   * What update does for the fingerings announced by prepare, for a hand that is not being posed
-   * because its owner is not shown: works out the next of them if this is the time to. The
-   * guitar and the arm's shoulder must be where they will be when the hand is shown.
+   * What update does for the fingerings announced by prepare, for a stance the hand is not posed
+   * in now: works out the next of them if this is the time to.
    */
-  public prepareAhead(guitarMatrixWorld: THREE.Matrix4, spec: GuitarGeometrySpec, restFret: number, elbowPole: THREE.Vector3): void {
-    if (!this.hand) return;
-    this.adopt(spec);
-    if (!this.hearHit()) this.prepareNext(guitarMatrixWorld, spec, Math.round(restFret), elbowPole);
+  public prepareAhead(stance: FrettingStance, restFret: number): void {
+    if (this.hand) this.prepareNext(stance, this.memoryOf(stance), Math.round(restFret));
   }
 
-  /** Forgets everything worked out for another guitar than `spec`. */
-  private adopt(spec: GuitarGeometrySpec): void {
-    if (spec === this.spec) return;
-    this.spec = spec;
-    this.placements.clear();
-    this.restPlacements.clear();
+  /**
+   * Lets the hand take up whatever it is asked for next at once, without a move from what it
+   * showed last: for a hand that has not been posed for a while.
+   */
+  public settle(): void {
     this.target = null;
   }
 
-  /** Whether the player has hit the strings since this hand last asked, which is once per frame. */
-  private hearHit(): boolean {
-    const heard = this.heardHits !== hitCount;
-    this.heardHits = hitCount;
-    return heard;
+  private memoryOf(stance: FrettingStance): StanceMemory {
+    let memory = this.memories.get(stance);
+    if (!memory) {
+      memory = new StanceMemory();
+      this.memories.set(stance, memory);
+    }
+    return memory;
   }
 
   /**
-   * Works out the next fingering announced by prepare that has not been worked out since, unless
-   * another was only just (by this hand or any other) or the player has only just played.
+   * Works out the next fingering announced by prepare that is not known for the stance yet, if
+   * this is the time to: not when another was only just worked out (by this hand or any other),
+   * not when the player has only just played, and not out of turn while another hand waits.
    */
-  private prepareNext(guitarMatrixWorld: THREE.Matrix4, spec: GuitarGeometrySpec, restFret: number, elbowPole: THREE.Vector3): void {
+  private prepareNext(stance: FrettingStance, memory: StanceMemory, restFret: number): void {
+    if (memory.announcement !== this.announcement) {
+      memory.announcement = this.announcement;
+      memory.prepared = 0;
+    }
     const announced = this.announced;
-    while (announced.length > 0) {
-      const next = announced[announced.length - 1];
-      const known = next.placements.length > 0 ? this.placements.has(next) : this.restPlacements.has(restFret);
-      if (!known) {
-        const now = performance.now();
-        if (now - lastSolvedAt < PREPARE_SPACING_MS || now - lastHitAt < PREPARE_QUIET_AFTER_HIT_MS) return;
-        announced.pop();
-        this.placementFor(guitarMatrixWorld, spec, next, restFret, elbowPole);
-        return;
+    while (memory.prepared < announced.length) {
+      const next = announced[memory.prepared];
+      if (next.placements.length > 0 ? memory.held.has(next) : memory.idle.has(restFret)) {
+        memory.prepared++;
+        continue;
       }
-      announced.pop();
+      const now = performance.now();
+      // The turn goes round: a hand that did not prepare last claims the next one.
+      if (lastPreparedBy !== this.id) {
+        nextInTurn = this.id;
+        nextInTurnAskedAt = now;
+      }
+      if (now - lastSolvedAt < PREPARE_SPACING_MS || now - lastHitAt < PREPARE_QUIET_AFTER_HIT_MS) return;
+      if (lastPreparedBy === this.id && nextInTurn !== this.id && now - nextInTurnAskedAt < TURN_CLAIM_MS) return;
+      this.placementFor(stance, memory, next, restFret, 1);
+      lastPreparedBy = this.id;
+      return;
     }
   }
 
@@ -807,6 +941,11 @@ export class FrettingHand {
    * Which of its detours (see detourDigit) digit `d` takes in the move from where the hand is now
    * to `to`, to pass clear of the strings and the neck on its way: the first that does, or the one
    * that comes closest. A digit that stays where it is takes none (-1).
+   *
+   * A finger keeps to the detours that only lift its tip for as long as one of them nearly does,
+   * or misses only by brushing a string: the others swing the whole finger out, which shows far
+   * more than a fingertip a hair too low does, and are for a finger that would otherwise pass
+   * through the neck itself. Of those, it takes the one that passes with its tip rising least.
    */
   private detourFor(spec: GuitarGeometrySpec, d: number, to: HandPlacement): number {
     const from = this.from;
@@ -815,84 +954,130 @@ export class FrettingHand {
     for (let k = 0; k < DIGIT_ANGLE_COUNT; k++) change = Math.max(change, Math.abs(to.angles[o + k] - from.angles[o + k]));
     if (change < MOVING_DIGIT_ANGLE && from.wrist.distanceTo(to.wrist) < MOVING_HAND_DISTANCE) return -1;
 
-    const digit = d < FINGER_COUNT ? this.hand!.fingers[d] : this.hand!.thumb;
-    const count = d < FINGER_COUNT ? FINGER_DETOURS.length : THUMB_DETOURS.length;
+    const isFinger = d < FINGER_COUNT;
+    const digit = isFinger ? this.hand!.fingers[d] : this.hand!.thumb;
+    const count = isFinger ? FINGER_DETOURS.length : THUMB_DETOURS.length;
+    // What the finger clears the strings by where it starts and where it ends: no more can be
+    // asked of it on the way there than a lift from the one to the other.
+    const startClearance = isFinger ? Math.min(this.changeClearance(spec, d, to, -1, 0), CHANGE_CLEARANCE) : 0;
+    const endClearance = isFinger ? Math.min(this.changeClearance(spec, d, to, -1, 1), CHANGE_CLEARANCE) : 0;
     let best = 0;
     let bestRoom = -Infinity;
+    let bestDepth = 0;
+    let lowest = -1;
+    let lowestRise = Infinity;
     for (let detour = 0; detour < count; detour++) {
+      if (isFinger && detour === GENTLE_FINGER_DETOURS && (bestRoom >= -DETOUR_TOLERANCE || bestDepth <= DETOUR_TOLERANCE)) break;
       let room = Infinity;
+      let depth = 0;
+      let rise = -Infinity;
       for (const progress of CHANGE_CHECKPOINTS) {
-        // The hand and the digit as the blend will have them at this point of the move.
-        const eased = smoothstep(progress);
         const swell = Math.sin(Math.PI * progress);
-        this.wrist.lerpVectors(from.wrist, to.wrist, eased);
-        this.wrist.y -= this.handDrop * swell;
-        this.rotation.slerpQuaternions(from.rotation, to.rotation, eased);
-        for (let k = 0; k < DIGIT_ANGLE_COUNT; k++) this.angles[o + k] = from.angles[o + k] + (to.angles[o + k] - from.angles[o + k]) * eased;
-        detourDigit(this.angles, d, detour, swell);
-        this.frameHand();
-        this.computeDigit(digit, o);
         // A finger also has to pass over the strings; the thumb is behind the neck.
-        const overStrings = d < FINGER_COUNT ? this.skinClearance(spec, d) - CHANGE_CLEARANCE : Infinity;
-        if (d === THUMB) this.poseSkin(digit.skinVertices);
-        room = Math.min(room, overStrings, -this.skinDepthInNeck(spec, digit));
+        if (isFinger) {
+          const ends = startClearance + (endClearance - startClearance) * smoothstep(progress);
+          const asked = ends + (CHANGE_CLEARANCE - ends) * swell;
+          room = Math.min(room, this.changeClearance(spec, d, to, detour, progress) - asked);
+          rise = Math.max(rise, this.tipHeight(spec, d));
+        } else {
+          this.poseForChange(d, to, detour, progress);
+          this.poseSkin(digit.skinVertices);
+        }
+        depth = Math.max(depth, this.skinDepthInNeck(spec, digit));
       }
-      if (room >= 0) return detour;
+      room = Math.min(room, -depth);
+      if (room >= 0) {
+        if (!isFinger || detour < GENTLE_FINGER_DETOURS) return detour;
+        if (rise < lowestRise) {
+          lowestRise = rise;
+          lowest = detour;
+        }
+      }
       if (room > bestRoom) {
         bestRoom = room;
+        bestDepth = depth;
         best = detour;
       }
     }
-    return best;
+    return lowest >= 0 ? lowest : best;
   }
 
-  /** How the hand holds a fingering (null or empty: how it idles), worked out on first use and kept for the guitar. */
+  /**
+   * Puts the candidate hand, and digit `d` of it, where the move from where the hand is now to
+   * `to` has them the share `progress` of the way through, the digit taking `detour`.
+   */
+  private poseForChange(d: number, to: HandPlacement, detour: number, progress: number): void {
+    const from = this.from;
+    const o = d * DIGIT_ANGLE_COUNT;
+    const eased = smoothstep(progress);
+    const swell = Math.sin(Math.PI * progress);
+    this.wrist.lerpVectors(from.wrist, to.wrist, eased);
+    this.wrist.y -= this.handDrop * swell;
+    this.rotation.slerpQuaternions(from.rotation, to.rotation, eased);
+    for (let k = 0; k < DIGIT_ANGLE_COUNT; k++) this.angles[o + k] = from.angles[o + k] + (to.angles[o + k] - from.angles[o + k]) * eased;
+    detourDigit(this.angles, d, detour, swell);
+    this.frameHand();
+    this.computeDigit(d < FINGER_COUNT ? this.hand!.fingers[d] : this.hand!.thumb, o);
+  }
+
+  /** Height of finger `f`'s skin above the strings at that point of the move (see poseForChange); leaves its skin posed. */
+  private changeClearance(spec: GuitarGeometrySpec, f: number, to: HandPlacement, detour: number, progress: number): number {
+    this.poseForChange(f, to, detour, progress);
+    return this.skinClearance(spec, f);
+  }
+
+  /**
+   * How the hand holds a fingering in a stance (null or empty: how it idles), worked out on first
+   * use and kept. A fingering this hand cannot manage there gives way to the simpler one it names;
+   * one that is out of its reach altogether gives way to the idle hand even where there is nothing
+   * simpler: fingers held clear of the strings, not stretched out short of where they belong. At
+   * most `searches` fingerings are worked out on the way; null if that was not enough.
+   */
   private placementFor(
-    guitarMatrixWorld: THREE.Matrix4,
-    spec: GuitarGeometrySpec,
+    stance: FrettingStance,
+    memory: StanceMemory,
     fingering: Fingering | null,
     restFret: number,
-    elbowPole: THREE.Vector3
-  ): HandPlacement {
-    const held = fingering !== null && fingering.placements.length > 0 ? fingering : null;
-    let placement = held ? this.placements.get(held) : this.restPlacements.get(restFret);
-    if (placement) return placement;
-    placement = this.solve(guitarMatrixWorld, spec, held, restFret, elbowPole);
-    lastSolvedAt = performance.now();
-    // A fingering this hand cannot manage here gives way to the simpler one it names. One that is
-    // out of its reach altogether gives way to the idle hand even where there is nothing simpler:
-    // fingers held clear of the strings, not stretched out short of where they belong.
-    if (held && this.unmet > (held.simpler ? UNMET_LIMIT : UNMET_GIVE_UP)) {
-      placement = this.placementFor(guitarMatrixWorld, spec, held.simpler, restFret, elbowPole);
+    searches: number
+  ): HandPlacement | null {
+    let wanted = fingering !== null && fingering.placements.length > 0 ? fingering : null;
+    for (;;) {
+      if (wanted === null) {
+        let idle = memory.idle.get(restFret);
+        if (!idle) {
+          if (searches-- <= 0) return null;
+          idle = this.solve(stance, null, restFret);
+          memory.idle.set(restFret, idle);
+        }
+        return idle;
+      }
+      let known = memory.held.get(wanted);
+      if (known === undefined) {
+        if (!onFretboard(stance.spec, wanted)) known = wanted.simpler;
+        else {
+          if (searches-- <= 0) return null;
+          const placement = this.solve(stance, wanted, restFret);
+          const managed = this.unmet <= (wanted.simpler ? UNMET_LIMIT : UNMET_GIVE_UP) && this.pressGap(stance.spec) <= PRESS_GAP_GIVE_UP;
+          known = managed ? placement : wanted.simpler;
+        }
+        memory.held.set(wanted, known);
+      }
+      if (known instanceof HandPlacement) return known;
+      wanted = known !== null && known.placements.length > 0 ? known : null;
     }
-    if (held) this.placements.set(held, placement);
-    else this.restPlacements.set(restFret, placement);
-    return placement;
   }
 
   // --- Solving a fingering ----------------------------------------------------------------------
 
-  private solve(
-    guitarMatrixWorld: THREE.Matrix4,
-    spec: GuitarGeometrySpec,
-    fingering: Fingering | null,
-    restFret: number,
-    elbowPole: THREE.Vector3
-  ): HandPlacement {
-    const arm = this.arm;
-    guitarMatrixWorld.decompose(guitarPosition, guitarRotation, guitarScaleVec);
-    guitarInverse.copy(guitarMatrixWorld).invert();
-    const handScale = scaleProbe.setFromMatrixColumn(arm.hand.matrixWorld, 0).length();
-    this.unit = handScale / guitarScaleVec.x;
-
-    // The arm as it is now, in guitar space: the search keeps the wrist comfortable for it.
-    arm.upper.getWorldPosition(this.shoulder);
-    arm.fore.getWorldPosition(scratchA);
-    arm.hand.getWorldPosition(scratchB);
-    this.upperLength = this.shoulder.distanceTo(scratchA) / guitarScaleVec.x;
-    this.foreLength = scratchA.distanceTo(scratchB) / guitarScaleVec.x;
-    this.shoulder.applyMatrix4(guitarInverse);
-    this.pole.copy(elbowPole).applyQuaternion(scratchQ.copy(guitarRotation).invert()).normalize();
+  private solve(stance: FrettingStance, fingering: Fingering | null, restFret: number): HandPlacement {
+    const spec = stance.spec;
+    this.searched = true;
+    this.unit = stance.handUnit;
+    this.shoulder.copy(stance.shoulder);
+    this.sway = stance.sway;
+    this.pole.copy(stance.pole);
+    this.upperLength = stance.upperArmLength;
+    this.foreLength = stance.forearmLength;
 
     this.thickestString = Math.max(...spec.stringRadii);
     this.planTasks(spec, fingering, restFret);
@@ -917,6 +1102,7 @@ export class FrettingHand {
     placement.rotation.copy(this.rotation);
     placement.elbowSwing = this.elbowSwing;
     placement.angles.set(this.angles);
+    lastSolvedAt = performance.now();
     return placement;
   }
 
@@ -1330,7 +1516,8 @@ export class FrettingHand {
         this.computeDigit(finger, o);
         // Where the finger passes over the last string it covers.
         const knuckle = this.joints[f * 4];
-        const travelEnd = (task.barreEnd.y - knuckle.y) / (Math.abs(this.digitAlong.y) > 0.05 ? this.digitAlong.y : 0.05);
+        const across = this.digitAlong.y;
+        const travelEnd = (task.barreEnd.y - knuckle.y) / ((across < 0 ? -1 : 1) * Math.max(Math.abs(across), MIN_BARRE_ACROSS));
         const padDepth = padDepthAt(finger, travelEnd / unit) * unit;
         this.pushRequirement((knuckle.z + travelEnd * this.digitAlong.z + padDepth * this.digitAcross.z - task.barreEnd.z) / UNIT_REACH);
         const crossingX = knuckle.x + travelEnd * this.digitAlong.x + padDepth * this.digitAcross.x;
@@ -1346,7 +1533,12 @@ export class FrettingHand {
 
       const miss = this.reachFor(f, this.localGoal);
       this.computeDigit(finger, o);
-      if (task.kind === 0) continue;
+      if (task.kind === 0) {
+        // An unused finger asks one thing of the hand's place: room for its root to come over the
+        // edge of the fretboard without lying on a string that sounds there.
+        this.pushPreference(Math.max(0, STRING_CLEARANCE - this.rootClearance(spec, f)) / UNIT_STRING_CLEARANCE);
+        continue;
+      }
 
       const distance = scratchA.copy(this.localGoal).sub(finger.base).length() * unit;
       this.pushRequirement((miss.reach * unit) / UNIT_REACH);
@@ -1425,7 +1617,7 @@ export class FrettingHand {
     for (let group = 0; group < NECK_CONTACT_GROUPS; group++) this.pushRequirement(deepest[group] / UNIT_CLEARANCE);
     if (this.wholeSkin) {
       for (let f = 0; f < FINGER_COUNT; f++) {
-        if (this.tasks[f].kind === 1) this.pushRequirement(Math.max(0, STRING_CLEARANCE_MIN - this.skinClearanceOverStrings(spec, f)) / UNIT_CLEARANCE);
+        if (this.tasks[f].kind === 1) this.pushRequirement(Math.max(0, STRING_CLEARANCE_MIN - this.skinClearanceOverStrings(spec, f, this.tasks[f].course)) / UNIT_CLEARANCE);
       }
     }
 
@@ -1456,21 +1648,44 @@ export class FrettingHand {
     return cost;
   }
 
-  /** Whether the candidate's wrist is where the arm reaches it (see ARM_REACH_SHARE). */
+  /**
+   * How far the candidate's wrist is beyond the arm's reach (negative: within it): from the
+   * shoulder of the body at rest, or from any of the places its movements take the shoulder to,
+   * whichever it is furthest beyond. Leaves that shoulder in `reachedFrom`.
+   */
+  private reachExcess(): number {
+    const arm = this.upperLength + this.foreLength;
+    let worst = this.wrist.distanceTo(this.shoulder) - arm * ARM_REACH_SHARE;
+    this.reachedFrom = this.shoulder;
+    const swayReach = arm * ARM_SWAY_REACH_SHARE;
+    for (const shoulder of this.sway) {
+      const beyond = this.wrist.distanceTo(shoulder) - swayReach;
+      if (beyond > worst) {
+        worst = beyond;
+        this.reachedFrom = shoulder;
+      }
+    }
+    return worst;
+  }
+
+  /** Whether the candidate's wrist is where the arm reaches it, at rest and in movement. */
   private withinReach(): boolean {
-    const reach = (this.upperLength + this.foreLength) * ARM_REACH_SHARE;
-    return this.wrist.distanceToSquared(this.shoulder) <= reach * reach;
+    return this.reachExcess() <= REACH_TOLERANCE;
   }
 
   /**
-   * Brings a candidate whose wrist is beyond the arm's reach straight back to it. The search only
-   * ever weighs hands the arm can bring to their place, so the fingers are posed for where the
-   * hand will be, not for a place it then stops short of.
+   * Brings a candidate whose wrist is beyond the arm's reach back into it. The search only ever
+   * weighs hands the arm can bring to their place, so the fingers are posed for where the hand
+   * will be, not for a place it then stops short of.
    */
   private keepInReach(): void {
-    if (this.withinReach()) return;
-    const reach = (this.upperLength + this.foreLength) * ARM_REACH_SHARE;
-    this.wrist.sub(this.shoulder).setLength(reach).add(this.shoulder);
+    for (let round = 0; round < REACH_ROUNDS; round++) {
+      const beyond = this.reachExcess();
+      if (beyond <= 0) return;
+      const from = this.reachedFrom;
+      const distance = this.wrist.distanceTo(from);
+      this.wrist.sub(from).multiplyScalar((distance - beyond) / distance).add(from);
+    }
   }
 
   /** Guitar-space point to hand space, in hand model units. */
@@ -1812,13 +2027,37 @@ export class FrettingHand {
   }
 
   /**
-   * The same on the finger's real skin, for the strings that sound: where its triangles' edges
-   * pass over one, how far above it they are at least. Needs the whole skin posed.
+   * How far the flesh of finger `f`'s first phalanx is from the nearest string that sounds where
+   * the finger is (negative: the string runs through it), the phalanx taken as a rod. Needs
+   * computeDigit to have run for it.
    */
-  private skinClearanceOverStrings(spec: GuitarGeometrySpec, f: number): number {
+  private rootClearance(spec: GuitarGeometrySpec, f: number): number {
+    const finger = this.hand!.fingers[f];
+    const start = this.flesh[f * 3 * 2];
+    const end = this.flesh[f * 3 * 2 + 1];
+    const fret = this.tasks[f].fret;
+    const courses = courseCount(spec);
+    const fromX = Math.min(start.x, end.x) - ROOT_STRING_REACH;
+    const toX = Math.max(start.x, end.x) + ROOT_STRING_REACH;
+    let clearance = Infinity;
+    for (let course = 0; course < courses; course++) {
+      if (!this.soundsUnder(course, fret)) continue;
+      const radius = spec.stringRadii[course];
+      scratchA.set(fromX, courseY(spec, course, fromX), openStringTopZ(spec, course, fromX) - radius);
+      scratchB.set(toX, courseY(spec, course, toX), openStringTopZ(spec, course, toX) - radius);
+      clearance = Math.min(clearance, Math.sqrt(segmentDistanceSq(start, end, scratchA, scratchB)) - radius);
+    }
+    return clearance - finger.radii[0] * this.unit;
+  }
+
+  /**
+   * The same on the finger's real skin, for the strings that sound: where its triangles' edges
+   * pass over one, how far above it they are at least. `own` is the course the finger stops
+   * itself (-1: none, it is idle). Needs the finger's skin posed (see DigitModel.skinTriangleVertices).
+   */
+  private skinClearanceOverStrings(spec: GuitarGeometrySpec, f: number, own: number): number {
     const triangles = this.hand!.fingers[f].skinTriangles;
     const points = this.skinPositions;
-    const own = this.tasks[f].course;
     const fret = this.tasks[f].fret;
     const last = courseCount(spec) - 1;
     let clearance = Infinity;
@@ -1912,6 +2151,36 @@ export class FrettingHand {
   }
 
   /**
+   * The widest gap any pressing finger of the candidate pose leaves between its skin and a string
+   * it has to stop (negative: every one of them is pressed into the flesh).
+   */
+  private pressGap(spec: GuitarGeometrySpec): number {
+    let widest = -Infinity;
+    this.frameHand();
+    for (let f = 0; f < FINGER_COUNT; f++) {
+      const task = this.tasks[f];
+      if (task.kind === 0) continue;
+      const finger = this.hand!.fingers[f];
+      this.computeDigit(finger, f * DIGIT_ANGLE_COUNT);
+      this.poseSkin(finger.skinTriangleVertices);
+      const last = task.kind === 2 ? task.endCourse : task.course;
+      for (let course = task.course; course <= last; course++) {
+        if (!this.stoppedElsewhere(f, course)) widest = Math.max(widest, this.skinOverString(spec, f, course, task.fret));
+      }
+    }
+    return widest;
+  }
+
+  /** Whether another finger stops `course` further up the neck than finger `f` does, which then need not. */
+  private stoppedElsewhere(f: number, course: number): boolean {
+    for (let other = 0; other < FINGER_COUNT; other++) {
+      const task = this.tasks[other];
+      if (other !== f && task.kind !== 0 && task.course === course && task.fret > this.tasks[f].fret) return true;
+    }
+    return false;
+  }
+
+  /**
    * How badly a barring finger with its current angles misses the strings it has to stop: the sum
    * of the squared gaps between its skin and each of them, plus a little for bending. A string
    * left untouched counts several times over one pressed into the flesh, which gives way. Strings
@@ -1928,11 +2197,7 @@ export class FrettingHand {
     let miss = (this.angles[o + 2] + this.angles[o + 3]) * BARRE_BEND_COST;
     miss *= miss;
     for (let course = task.course; course <= task.endCourse; course++) {
-      let stoppedElsewhere = false;
-      for (let other = 0; other < FINGER_COUNT; other++) {
-        stoppedElsewhere ||= other !== f && this.tasks[other].kind !== 0 && this.tasks[other].course === course && this.tasks[other].fret > task.fret;
-      }
-      if (stoppedElsewhere) continue;
+      if (this.stoppedElsewhere(f, course)) continue;
       const gap = Math.min(this.skinOverString(spec, f, course, task.fret), BARRE_FIT_SHIFT_MAX);
       miss += gap > 0 ? (gap * BARRE_FLOAT_WEIGHT) ** 2 : gap * gap;
       // Flesh gives way to a string, not to the fretboard under it.
@@ -2078,9 +2343,7 @@ export class FrettingHand {
     const clearanceAt = (knuckle: number): number => {
       this.angles[o + 1] = knuckle;
       this.computeDigit(finger, o);
-      if (onSkin) return this.skinClearance(spec, f);
-      const tip = this.joints[f * 4 + 3];
-      return tip.z - finger.tipRadius * this.unit - stringPlaneZ(spec, tip.x) - 2 * this.thickestString;
+      return onSkin ? this.skinClearance(spec, f) : this.tipHeight(spec, f);
     };
 
     // Flexing the knuckle brings the tip down: find where it passes the height, coming from above.
@@ -2115,7 +2378,8 @@ export class FrettingHand {
 
   /**
    * An idle finger: curled toward its waiting place above the strings, in whichever nearby pose
-   * keeps it clear of the fingers next to it, of the strings and of the neck.
+   * keeps it clear of the fingers next to it, of the strings and of the neck without standing up
+   * from the fretboard.
    */
   private hoverFinger(spec: GuitarGeometrySpec, f: number): void {
     const finger = this.hand!.fingers[f];
@@ -2131,7 +2395,7 @@ export class FrettingHand {
     let bestKnuckle = 0;
     let bestHeight = 0;
     let bestBlocked = 0;
-    const options = 2 + IDLE_KNUCKLES.length;
+    const options = HOVER_HEIGHTS.length + IDLE_KNUCKLES.length;
     for (const shift of IDLE_SPREAD_SHIFTS) {
       const spread = clamp(waitingSpread + shift, SPREAD_MIN[f], SPREAD_MAX[f]);
       for (const curl of IDLE_MIDDLE_JOINTS) {
@@ -2141,21 +2405,24 @@ export class FrettingHand {
         this.angles[o + 3] = Math.min(middle * END_JOINT_COUPLING, END_JOINT_MAX);
         for (let option = 0; option < options; option++) {
           // First hovering at the usual height, then higher, then simply held at some flexion.
-          const height = option === 0 ? HOVER_HEIGHT : option === 1 ? HOVER_HEIGHT_MAX : 0;
-          const knuckle = option < 2 ? this.knuckleForHeight(spec, f, height, false) : IDLE_KNUCKLES[option - 2];
+          const hovering = option < HOVER_HEIGHTS.length;
+          const height = hovering ? HOVER_HEIGHTS[option] : 0;
+          const knuckle = hovering ? this.knuckleForHeight(spec, f, height, false) : IDLE_KNUCKLES[option - HOVER_HEIGHTS.length];
           this.angles[o + 1] = knuckle;
           this.computeDigit(finger, o);
 
           let cost = Math.abs(spread - waitingSpread) / IDLE_UNIT_SPREAD + Math.abs(middle - waitingMiddle) / IDLE_UNIT_MIDDLE_JOINT;
-          cost += option === 0 ? 0 : option === 1 ? IDLE_HIGH_HOVER_COST : IDLE_HELD_COST;
+          if (!hovering) cost += IDLE_HELD_COST;
 
           // What it must keep out of: the strings, the neck, and its neighbours that are busy, or
           // idle and placed already (lower fingers come first).
-          const blocked = Math.max(0, HOVER_HEIGHT_MIN - this.skinClearance(spec, f), this.skinDepthInNeck(spec, finger));
+          const clearance = this.skinClearance(spec, f);
+          const blocked = Math.max(0, HOVER_HEIGHT_MIN - clearance, this.skinDepthInNeck(spec, finger), this.idleStringMiss(spec, f));
           let overlap = 0;
           if (f > 0) overlap = Math.max(overlap, this.fingerOverlap(f, f - 1) - FINGER_SQUEEZE);
           if (f + 1 < FINGER_COUNT && this.tasks[f + 1].kind !== 0) overlap = Math.max(overlap, this.fingerOverlap(f, f + 1) - FINGER_SQUEEZE);
           cost += (blocked / MILLIMETRE) * IDLE_BLOCKED_WEIGHT + (overlap / MILLIMETRE) * IDLE_OVERLAP_WEIGHT;
+          cost += raisedFingerCost(Math.max(Number.isFinite(clearance) ? clearance : 0, this.tipHeight(spec, f)));
           if (cost < best) {
             best = cost;
             bestSpread = spread;
@@ -2173,12 +2440,33 @@ export class FrettingHand {
     this.angles[o + 1] = bestKnuckle;
     if (bestHeight > 0) {
       // The stand-in sphere only tells where the fingertip is: the height is the lowest skin's.
-      // Kept only if it leaves the finger no worse off against strings and neck than it was.
+      // Kept only if it leaves the finger no worse off against strings and neck than it was, and
+      // no higher above the strings than a hovering finger is.
       this.angles[o + 1] = this.knuckleForHeight(spec, f, bestHeight, true);
       this.computeDigit(finger, o);
-      if (Math.max(HOVER_HEIGHT_MIN - this.skinClearance(spec, f), this.skinDepthInNeck(spec, finger)) > bestBlocked) this.angles[o + 1] = bestKnuckle;
+      const clearance = this.skinClearance(spec, f);
+      const blocked = Math.max(HOVER_HEIGHT_MIN - clearance, this.skinDepthInNeck(spec, finger), this.idleStringMiss(spec, f));
+      const height = Math.max(Number.isFinite(clearance) ? clearance : 0, this.tipHeight(spec, f));
+      if (blocked > bestBlocked || height > Math.max(bestHeight, IDLE_HEIGHT_LIMIT)) this.angles[o + 1] = bestKnuckle;
     }
     this.computeDigit(finger, o);
+  }
+
+  /**
+   * How far idle finger `f` is short of clearing the strings that sound by STRING_CLEARANCE where
+   * its skin passes over them. Its skin's corners alone do not tell: where the finger comes over
+   * the edge of the fretboard, the flat of a triangle can lie across the outermost string with
+   * every corner clear of it. Needs computeDigit to have run for it and the hand's frame to be current.
+   */
+  private idleStringMiss(spec: GuitarGeometrySpec, f: number): number {
+    this.poseSkin(this.hand!.fingers[f].skinTriangleVertices);
+    return Math.max(0, STRING_CLEARANCE - this.skinClearanceOverStrings(spec, f, -1));
+  }
+
+  /** Height of the underside of finger `f`'s tip above the strings, over the fretboard or beside it. Needs computeDigit to have run for it. */
+  private tipHeight(spec: GuitarGeometrySpec, f: number): number {
+    const tip = this.joints[f * 4 + 3];
+    return tip.z - this.hand!.fingers[f].tipRadius * this.unit - stringPlaneZ(spec, tip.x) - 2 * this.thickestString;
   }
 
   /**
@@ -2291,6 +2579,14 @@ function detourDigit(angles: Float32Array, d: number, detour: number, amount: nu
   }
   angles[o + 1] = clamp(angles[o + 1] + FINGER_DETOURS[detour][0] * amount, KNUCKLE_MIN, KNUCKLE_MAX);
   angles[o + 2] = clamp(angles[o + 2] + FINGER_DETOURS[detour][1] * amount, 0, MIDDLE_JOINT_MAX);
+}
+
+/** What an unused finger's height above the strings costs its pose (see IDLE_RAISED_WEIGHT). */
+function raisedFingerCost(height: number): number {
+  const highHover = (clamp(height, HOVER_HEIGHT, HOVER_HEIGHT_MAX) - HOVER_HEIGHT) / (HOVER_HEIGHT_MAX - HOVER_HEIGHT);
+  const raised = clamp(height, HOVER_HEIGHT_MAX, IDLE_HEIGHT_LIMIT) - HOVER_HEIGHT_MAX;
+  const standing = Math.max(0, height - IDLE_HEIGHT_LIMIT);
+  return highHover * IDLE_HIGH_HOVER_COST + (raised / MILLIMETRE) * IDLE_RAISED_WEIGHT + (standing / MILLIMETRE) * IDLE_STANDING_WEIGHT;
 }
 
 /** How much harder than it is a thumb place counts as being to reach: nothing on the back of the neck, more beside it. */
