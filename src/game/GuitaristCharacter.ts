@@ -5,7 +5,7 @@ import { applyCharacterAppearance, DEFAULT_APPEARANCE, removeHeadAccessories, ty
 import { disposeSkeletons } from '../engine/HumanIK';
 import type { FretShape } from '../theory/tunings';
 import { chordBankFingerings, fingeringOn, REST_FRET } from './FrettingHand';
-import { StandingGuitarHold, strumOffsetFor, type GuitarHoldState } from './GuitarHoldPose';
+import { StandingGuitarHold, strumOffsetFor, type GuitarHoldState, type GuitarWear } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { createGuitarPickMesh } from './PovViewmodel';
 
@@ -17,6 +17,12 @@ const MOUNT_NECK_FORWARD = -0.2;
 const MOUNT_NECK_RISE = 0.36;
 /** Extra neck rise while the rock-jump pose is held. */
 const ROCK_POSE_TILT = 0.18;
+/** How the lead wears the guitar. */
+const STRAPPED: GuitarWear = {
+  attitude: new THREE.Quaternion().setFromEuler(new THREE.Euler(MOUNT_FACE_UP, MOUNT_NECK_FORWARD, MOUNT_NECK_RISE, 'ZYX')),
+  lift: 0,
+  away: 0,
+};
 
 /**
  * Full-Body Photorealistic Lead Guitarist (TPS, Front, & Launch Preview views):
@@ -51,8 +57,6 @@ export class GuitaristCharacter {
   private rockTilt = 0;
 
   constructor(assets: StageAssets, appearance: CharacterAppearance = DEFAULT_APPEARANCE) {
-    this.guitarMount.rotation.order = 'ZYX';
-    this.guitarMount.rotation.set(MOUNT_FACE_UP, MOUNT_NECK_FORWARD, MOUNT_NECK_RISE);
     this.guitarPivot.add(this.guitarMount);
 
     this.strapRig = new DynamicGuitarStrap();
@@ -95,7 +99,7 @@ export class GuitaristCharacter {
 
     this.headBone = this.model.getObjectByName('Head');
     // Measured now, while the fresh clone is still in its bind pose.
-    this.hold = new StandingGuitarHold(this.model);
+    this.hold = new StandingGuitarHold(this.model, [charAsset.clips.idle, charAsset.clips.walk, charAsset.clips.run]);
     this.hold.prepareFingerings(chordBankFingerings(this.guitarSpec));
 
     applyCharacterAppearance(this.model, appearance);
@@ -118,6 +122,8 @@ export class GuitaristCharacter {
   }
 
   public setVisible(visible: boolean): void {
+    // Hidden, the arms are not posed: the fretting hand takes up what is held then without a move from what it last showed.
+    if (visible && !this.model.visible) this.hold.settleFrettingHand();
     this.model.visible = visible;
     this.guitarPivot.visible = visible;
     this.strapRig.group.visible = visible;
@@ -201,10 +207,11 @@ export class GuitaristCharacter {
     this.guitarPivot.rotation.set(strumKick * 0.02, 0, this.rockTilt + strumKick * 0.03);
 
     this.root.updateMatrixWorld(true);
-    this.hold.hangGuitar(this.root, this.guitarPivot, this.guitarMount, spec);
+    const stance = this.hold.frettingStance(this.root, spec, STRAPPED);
+    this.hold.hangGuitar(this.root, this.guitarPivot, this.guitarMount, spec, STRAPPED);
 
     this.holdState.strumOffset = strumOffsetFor(this.strumEnergy, this.strumDir);
-    this.hold.poseArms(this.root, this.guitarMount, spec, this.holdState, dt, this.pickMesh);
+    this.hold.poseArms(this.root, this.guitarMount, spec, stance, this.holdState, dt, this.pickMesh);
 
     this.strapRig.update(this.root, this.model, this.guitarMount, spec);
   }

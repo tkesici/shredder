@@ -19,7 +19,7 @@ import {
 import type { CharacterAppearance } from './CharacterCustomizer';
 import { buildDetailedDrumKit, type DrumKitTargets } from './DrumKitBuilder';
 import { notePlayerHit, REST_FRET } from './FrettingHand';
-import { StandingGuitarHold, type GuitarHoldState } from './GuitarHoldPose';
+import { StandingGuitarHold, type GuitarHoldState, type GuitarWear } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
 import { createGuitarPickMesh, PovViewmodel } from './PovViewmodel';
@@ -99,6 +99,13 @@ const DRUM_BEATS_PER_SECOND = 2.1;
 const DRUM_WRIST_BACK = 0.29;
 const DRUM_WRIST_RISE = 0.13;
 const DRUM_TIP_CLEARANCE = 0.008;
+
+/** How the bassist wears his bass (Euler ZYX): strings tipped up, headstock forward, neck raised a little steeper than the lead's guitar. */
+const BASSIST_WEAR: GuitarWear = {
+  attitude: new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.1, -0.2, 0.42, 'ZYX')),
+  lift: 0,
+  away: 0,
+};
 
 export interface StageSceneCallbacks {
   onPadPreset?: (preset: PresetKey) => void;
@@ -470,14 +477,11 @@ export class StageScene {
     this.bassistMixer.clipAction(secondary.bassistClip).play();
 
     // Measured before the mixer first runs, while the clone is still in its bind pose.
-    this.bassistHold = new StandingGuitarHold(bassist);
+    this.bassistHold = new StandingGuitarHold(bassist, [secondary.bassistClip], true);
     this.bassistHold.prepareFingerings(Array.from({ length: BASS_NOTE_COUNT }, (_, pitchClass) => bassNoteFingering(pitchClass)));
 
     const bassPivot = new THREE.Group();
     const bassMount = new THREE.Group();
-    // Strings tipped up, headstock forward, neck raised a little steeper than the lead's guitar.
-    bassMount.rotation.order = 'ZYX';
-    bassMount.rotation.set(-0.1, -0.2, 0.42);
     bassMount.add(secondary.bassGuitar.root.clone());
     bassPivot.add(bassMount);
     bassist.add(bassPivot);
@@ -967,12 +971,13 @@ export class StageScene {
       this.bassistMixer.update(dt);
       this.bassistModel.updateMatrixWorld(true);
       const spec = this.bassSpec;
-      this.bassistHold.hangGuitar(this.bassistModel, this.bassPivot, this.bassMount, spec);
+      const stance = this.bassistHold.frettingStance(this.bassistModel, spec, BASSIST_WEAR);
+      this.bassistHold.hangGuitar(this.bassistModel, this.bassPivot, this.bassMount, spec, BASSIST_WEAR);
 
       // Frets whatever note the backing track last sounded (see triggerBassNote) and picks on the beat.
       const hold = this.bassHoldState;
       hold.strumOffset = -0.55 + this.beatPulse * 0.35;
-      this.bassistHold.poseArms(this.bassistModel, this.bassMount, spec, hold, dt, this.bassPick ?? undefined);
+      this.bassistHold.poseArms(this.bassistModel, this.bassMount, spec, stance, hold, dt, this.bassPick ?? undefined);
 
       this.bassistStrap?.update(this.bassistModel, this.bassistModel, this.bassMount, spec);
     }

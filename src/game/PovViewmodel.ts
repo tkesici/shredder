@@ -6,7 +6,7 @@ import type { FretShape } from '../theory/tunings';
 import type { GuitarGeometrySpec, LoadedCharacterAsset, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
 import { applyCharacterAppearance, DEFAULT_APPEARANCE, type CharacterAppearance } from './CharacterCustomizer';
 import { fretboardZ, fretWireX, neckHalfWidth, stringPlaneZ } from './FretboardGeometry';
-import { chordBankFingerings, fingeringOn, FrettingHand, REST_FRET } from './FrettingHand';
+import { chordBankFingerings, fingeringOn, FrettingHand, REST_FRET, type FrettingStance } from './FrettingHand';
 import { posePickingArm, strumOffsetFor } from './GuitarHoldPose';
 
 export function createGuitarPickMesh(): THREE.Mesh {
@@ -185,7 +185,10 @@ export class PovViewmodel {
   private shoulderDrop = Math.PI / 2;
 
   private frettingHand: FrettingHand | null = null;
+  private leftArm: ArmRig | null = null;
   private rightArm: ArmRig | null = null;
+  /** Where the fretting arm starts from on the guitar in use; measured on first use. */
+  private stance: FrettingStance | null = null;
 
   private readonly pole = new THREE.Vector3();
   private readonly rootRotation = new THREE.Quaternion();
@@ -248,6 +251,8 @@ export class PovViewmodel {
 
     // Measured now, while the fresh clone is still in its bind pose.
     const leftArm = createArmRig(body, 'Left');
+    this.leftArm = leftArm;
+    this.stance = null;
     this.frettingHand = leftArm ? new FrettingHand(body, leftArm) : null;
     this.frettingHand?.prepare(chordBankFingerings(this.guitarSpec));
     this.rightArm = createArmRig(body, 'Right');
@@ -327,6 +332,7 @@ export class PovViewmodel {
     this.guitarSpec = guitar.spec;
     this.layoutGuitar();
     this.placeBody();
+    this.stance = null;
     this.frettingHand?.prepare(chordBankFingerings(guitar.spec));
     // The same shape is fingered differently on a bass.
     if (this.heldShape) this.holdShape(this.heldShape);
@@ -348,7 +354,35 @@ export class PovViewmodel {
   }
 
   public setVisible(visible: boolean): void {
+    if (visible && !this.root.visible) this.frettingHand?.settle();
     this.root.visible = visible;
+  }
+
+  /**
+   * Where the fretting arm starts from, as the guitar sees it: the view model's shoulders and
+   * guitar are fixed to each other, so this is measured once per guitar. The rig's world matrices
+   * must be current.
+   */
+  private frettingStance(): FrettingStance | null {
+    const arm = this.leftArm;
+    if (this.stance || !arm) return this.stance;
+    const mount = this.guitarMount;
+    const scale = mount.getWorldScale(new THREE.Vector3()).x;
+    const shoulder = arm.upper.getWorldPosition(new THREE.Vector3());
+    const elbow = arm.fore.getWorldPosition(new THREE.Vector3());
+    const wrist = arm.hand.getWorldPosition(new THREE.Vector3());
+    const toGuitar = new THREE.Matrix4().copy(mount.matrixWorld).invert();
+    const guitarRotation = mount.getWorldQuaternion(new THREE.Quaternion());
+    this.stance = {
+      spec: this.guitarSpec,
+      shoulder: shoulder.clone().applyMatrix4(toGuitar),
+      sway: [],
+      pole: LAYOUT.frettingElbowPole.clone().applyQuaternion(this.root.getWorldQuaternion(this.rootRotation)).applyQuaternion(guitarRotation.invert()).normalize(),
+      upperArmLength: shoulder.distanceTo(elbow) / scale,
+      forearmLength: elbow.distanceTo(wrist) / scale,
+      handUnit: arm.hand.getWorldScale(new THREE.Vector3()).x / scale,
+    };
+    return this.stance;
   }
 
   /** Current look pitch of the camera in radians (negative looks down). */
@@ -385,12 +419,11 @@ export class PovViewmodel {
    */
   public prepareWhileHidden(): void {
     const hand = this.frettingHand;
-    if (!hand?.hasAnnounced) return;
+    if (!hand) return;
     // Nothing keeps a hidden rig's matrices current; the guitar and the shoulders are still where update left them.
-    this.root.updateWorldMatrix(true, true);
-    this.root.getWorldQuaternion(this.rootRotation);
-    this.pole.copy(LAYOUT.frettingElbowPole).applyQuaternion(this.rootRotation);
-    hand.prepareAhead(this.guitarMount.matrixWorld, this.guitarSpec, REST_FRET, this.pole);
+    if (!this.stance) this.root.updateWorldMatrix(true, true);
+    const stance = this.frettingStance();
+    if (stance) hand.prepareAhead(stance, REST_FRET);
   }
 
   /** Call once per frame after the camera has been placed; the arms are solved in world space. */
@@ -427,9 +460,10 @@ export class PovViewmodel {
     this.root.getWorldQuaternion(this.rootRotation);
     const spec = this.guitarSpec;
 
-    if (this.frettingHand) {
+    const stance = this.frettingStance();
+    if (this.frettingHand && stance) {
       this.pole.copy(LAYOUT.frettingElbowPole).applyQuaternion(this.rootRotation);
-      this.frettingHand.update(this.guitarMount.matrixWorld, spec, this.fingering, REST_FRET, this.pole, dt);
+      this.frettingHand.update(this.guitarMount.matrixWorld, stance, this.fingering, REST_FRET, this.pole, dt);
     }
 
     if (this.rightArm) {
