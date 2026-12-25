@@ -198,13 +198,18 @@ const FOUR_TAP_SHADOW_FILTER = 0;
  * steps along every shadow on the backline.
  */
 const STAGE_SHADOW_MAP_SIZE = 2048;
+/**
+ * How far the lead may be from where a shadow map last drew them (metres) before that map is
+ * redrawn out of turn. Any walking pace covers more than this in a single frame.
+ */
+const SHADOW_STALE_DISTANCE_M = 0.003;
 
 interface ShadowQuality {
   /** Side of the follow spot's map, which covers some 3 m around the lead. */
   heroMapSize: number;
-  /** The lead's map is redrawn every this many frames. */
+  /** The lead's map is redrawn every this many frames while the lead stays where they are. */
   heroInterval: number;
-  /** The stage-wide map is redrawn every this many frames; the band and props barely move. */
+  /** Likewise the stage-wide map; the band and the props only move on the spot. */
   stageInterval: number;
   heroFilter: number;
   stageFilter: number;
@@ -360,6 +365,7 @@ const FLOOR_SPOT_LIGHTS_GLSL = /* glsl */ `
  * Real-time cost is fixed: 8 lights (hemisphere, 3 directional, 3 spot, 1 point) and two shadow
  * maps. The follow spot throws a tight, sharp shadow map around the lead guitarist; the key light
  * covers the whole deck at a coarser grain and a lower refresh rate for the band and the backline.
+ * Whenever the lead walks, both maps are redrawn with every frame, so no shadow trails its caster.
  * The moving heads are no lights of the scene: their shafts, lenses, lens glow and the audience
  * blinders are unlit additive instancing, and only the deck's own material is lit by them (see
  * {@link illuminateFloor}). Light counts never change between venues or quality tiers, so neither
@@ -398,6 +404,9 @@ export class StageLightRig {
   private mood: VenueMood = VENUE_MOODS.hall;
   private shadowQuality: ShadowQuality = SHADOW_QUALITY.full;
   private frame = 0;
+  /** Where the lead stood (x, z) when each shadow map was last told to redraw. */
+  private readonly heroMapLeadAt = new THREE.Vector2();
+  private readonly stageMapLeadAt = new THREE.Vector2();
   private trussY = 0;
   private readonly beamOrigins: THREE.Vector3[] = [];
   private readonly beamColors: THREE.Color[] = [];
@@ -674,6 +683,11 @@ export class StageLightRig {
     getHazeNoiseTexture().dispose();
   }
 
+  /** Whether the lead has moved away from the place (x, z) a shadow map last drew them at. */
+  private hasLeadLeft(drawnAt: THREE.Vector2, playerX: number, playerZ: number): boolean {
+    return Math.hypot(playerX - drawnAt.x, playerZ - drawnAt.y) > SHADOW_STALE_DISTANCE_M;
+  }
+
   private writeHanger(index: number, pivot: THREE.Vector3): void {
     this.tmpMat.makeTranslation(pivot.x, pivot.y + HANGER_LENGTH * 0.5, pivot.z);
     this.hangers.setMatrixAt(index, this.tmpMat);
@@ -738,10 +752,20 @@ export class StageLightRig {
     heroCamera.near = Math.max(0.5, followDistance - HERO_SHADOW_NEAR_M);
     heroCamera.far = followDistance + HERO_SHADOW_FAR_M;
     heroCamera.updateProjectionMatrix();
+    // Performers move on the spot all the time, and a map redrawn every few frames follows that
+    // closely enough. The lead also travels: a map that still shows them where they stood would
+    // leave their shadow behind on the deck, so any step of theirs redraws both maps out of turn.
     const frame = this.frame++;
-    if (frame % this.shadowQuality.stageInterval === 0) this.key.shadow.needsUpdate = true;
+    const quality = this.shadowQuality;
+    if (frame % quality.stageInterval === 0 || this.hasLeadLeft(this.stageMapLeadAt, playerX, playerZ)) {
+      this.key.shadow.needsUpdate = true;
+      this.stageMapLeadAt.set(playerX, playerZ);
+    }
     // Offset by one frame against the stage map wherever the lead's map is not drawn every frame
-    if ((frame + 1) % this.shadowQuality.heroInterval === 0) this.followSpot.shadow.needsUpdate = true;
+    if ((frame + 1) % quality.heroInterval === 0 || this.hasLeadLeft(this.heroMapLeadAt, playerX, playerZ)) {
+      this.followSpot.shadow.needsUpdate = true;
+      this.heroMapLeadAt.set(playerX, playerZ);
+    }
 
     const colorLerp = Math.min(1, dt * 7);
     const beamLevel = (0.5 + hype * 0.25 + beatPulse * 0.55) * mood.beamGain;
