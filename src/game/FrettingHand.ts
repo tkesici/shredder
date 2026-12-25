@@ -15,7 +15,7 @@ import {
   type HandModel,
 } from '../engine/HumanIK';
 import { CHORD_BANKS } from '../theory/chords';
-import { bassFingeringFor, fingeringFor, type Fingering } from '../theory/fingering';
+import { bassFingeringFor, fingeringFor, OPEN_FINGERING, type Fingering } from '../theory/fingering';
 import type { FretShape } from '../theory/tunings';
 import type { GuitarGeometrySpec } from './AssetLoader';
 import {
@@ -468,11 +468,29 @@ export function fingeringOn(spec: GuitarGeometrySpec, frets: FretShape): Fingeri
 
 /**
  * Least time between two fingerings being worked out ahead of need, by any hand: a search takes a
- * good part of a frame, and several players prepare at once when the stage is entered.
+ * good part of a frame, and several hands prepare at once when the stage is entered or the guitar
+ * changes. Spread this thin, the searches cost a frame now and then instead of twenty in a row.
  */
-const PREPARE_SPACING_MS = 30;
-/** When a fingering was last worked out by any hand (performance.now()). */
+const PREPARE_SPACING_MS = 120;
+/**
+ * Nothing is worked out ahead of need for this long after the player hits the strings: the strum,
+ * and the chord change it may have started, are on screen for about that long.
+ */
+const PREPARE_QUIET_AFTER_HIT_MS = 300;
+/** When a fingering was last worked out by any hand, and when the player last hit the strings (performance.now()). */
 let lastSolvedAt = -Infinity;
+let lastHitAt = -Infinity;
+/** Counts the player's hits, by which every hand can tell whether one fell in the frame it is posing. */
+let hitCount = 0;
+
+/**
+ * Tells the fretting hands that the player has just hit the strings. They keep the frame of a hit,
+ * and the moments after it, free of everything but the fingering it calls for (see FrettingHand.prepare).
+ */
+export function notePlayerHit(): void {
+  hitCount++;
+  lastHitAt = performance.now();
+}
 
 /** Fingerings of every chord the player's keys can call up, on this instrument. */
 export function chordBankFingerings(spec: GuitarGeometrySpec): Fingering[] {
@@ -491,6 +509,8 @@ export class FrettingHand {
 
   /** Fingerings announced by prepare and not worked out yet, the next one last. */
   private readonly announced: Fingering[] = [];
+  /** The count of the player's hits (see notePlayerHit) when this hand last looked. */
+  private heardHits = hitCount;
 
   private target: HandPlacement | null = null;
   private readonly from = new HandPlacement();
@@ -606,22 +626,15 @@ export class FrettingHand {
     const hand = this.hand;
     if (!hand) return;
     const arm = this.arm;
-    guitarMatrixWorld.decompose(guitarPosition, guitarRotation, guitarScaleVec);
-
-    if (spec !== this.spec) {
-      this.spec = spec;
-      this.placements.clear();
-      this.restPlacements.clear();
-      this.target = null;
-    }
+    this.adopt(spec);
 
     const restKey = Math.round(restFret);
     const placement = this.placementFor(guitarMatrixWorld, spec, fingering, restKey, elbowPole);
-    // Fingerings announced by prepare are worked out when nothing else has been for a moment, by
-    // this hand or any other.
-    while (this.announced.length > 0 && performance.now() - lastSolvedAt >= PREPARE_SPACING_MS) {
-      this.placementFor(guitarMatrixWorld, spec, this.announced.pop()!, restKey, elbowPole);
-    }
+    // A hand that is neither asked for another fingering nor on its way to one has the frame to
+    // spare for what prepare announced.
+    const playerHit = this.hearHit();
+    if (!playerHit && placement === this.target && this.changeProgress >= 1) this.prepareNext(guitarMatrixWorld, spec, restKey, elbowPole);
+    guitarMatrixWorld.decompose(guitarPosition, guitarRotation, guitarScaleVec);
 
     if (placement !== this.target) {
       if (this.target === null) {
@@ -678,12 +691,71 @@ export class FrettingHand {
 
   /**
    * Announces fingerings that are likely to be asked for on the current guitar. They are worked
-   * out one at a time over the following frames, so that the first chord of each kind does not
-   * cost its frame the search; anything still waiting from an earlier call is dropped.
+   * out one at a time, thinly spread over the frames in which the player is not playing, so that
+   * the first chord of each kind does not cost its frame the search; anything still waiting from
+   * an earlier call is dropped. The hand's idle pose comes first, and what a fingering falls back
+   * on before the fingering itself, so that no frame has to work out two.
    */
   public prepare(fingerings: readonly Fingering[]): void {
     this.announced.length = 0;
-    for (let i = fingerings.length - 1; i >= 0; i--) this.announced.push(fingerings[i]);
+    for (let i = fingerings.length - 1; i >= 0; i--) {
+      this.announced.push(fingerings[i]);
+      const simpler = fingerings[i].simpler;
+      if (simpler) this.announced.push(simpler);
+    }
+    this.announced.push(OPEN_FINGERING);
+  }
+
+  /** Whether fingerings announced by prepare are still waiting to be worked out. */
+  public get hasAnnounced(): boolean {
+    return this.announced.length > 0;
+  }
+
+  /**
+   * What update does for the fingerings announced by prepare, for a hand that is not being posed
+   * because its owner is not shown: works out the next of them if this is the time to. The
+   * guitar and the arm's shoulder must be where they will be when the hand is shown.
+   */
+  public prepareAhead(guitarMatrixWorld: THREE.Matrix4, spec: GuitarGeometrySpec, restFret: number, elbowPole: THREE.Vector3): void {
+    if (!this.hand) return;
+    this.adopt(spec);
+    if (!this.hearHit()) this.prepareNext(guitarMatrixWorld, spec, Math.round(restFret), elbowPole);
+  }
+
+  /** Forgets everything worked out for another guitar than `spec`. */
+  private adopt(spec: GuitarGeometrySpec): void {
+    if (spec === this.spec) return;
+    this.spec = spec;
+    this.placements.clear();
+    this.restPlacements.clear();
+    this.target = null;
+  }
+
+  /** Whether the player has hit the strings since this hand last asked, which is once per frame. */
+  private hearHit(): boolean {
+    const heard = this.heardHits !== hitCount;
+    this.heardHits = hitCount;
+    return heard;
+  }
+
+  /**
+   * Works out the next fingering announced by prepare that has not been worked out since, unless
+   * another was only just (by this hand or any other) or the player has only just played.
+   */
+  private prepareNext(guitarMatrixWorld: THREE.Matrix4, spec: GuitarGeometrySpec, restFret: number, elbowPole: THREE.Vector3): void {
+    const announced = this.announced;
+    while (announced.length > 0) {
+      const next = announced[announced.length - 1];
+      const known = next.placements.length > 0 ? this.placements.has(next) : this.restPlacements.has(restFret);
+      if (!known) {
+        const now = performance.now();
+        if (now - lastSolvedAt < PREPARE_SPACING_MS || now - lastHitAt < PREPARE_QUIET_AFTER_HIT_MS) return;
+        announced.pop();
+        this.placementFor(guitarMatrixWorld, spec, next, restFret, elbowPole);
+        return;
+      }
+      announced.pop();
+    }
   }
 
   /**
@@ -798,6 +870,7 @@ export class FrettingHand {
     elbowPole: THREE.Vector3
   ): HandPlacement {
     const arm = this.arm;
+    guitarMatrixWorld.decompose(guitarPosition, guitarRotation, guitarScaleVec);
     guitarInverse.copy(guitarMatrixWorld).invert();
     const handScale = scaleProbe.setFromMatrixColumn(arm.hand.matrixWorld, 0).length();
     this.unit = handScale / guitarScaleVec.x;

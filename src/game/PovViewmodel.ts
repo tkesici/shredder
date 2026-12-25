@@ -279,6 +279,20 @@ export class PovViewmodel {
     this.fingering = fingeringOn(this.guitarSpec, frets);
   }
 
+  /**
+   * Call once per frame in place of update while another view is shown: the fretting hand works
+   * out its fingerings then, a little at a time, and entering first person finds them ready.
+   */
+  public prepareWhileHidden(): void {
+    const hand = this.frettingHand;
+    if (!hand?.hasAnnounced) return;
+    // Nothing keeps a hidden rig's matrices current; the guitar and the shoulders are still where update left them.
+    this.root.updateWorldMatrix(true, true);
+    this.root.getWorldQuaternion(this.rootRotation);
+    this.pole.copy(LAYOUT.frettingElbowPole).applyQuaternion(this.rootRotation);
+    hand.prepareAhead(this.guitarMount.matrixWorld, this.guitarSpec, REST_FRET, this.pole);
+  }
+
   /** Call once per frame after the camera has been placed; the arms are solved in world space. */
   public update(dt: number, moveSpeedRatio: number, beatPulse: number): void {
     if (!this.root.visible) return;
