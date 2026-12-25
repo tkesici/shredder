@@ -4,6 +4,7 @@ import * as THREE from 'three';
 const BLOOM_LEVELS = 5;
 /** Scene values above this (after exposure) start to glow; white paper under stage light sits just below it. */
 const BLOOM_THRESHOLD = 1.0;
+/** The glow fades in over this range around the threshold instead of switching on at it. */
 const BLOOM_KNEE = 0.6;
 /** Brightest input a single texel may feed into the bloom, so one aliased glint cannot flash a whole halo. */
 const BLOOM_MAX_INPUT = 24;

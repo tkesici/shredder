@@ -188,6 +188,16 @@ const STAGE_SHADOW_HEIGHT_M = 3.4;
 const STAGE_SHADOW_HALF_WIDTH_M = 9.0;
 const STAGE_SHADOW_HALF_DEPTH_M = 5.4;
 
+/**
+ * Offsets that keep a lit surface from shadowing itself: `BIAS` as a share of the map's depth
+ * range, `NORMAL_BIAS_M` as metres along the surface normal. The stage-wide map has a centimetre to
+ * the texel and needs more of both than the lead's map with its few millimetres.
+ */
+const STAGE_SHADOW_BIAS = -0.0006;
+const STAGE_SHADOW_NORMAL_BIAS_M = 0.02;
+const HERO_SHADOW_BIAS = -0.00012;
+const HERO_SHADOW_NORMAL_BIAS_M = 0.006;
+
 /** `shadow.radius` values that select the renderer's nine-tap shadow filter or its four-tap one. */
 const SOFT_SHADOW_FILTER = 1;
 const FOUR_TAP_SHADOW_FILTER = 0;
@@ -434,8 +444,8 @@ export class StageLightRig {
     this.key.castShadow = true;
     this.key.shadow.autoUpdate = false;
     this.key.shadow.mapSize.set(STAGE_SHADOW_MAP_SIZE, STAGE_SHADOW_MAP_SIZE);
-    this.key.shadow.bias = -0.0006;
-    this.key.shadow.normalBias = 0.02;
+    this.key.shadow.bias = STAGE_SHADOW_BIAS;
+    this.key.shadow.normalBias = STAGE_SHADOW_NORMAL_BIAS_M;
     this.key.position.set(3.5, stageY + 12, 9);
     this.key.target.position.set(0, stageY, -0.4);
     this.fitStageShadow();
@@ -448,8 +458,8 @@ export class StageLightRig {
     this.followSpot.castShadow = true;
     this.followSpot.shadow.autoUpdate = false;
     this.followSpot.shadow.focus = HERO_SHADOW_FOCUS;
-    this.followSpot.shadow.bias = -0.00012;
-    this.followSpot.shadow.normalBias = 0.006;
+    this.followSpot.shadow.bias = HERO_SHADOW_BIAS;
+    this.followSpot.shadow.normalBias = HERO_SHADOW_NORMAL_BIAS_M;
 
     this.root.add(
       this.hemi,
