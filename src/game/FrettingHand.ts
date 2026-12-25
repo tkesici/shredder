@@ -107,6 +107,8 @@ const BARRE_BEND_COST = 0.002;
 /** Height of an unused fingertip above the strings, and how high it may rise to stay out of a busy finger's way. */
 const HOVER_HEIGHT = 0.009;
 const HOVER_HEIGHT_MAX = 0.012;
+/** Skin up to this far behind the fretboard's surface still counts as lying on it rather than behind the neck. */
+const BOARD_SURFACE_MARGIN = 0.001;
 /** No skin of an unused finger comes nearer to the strings than this. */
 const HOVER_HEIGHT_MIN = 0.006;
 /** Least flexion of an unused finger's middle joint. */
@@ -115,8 +117,13 @@ const IDLE_MIDDLE_JOINT_MIN = 40 * DEG;
 const IDLE_SPREAD_SHIFTS: readonly number[] = [0, -6 * DEG, 6 * DEG, -12 * DEG, 12 * DEG];
 const IDLE_MIDDLE_JOINTS: readonly number[] = [0, 60 * DEG, 85 * DEG, 105 * DEG];
 /** Knuckle flexions tried for an unused finger that cannot hover over the strings and waits beside the neck or curled up instead. */
-const IDLE_KNUCKLES: readonly number[] = [10 * DEG, 35 * DEG, 60 * DEG, 85 * DEG];
-/** Cost of an unused finger's pose per millimetre of overlap with a neighbour or the neck, against one unit per IDLE_UNIT_* of deviation. */
+const IDLE_KNUCKLES: readonly number[] = [-10 * DEG, 10 * DEG, 35 * DEG, 60 * DEG, 85 * DEG];
+/**
+ * Cost of an unused finger's pose per millimetre it is short of its room over the strings or deep
+ * in the neck, and per millimetre it runs into a neighbour beyond what flesh gives way, against
+ * one unit per IDLE_UNIT_* of deviation.
+ */
+const IDLE_BLOCKED_WEIGHT = 30;
 const IDLE_OVERLAP_WEIGHT = 10;
 /** Cost of being held at a flexion of its own, beside the neck or curled up, rather than hovering over the strings, and of hovering higher than usual. */
 const IDLE_HELD_COST = 3;
@@ -160,6 +167,7 @@ const UNIT_WRIST_LIMIT = 0.3 * DEG;
 const UNIT_DEVIATION = 15 * DEG;
 const UNIT_CLEARANCE = 0.00013;
 const UNIT_OVERLAP = 0.001;
+const UNIT_OVERLAP_LIMIT = 0.0005;
 const UNIT_STRING_CLEARANCE = 0.0006;
 const UNIT_THUMB_REACH = 0.002;
 const UNIT_ARM_REACH = 0.005;
@@ -181,6 +189,8 @@ const TIP_CURL_UNDER_LIMIT = 10 * DEG;
 const UNIT_TIP_LEAN_LIMIT = 1.5 * DEG;
 const PREFERRED_WRIST_FLEX = 30 * DEG;
 const FREE_WRIST_DEVIATION = 6 * DEG;
+/** Fingers pressed side by side give way to each other by up to this much. */
+const FINGER_SQUEEZE = 0.0015;
 /** Height by which a finger clears every string it passes over without stopping it, and the least it may clear one by. */
 const STRING_CLEARANCE = 0.0015;
 const STRING_CLEARANCE_MIN = 0.0003;
@@ -470,6 +480,8 @@ export class FrettingHand {
   private readonly digitAcross = new THREE.Vector3();
   private readonly digitAlongMiddle = new THREE.Vector3();
   private readonly digitAcrossMiddle = new THREE.Vector3();
+  /** Both ends of the rod through the flesh of each finger's three phalanges, as last computed (guitar space). */
+  private readonly flesh = Array.from({ length: FINGER_COUNT * 3 * 2 }, () => new THREE.Vector3());
   /** Hinge axis of each finger as last computed (guitar space): the direction its width lies along. */
   private readonly hinges = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   /** Guitar-space frame of every bone that moves the hand's skin, for the candidate pose (see FRAME_STRIDE). */
@@ -1094,10 +1106,13 @@ export class FrettingHand {
       if (!this.wholeSkin) this.pushRequirement(Math.max(0, STRING_CLEARANCE_MIN - this.clearanceOverStrings(spec, f, true)) / UNIT_CLEARANCE);
     }
 
-    // Neighbouring fingers must not run through each other.
+    // Neighbouring fingers must not run through each other: best not at all, and never by more
+    // than flesh gives way.
     for (let f = 0; f + 1 < FINGER_COUNT; f++) {
       if (this.tasks[f].kind === 0 || this.tasks[f + 1].kind === 0) continue;
-      this.pushPreference(Math.max(0, this.fingerOverlap(f, f + 1)) / UNIT_OVERLAP);
+      const overlap = this.fingerOverlap(f, f + 1);
+      this.pushPreference(Math.max(0, overlap) / UNIT_OVERLAP);
+      this.pushRequirement(Math.max(0, overlap - FINGER_SQUEEZE) / UNIT_OVERLAP_LIMIT);
     }
 
     // The knuckles hang below the treble edge of the neck.
@@ -1318,6 +1333,12 @@ export class FrettingHand {
       frames[o + 9] = hinge.x * unit;
       frames[o + 10] = hinge.y * unit;
       frames[o + 11] = hinge.z * unit;
+      if (d < FINGER_COUNT) {
+        // The rod through the middle of this phalanx's flesh, which lies palmward of the bone.
+        const length = (j < 2 ? digit.chain.lengths[j] : Math.max(digit.tipLength - digit.radii[2], 0)) * unit;
+        const start = this.flesh[(d * 3 + j) * 2].copy(joint).addScaledVector(across, digit.fleshOffsets[j] * unit);
+        this.flesh[(d * 3 + j) * 2 + 1].copy(start).addScaledVector(along, length);
+      }
       if (j < 2) joint = this.joints[index + j + 1].copy(joint).addScaledVector(along, digit.chain.lengths[j] * unit);
       if (j === 1) {
         this.digitAlongMiddle.copy(along);
@@ -1704,20 +1725,22 @@ export class FrettingHand {
   }
 
   /**
-   * How far the flesh of the two outer phalanges of fingers `a` and `b` runs into each other
-   * (negative: the gap between them). A finger is wider than it is thick, so its reach toward the
-   * other depends on the direction between them. Needs computeDigit to have run for both.
+   * How far the flesh of fingers `a` and `b` runs into each other (negative: the gap between
+   * them). Each phalanx is taken as a rod along the middle of its flesh, wider than it is thick,
+   * so its reach toward the other finger depends on the direction between them. The first
+   * phalanges of two fingers always meet at the web between them and are not compared with each
+   * other. Needs computeDigit to have run for both.
    */
   private fingerOverlap(a: number, b: number): number {
     const hand = this.hand!;
     const unit = this.unit;
     let overlap = -Infinity;
-    for (let ja = 1; ja < 3; ja++) {
-      const startA = this.joints[a * 4 + ja];
-      const endA = this.joints[a * 4 + ja + 1];
-      for (let jb = 1; jb < 3; jb++) {
-        const startB = this.joints[b * 4 + jb];
-        const endB = this.joints[b * 4 + jb + 1];
+    for (let ja = 0; ja < 3; ja++) {
+      const startA = this.flesh[(a * 3 + ja) * 2];
+      const endA = this.flesh[(a * 3 + ja) * 2 + 1];
+      for (let jb = ja === 0 ? 1 : 0; jb < 3; jb++) {
+        const startB = this.flesh[(b * 3 + jb) * 2];
+        const endB = this.flesh[(b * 3 + jb) * 2 + 1];
         const gap = Math.sqrt(segmentDistanceSq(startA, endA, startB, endB));
         const toward = scratchA.copy(segmentSeparation);
         if (gap > 1e-6) toward.divideScalar(gap);
@@ -1729,15 +1752,15 @@ export class FrettingHand {
           const sideways = toward.dot(this.hinges[side === 0 ? a : b]);
           reach += Math.sqrt((finger.halfWidths[j] * sideways) ** 2 + finger.radii[j] ** 2 * Math.max(0, 1 - sideways * sideways));
         }
-        overlap = Math.max(overlap, reach * unit * PAD_SQUEEZE - gap);
+        overlap = Math.max(overlap, reach * unit - gap);
       }
     }
     return overlap;
   }
 
   /**
-   * Least height of finger `f`'s skin above the open strings where it is over the fretboard
-   * (Infinity where none of it is). Needs computeDigit to have run for it.
+   * Least height of finger `f`'s skin above the open strings where it is over the fretboard, in
+   * front of it (Infinity where none of it is). Needs computeDigit to have run for it.
    */
   private skinClearance(spec: GuitarGeometrySpec, f: number): number {
     const vertices = this.hand!.fingers[f].skinVertices;
@@ -1747,8 +1770,12 @@ export class FrettingHand {
     for (let i = 0; i < vertices.length; i++) {
       const v = vertices[i] * 3;
       const x = positions[v];
-      if (x > spec.nutX || x < spec.fretboardEndX || Math.abs(positions[v + 1] - spec.neckCenterY) > neckHalfWidth(spec, x)) continue;
-      clearance = Math.min(clearance, positions[v + 2] - stringPlaneZ(spec, x) - 2 * this.thickestString);
+      const y = positions[v + 1];
+      const z = positions[v + 2];
+      if (x > spec.nutX || x < spec.fretboardEndX || Math.abs(y - spec.neckCenterY) > neckHalfWidth(spec, x)) continue;
+      // Skin behind the fretboard's surface is in the neck or behind it, which is not this measure's business.
+      if (z < fretboardZ(spec, x, y) - BOARD_SURFACE_MARGIN) continue;
+      clearance = Math.min(clearance, z - stringPlaneZ(spec, x) - 2 * this.thickestString);
     }
     return clearance;
   }
@@ -1829,6 +1856,7 @@ export class FrettingHand {
     let bestMiddle = waitingMiddle;
     let bestKnuckle = 0;
     let bestHeight = 0;
+    let bestBlocked = 0;
     const options = 2 + IDLE_KNUCKLES.length;
     for (const shift of IDLE_SPREAD_SHIFTS) {
       const spread = clamp(waitingSpread + shift, SPREAD_MIN[f], SPREAD_MAX[f]);
@@ -1849,16 +1877,18 @@ export class FrettingHand {
 
           // What it must keep out of: the strings, the neck, and its neighbours that are busy, or
           // idle and placed already (lower fingers come first).
-          let overlap = Math.max(HOVER_HEIGHT_MIN - this.skinClearance(spec, f), this.skinDepthInNeck(spec, f));
-          if (f > 0) overlap = Math.max(overlap, this.fingerOverlap(f, f - 1));
-          if (f + 1 < FINGER_COUNT && this.tasks[f + 1].kind !== 0) overlap = Math.max(overlap, this.fingerOverlap(f, f + 1));
-          cost += (overlap / 0.001) * IDLE_OVERLAP_WEIGHT;
+          const blocked = Math.max(0, HOVER_HEIGHT_MIN - this.skinClearance(spec, f), this.skinDepthInNeck(spec, f));
+          let overlap = 0;
+          if (f > 0) overlap = Math.max(overlap, this.fingerOverlap(f, f - 1) - FINGER_SQUEEZE);
+          if (f + 1 < FINGER_COUNT && this.tasks[f + 1].kind !== 0) overlap = Math.max(overlap, this.fingerOverlap(f, f + 1) - FINGER_SQUEEZE);
+          cost += (blocked / 0.001) * IDLE_BLOCKED_WEIGHT + (overlap / 0.001) * IDLE_OVERLAP_WEIGHT;
           if (cost < best) {
             best = cost;
             bestSpread = spread;
             bestMiddle = middle;
             bestKnuckle = knuckle;
             bestHeight = height;
+            bestBlocked = blocked;
           }
         }
       }
@@ -1866,8 +1896,14 @@ export class FrettingHand {
     this.angles[o] = bestSpread;
     this.angles[o + 2] = bestMiddle;
     this.angles[o + 3] = Math.min(bestMiddle * END_JOINT_COUPLING, END_JOINT_MAX);
-    // The stand-in sphere only tells where the fingertip is: the height is the lowest skin's.
-    this.angles[o + 1] = bestHeight > 0 ? this.knuckleForHeight(spec, f, bestHeight, true) : bestKnuckle;
+    this.angles[o + 1] = bestKnuckle;
+    if (bestHeight > 0) {
+      // The stand-in sphere only tells where the fingertip is: the height is the lowest skin's.
+      // Kept only if it leaves the finger no worse off against strings and neck than it was.
+      this.angles[o + 1] = this.knuckleForHeight(spec, f, bestHeight, true);
+      this.computeDigit(finger, o);
+      if (Math.max(HOVER_HEIGHT_MIN - this.skinClearance(spec, f), this.skinDepthInNeck(spec, f)) > bestBlocked) this.angles[o + 1] = bestKnuckle;
+    }
     this.computeDigit(finger, o);
   }
 
