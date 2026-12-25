@@ -761,39 +761,44 @@ export function getStageWearTexture(): THREE.DataTexture {
   blob(0, 3.4, 6.0, 0.8, -0.1);
   for (let i = 0; i < 26; i++) blob((random() - 0.5) * 16, (random() - 0.5) * 9, 0.3 + random() * 0.9, 0.2 + random() * 0.5, (random() - 0.6) * 0.22);
 
-  /** Straight mark between two stage points: `amount` is added along a line `widthPx` texels wide. */
-  const stroke = (x0: number, z0: number, x1: number, z1: number, widthPx: number, amount: number): void => {
-    const ax = px(x0);
-    const ay = py(z0);
-    const bx = px(x1);
-    const by = py(z1);
-    const steps = Math.ceil(Math.hypot(bx - ax, by - ay)) + 1;
-    const marked = new Set<number>();
-    for (let k = 0; k <= steps; k++) {
-      const cx = Math.round(ax + ((bx - ax) * k) / steps);
-      const cy = Math.round(ay + ((by - ay) * k) / steps);
-      for (let dy = 0; dy < widthPx; dy++) {
-        for (let dx = 0; dx < widthPx; dx++) {
-          const xi = cx + dx;
-          const yi = cy + dy;
-          if (xi >= 0 && xi < W && yi >= 0 && yi < H) marked.add(yi * W + xi);
-        }
+  // A texel of the map is some four centimetres of deck. A mark's edge fades over that distance:
+  // drawn as a row of whole texels, a slanting line becomes a staircase, and magnified on the
+  // floor a staircase is a string of dark beads that reads as a broken shadow.
+  const EDGE_FADE_M = Math.max(STAGE_WEAR_EXTENT.width / W, STAGE_WEAR_EXTENT.depth / H);
+  /** Straight mark between two stage points: `amount` is added along a band `widthM` metres wide, plus its fading edges. */
+  const stroke = (x0: number, z0: number, x1: number, z1: number, widthM: number, amount: number): void => {
+    const reach = widthM / 2 + EDGE_FADE_M;
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const lengthSq = dx * dx + dz * dz;
+    const xFrom = Math.max(0, Math.floor(px(Math.min(x0, x1) - reach)));
+    const xTo = Math.min(W - 1, Math.ceil(px(Math.max(x0, x1) + reach)));
+    const yFrom = Math.max(0, Math.floor(py(Math.max(z0, z1) + reach)));
+    const yTo = Math.min(H - 1, Math.ceil(py(Math.min(z0, z1) - reach)));
+    for (let yi = yFrom; yi <= yTo; yi++) {
+      const z = (0.5 - (yi + 0.5) / H) * STAGE_WEAR_EXTENT.depth;
+      for (let xi = xFrom; xi <= xTo; xi++) {
+        const x = ((xi + 0.5) / W - 0.5) * STAGE_WEAR_EXTENT.width;
+        const along = lengthSq > 0 ? Math.min(1, Math.max(0, ((x - x0) * dx + (z - z0) * dz) / lengthSq)) : 0;
+        const distance = Math.hypot(x - x0 - dx * along, z - z0 - dz * along);
+        if (distance < reach) rough[yi * W + xi] += amount * Math.min(1, (reach - distance) / EDGE_FADE_M);
       }
     }
-    for (const index of marked) rough[index] += amount;
   };
   // Scuffs from cases and stands dragged across the deck
+  const SCUFF_WIDTH_M = 0.04;
   for (let i = 0; i < 150; i++) {
     const x = (random() - 0.5) * 17;
     const z = (random() - 0.5) * 10;
     const heading = random() * Math.PI;
     const length = 0.25 + random() * 1.1;
-    stroke(x, z, x + Math.cos(heading) * length, z + Math.sin(heading) * length * 0.6, 1, 0.04 + random() * 0.1);
+    stroke(x, z, x + Math.cos(heading) * length, z + Math.sin(heading) * length * 0.6, SCUFF_WIDTH_M, 0.03 + random() * 0.07);
   }
   // Spike marks: crosses of matte gaffer tape at the players' positions
+  const TAPE_WIDTH_M = 0.05;
   for (const [x, z] of [[0, 1.85], [-1.35, 3.3], [-4.6, -1.6], [2.6, 2.4], [-2.6, 2.4]] as const) {
-    stroke(x - 0.16, z, x + 0.16, z, 2, 0.2);
-    stroke(x, z - 0.16, x, z + 0.16, 2, 0.2);
+    stroke(x - 0.16, z, x + 0.16, z, TAPE_WIDTH_M, 0.2);
+    stroke(x, z - 0.16, x, z + 0.16, TAPE_WIDTH_M, 0.2);
   }
 
   const data = new Uint8Array(W * H * 4);

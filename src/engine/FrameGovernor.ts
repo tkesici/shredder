@@ -12,8 +12,10 @@
  * next one so a device that cannot hold a level is not bounced on and off it.
  *
  * Long frames are not always the GPU's fault: browsers cap the frame rate to save power. When several
- * steps down bring no shorter frames, the quality the descent started from is restored and that
- * interval accepted, so a machine that is merely frame-capped loses neither resolution nor effects.
+ * steps down bring no shorter frames, the cheapest setting on offer is tried once: frames may be
+ * bound by what resolution does not touch (draw calls, shadow passes) and only a cheaper tier sheds.
+ * If even that changes nothing, the quality the descent started from is restored and the interval
+ * accepted, so a machine that is merely frame-capped loses neither resolution nor effects.
  */
 export class FrameGovernor {
   /** Frame interval (ms) above which the device is considered to be struggling (~48 FPS). */
@@ -145,6 +147,9 @@ export class FrameGovernor {
       const canDescend = this.scaleValue > this.minScale || this.tierValue < lastTier;
       const outOfSteps = this.descentSteps >= FrameGovernor.TRIAL_STEPS || !canDescend;
       if (this.descentSteps > 0 && outOfSteps) {
+        // Small steps showed nothing. Before the frame rate is taken for capped, the floor decides:
+        // a gain there means the load is real, and the calm probes climb back to what the device holds.
+        if (canDescend) return this.apply(this.minScale, lastTier);
         this.acceptedMs = meanMs;
         this.descentSteps = 0;
         return this.apply(this.descentScale, this.descentTier);
@@ -173,16 +178,17 @@ export class FrameGovernor {
         this.acceptedMs = 0;
       }
       this.calmForMs = this.averageMs < this.calmLimitMs() ? this.calmForMs + interval : 0;
+      if (this.lastChangeWasProbe && this.msSinceProbe >= FrameGovernor.BASE_PROBE_WAIT_MS) {
+        // The latest probe has outlived the time a failing one takes to show, so whatever made
+        // earlier ones fail is over: the next probe follows at the base pace again
+        this.probeWaitMs = FrameGovernor.BASE_PROBE_WAIT_MS;
+        this.tierProbeWaitMs = FrameGovernor.BASE_TIER_PROBE_WAIT_MS;
+      }
       // A cheaper tier may recover up to the starting resolution; going beyond it is the richest tier's privilege
       const scaleCeiling = this.tierValue === 0 ? this.maxScale : Math.min(1, this.maxScale);
       const probeScale = this.calmForMs >= this.probeWaitMs && this.scaleValue < scaleCeiling;
       const probeTier = this.calmForMs >= this.tierProbeWaitMs && this.tierValue > 0 && this.scaleValue >= scaleCeiling;
       if (probeScale || probeTier) {
-        if (this.lastChangeWasProbe) {
-          // The previous probe held, so whatever made earlier ones fail is over: climb at the base pace again
-          this.probeWaitMs = FrameGovernor.BASE_PROBE_WAIT_MS;
-          this.tierProbeWaitMs = FrameGovernor.BASE_TIER_PROBE_WAIT_MS;
-        }
         this.msSinceProbe = 0;
         this.probedTier = probeTier;
         const changed = probeScale

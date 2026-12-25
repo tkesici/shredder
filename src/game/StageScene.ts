@@ -25,6 +25,7 @@ import { GuitaristCharacter } from './GuitaristCharacter';
 import { createGuitarPickMesh, PovViewmodel } from './PovViewmodel';
 import { RealisticCrowd } from './RealisticCrowd';
 import { STAGE_MARKS, StageLightRig } from './StageLighting';
+import { mergeStaticMeshesByMaterial } from './DrumKitBuilder';
 
 export type CameraMode = 0 | 1 | 2 | 3;
 export type PreviewMode = 'off' | 'look' | 'guitar';
@@ -397,7 +398,12 @@ export class StageScene {
     const micBall = new THREE.Mesh(new THREE.SphereGeometry(0.034, 14, 14), meshGrilleMat);
     micBall.position.set(0, 1.53, 0.25);
     group.add(pole, clutch, boom, micHandle, micBall);
-    this.scene.add(group);
+    // Nothing on the deck stands closer to the lead, and a stand without a shadow floats. Merged per
+    // material, its nine parts are three draw calls in the picture and in each shadow map.
+    for (const part of group.children) part.castShadow = true;
+    const stand = new THREE.Group();
+    mergeStaticMeshesByMaterial(group, stand);
+    this.scene.add(stand);
   }
 
   public attachSecondaryAssets(secondary: SecondaryStageAssets): void {
