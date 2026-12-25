@@ -19,9 +19,9 @@ import {
 import type { CharacterAppearance } from './CharacterCustomizer';
 import { buildDetailedDrumKit, type DrumKitTargets } from './DrumKitBuilder';
 import { notePlayerHit, REST_FRET } from './FrettingHand';
-import { createGuitarPickMesh, StandingGuitarHold, type GuitarHoldState, type GuitarWear } from './GuitarHoldPose';
+import { createGuitarPickMesh, FRETTING_ELBOW_POLE, STRAPPED_RAISE_PER_BODY_DEPTH, StandingGuitarHold, type GuitarHoldState, type GuitarWear } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
-import { GuitaristCharacter } from './GuitaristCharacter';
+import { GuitaristCharacter, WATCHING_GAZE } from './GuitaristCharacter';
 import { RealisticCrowd } from './RealisticCrowd';
 import { STAGE_MARKS, StageLightRig } from './StageLighting';
 import { mergeStaticMeshesByMaterial } from './DrumKitBuilder';
@@ -97,20 +97,18 @@ const STAGE_NEAR = 0.06;
  * the front of the crowd are in one picture, and a near plane short of the player's own chest,
  * arms and guitar, which begin a hand's breadth from the eyes.
  */
-const POV_FOV = 68;
+const POV_FOV = 70;
 const POV_NEAR = 0.03;
-/** How far the player can look down and up in first person (radians), and where the eyes rest on entering it: on the guitar. */
+/** How far the player can look down and up in first person (radians); on entering it the eyes rest on the guitar (WATCHING_GAZE). */
 const POV_PITCH_MIN = THREE.MathUtils.degToRad(-65);
 const POV_PITCH_MAX = THREE.MathUtils.degToRad(25);
-const POV_PITCH_AT_ENTRY = THREE.MathUtils.degToRad(-40);
 /**
- * Looking down, the head also turns toward the fretting hand, as a guitarist's does: by this much
- * (radians, to the player's left) once the eyes are as far down as the second pitch, and not at
- * all above the first.
+ * Looking down, the head also turns toward the fretting hand, as a guitarist's does: not at all
+ * above the first of these pitches (radians), and as far as the eyes rest there (WATCHING_GAZE)
+ * from the second pitch down.
  */
-const POV_HEAD_TURN = THREE.MathUtils.degToRad(25);
 const POV_HEAD_TURN_FROM_PITCH = THREE.MathUtils.degToRad(-10);
-const POV_HEAD_TURN_FULL_PITCH = THREE.MathUtils.degToRad(-40);
+const POV_HEAD_TURN_FULL_PITCH = THREE.MathUtils.degToRad(-42);
 /** Look pitch range of the other views (radians), and where the third-person view looks on coming back from first person. */
 const STAGE_PITCH_LIMIT = 0.55;
 const STAGE_PITCH_AT_ENTRY = -0.05;
@@ -132,6 +130,9 @@ const BASSIST_WEAR: GuitarWear = {
   attitude: new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.1, -0.2, 0.42, 'ZYX')),
   lift: 0,
   away: 0,
+  raisePerBodyDepth: STRAPPED_RAISE_PER_BODY_DEPTH,
+  frettingElbow: FRETTING_ELBOW_POLE,
+  gripsFrom: null,
 };
 
 export interface StageSceneCallbacks {
@@ -740,7 +741,7 @@ export class StageScene {
     this.previewCloseUpSlot.visible = closeUp;
 
     // Going into first person the eyes drop to the guitar; coming out of it the view levels again.
-    if (firstPerson && !this.inFirstPerson) this.lookPitch = POV_PITCH_AT_ENTRY;
+    if (firstPerson && !this.inFirstPerson) this.lookPitch = WATCHING_GAZE.pitch;
     else if (!firstPerson && this.inFirstPerson) this.lookPitch = STAGE_PITCH_AT_ENTRY;
     this.inFirstPerson = firstPerson;
     this.guitarist.setFirstPerson(firstPerson);
@@ -756,7 +757,7 @@ export class StageScene {
 
   /** Radians the head is turned toward the fretting hand for the pitch the player looks at in first person. */
   private headTurn(): number {
-    return POV_HEAD_TURN * THREE.MathUtils.smoothstep(-this.lookPitch, -POV_HEAD_TURN_FROM_PITCH, -POV_HEAD_TURN_FULL_PITCH);
+    return WATCHING_GAZE.turn * THREE.MathUtils.smoothstep(-this.lookPitch, -POV_HEAD_TURN_FROM_PITCH, -POV_HEAD_TURN_FULL_PITCH);
   }
 
   public setMoveInput(x: number, y: number, sprinting: boolean): void {

@@ -239,6 +239,8 @@ const THUMB_TIP_FIRMNESS = 0.85;
 const ARM_REACH_SHARE = 0.9;
 const ARM_SWAY_REACH_SHARE = 0.98;
 const ARM_FOLLOW_SHARE = 0.99;
+/** Share of its length within which the arm of a body at rest takes over a grip worked out for another stance (see FrettingStance.gripsFrom). */
+const ARM_BORROWED_REACH_SHARE = 0.95;
 /** Rounds of bringing a wrist back inside every reach it has to stay in; each deals with the one it is furthest outside. */
 const REACH_ROUNDS = 4;
 /** Distance beyond its reach, in metres, that a wrist brought back to it may still be found at. */
@@ -434,6 +436,12 @@ export interface FrettingStance {
   readonly forearmLength: number;
   /** Length of one unit of the hand's model. */
   readonly handUnit: number;
+  /**
+   * Another stance of the same body with the same guitar whose grips serve where the hand finds
+   * none of its own for this one: the hand is then in its place on the neck all the same, on an
+   * arm that comes to it less comfortably. Null where there is none.
+   */
+  readonly gripsFrom: FrettingStance | null;
 }
 
 /** What a hand has worked out for one stance. */
@@ -1030,7 +1038,7 @@ export class FrettingHand {
    * How the hand holds a fingering in a stance (null or empty: how it idles), worked out on first
    * use and kept. A fingering this hand cannot manage there gives way to the simpler one it names;
    * one that is out of its reach altogether gives way to the idle hand even where there is nothing
-   * simpler: fingers held clear of the strings, not stretched out short of where they belong. At
+   * simpler (unless the stance has another to take the grip from, see FrettingStance.gripsFrom): fingers held clear of the strings, not stretched out short of where they belong. At
    * most `searches` fingerings are worked out on the way; null if that was not enough.
    */
   private placementFor(
@@ -1055,16 +1063,39 @@ export class FrettingHand {
       if (known === undefined) {
         if (!onFretboard(stance.spec, wanted)) known = wanted.simpler;
         else {
+          // What the stance to fall back on holds is worked out first, in a frame of its own.
+          const lent = stance.gripsFrom ? this.memoryOf(stance.gripsFrom) : null;
+          if (stance.gripsFrom && lent && lent.held.get(wanted) === undefined) {
+            if (this.placementFor(stance.gripsFrom, lent, wanted, restFret, searches) === null || searches <= 1) return null;
+          }
           if (searches-- <= 0) return null;
           const placement = this.solve(stance, wanted, restFret);
           const managed = this.unmet <= (wanted.simpler ? UNMET_LIMIT : UNMET_GIVE_UP) && this.pressGap(stance.spec) <= PRESS_GAP_GIVE_UP;
           known = managed ? placement : wanted.simpler;
+          if (!managed && lent) {
+            const grip = lent.held.get(wanted);
+            if (grip instanceof HandPlacement && this.reaches(stance, grip.wrist)) known = grip;
+          }
         }
         memory.held.set(wanted, known);
       }
       if (known instanceof HandPlacement) return known;
       wanted = known !== null && known.placements.length > 0 ? known : null;
     }
+  }
+
+  /**
+   * Whether the arm of `stance` reaches a wrist at `wrist` (guitar space), a grip taken from another
+   * stance, wherever the body's movements take its shoulder. Such a grip is the alternative to no
+   * grip at all, so the arm may straighten further for it than for one worked out for the stance.
+   */
+  private reaches(stance: FrettingStance, wrist: THREE.Vector3): boolean {
+    const arm = stance.upperArmLength + stance.forearmLength;
+    if (wrist.distanceTo(stance.shoulder) > arm * ARM_BORROWED_REACH_SHARE) return false;
+    for (const shoulder of stance.sway) {
+      if (wrist.distanceTo(shoulder) > arm * ARM_FOLLOW_SHARE) return false;
+    }
+    return true;
   }
 
   // --- Solving a fingering ----------------------------------------------------------------------
