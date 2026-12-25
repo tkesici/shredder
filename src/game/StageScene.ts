@@ -86,6 +86,12 @@ interface CachedVenue {
 const THUMB_REMEASURE_INTERVAL_S = 0.5;
 /** Tone-curve exposure of the dock's guitar thumbnails; they keep it whatever venue is on show behind them. */
 const THUMB_EXPOSURE = 0.92;
+/**
+ * Sphere a band member never leaves while playing on their mark: its centre above the member's
+ * origin and its radius (metres), with room for a raised arm, a drum stick and a step to the side.
+ */
+const BAND_MEMBER_BOUND_CENTRE_M = 1.0;
+const BAND_MEMBER_BOUND_RADIUS_M = 1.6;
 
 const STAGE_Y = 1.25;
 /** First-person eye above the stage floor and ahead of the player's vertical axis. */
@@ -499,6 +505,8 @@ export class StageScene {
 
     this.bassistModel = bassist;
     this.scene.add(bassist);
+    this.boundBandMember(drummer);
+    this.boundBandMember(bassist);
 
     this.crowd.populate(secondary);
   }
@@ -856,6 +864,27 @@ export class StageScene {
    * culled individually (their instances move), so the whole crowd is skipped whenever its bounds
    * fall outside the view, e.g. on the launch screen and the front camera, which face the stage.
    */
+  /**
+   * Lets the renderer skip a band member who is out of view. Skinned meshes are exempt from
+   * culling when loaded, because a bound that follows the skeleton costs a pass over every vertex.
+   * A musician who stays on a mark does not need one that follows: a fixed sphere around the mark
+   * keeps them out of the picture's draw calls when the camera looks away, as it does from both
+   * views the game is played in, and out of the lead's shadow map while the follow spot is elsewhere.
+   */
+  private boundBandMember(member: THREE.Object3D): void {
+    member.updateMatrixWorld(true);
+    const centre = member.getWorldPosition(new THREE.Vector3());
+    centre.y += BAND_MEMBER_BOUND_CENTRE_M;
+    member.traverse((obj) => {
+      const mesh = obj as THREE.SkinnedMesh;
+      if (!mesh.isSkinnedMesh) return;
+      // The sphere is kept in the mesh's own space, which the armature may scale
+      const radius = BAND_MEMBER_BOUND_RADIUS_M / mesh.matrixWorld.getMaxScaleOnAxis();
+      mesh.boundingSphere = new THREE.Sphere(mesh.worldToLocal(centre.clone()), radius);
+      mesh.frustumCulled = true;
+    });
+  }
+
   private cullCrowd(): void {
     this.camera.updateWorldMatrix(true, false);
     this.viewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);

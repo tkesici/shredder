@@ -34,22 +34,50 @@ function createCymbalGeometry(radius: number, bellRadius: number): THREE.LatheGe
 }
 
 /**
+ * Rewrites every vertex attribute of a geometry as plain floats. Scanned props store positions,
+ * normals and texture coordinates as normalised integers that only mean something together with
+ * the transform of their node; a transform can be baked into floats alone, and only geometries
+ * with one number format can be merged.
+ */
+function unpackVertexAttributes(geometry: THREE.BufferGeometry): void {
+  for (const [name, attribute] of Object.entries(geometry.attributes)) {
+    const isPlain = !(attribute instanceof THREE.InterleavedBufferAttribute) && attribute.array instanceof Float32Array;
+    if (isPlain && !attribute.normalized) continue;
+    const values = new Float32Array(attribute.count * attribute.itemSize);
+    for (let i = 0; i < attribute.count; i++) {
+      for (let c = 0; c < attribute.itemSize; c++) values[i * attribute.itemSize + c] = attribute.getComponent(i, c);
+    }
+    geometry.setAttribute(name, new THREE.BufferAttribute(values, attribute.itemSize));
+  }
+}
+
+/** Which vertex attributes a geometry has, and whether it is indexed: only geometries that agree on both can be merged. */
+function vertexLayoutOf(geometry: THREE.BufferGeometry): string {
+  const parts = Object.entries(geometry.attributes).map(([name, attribute]) => `${name}:${attribute.itemSize}`);
+  return `${geometry.index ? 'indexed' : 'soup'}|${parts.sort().join('|')}`;
+}
+
+/**
  * Collapses a static prop hierarchy into one mesh per material (the kit is ~200 tiny parts
- * but only 8 materials), baking every part's transform into the merged geometry.
+ * but only 8 materials), baking every part's transform into the merged geometry. Parts of one
+ * material that carry different vertex attributes end up in a mesh per set of attributes.
  */
 export function mergeStaticMeshesByMaterial(source: THREE.Object3D, target: THREE.Group): void {
   source.updateMatrixWorld(true);
-  const buckets = new Map<THREE.Material, { geometries: THREE.BufferGeometry[]; castShadow: boolean }>();
+  const buckets = new Map<string, { material: THREE.Material; geometries: THREE.BufferGeometry[]; castShadow: boolean }>();
   source.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
     const material = mesh.material as THREE.Material;
-    let bucket = buckets.get(material);
+    const geometry = mesh.geometry.clone();
+    unpackVertexAttributes(geometry);
+    const key = `${material.uuid}|${vertexLayoutOf(geometry)}`;
+    let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { geometries: [], castShadow: false };
-      buckets.set(material, bucket);
+      bucket = { material, geometries: [], castShadow: false };
+      buckets.set(key, bucket);
     }
-    bucket.geometries.push(mesh.geometry.clone().applyMatrix4(mesh.matrixWorld));
+    bucket.geometries.push(geometry.applyMatrix4(mesh.matrixWorld));
     bucket.castShadow ||= mesh.castShadow;
   });
   const disposed = new Set<THREE.BufferGeometry>();
@@ -60,8 +88,8 @@ export function mergeStaticMeshesByMaterial(source: THREE.Object3D, target: THRE
       mesh.geometry.dispose();
     }
   });
-  for (const [material, bucket] of buckets) {
-    const merged = new THREE.Mesh(mergeGeometries(bucket.geometries), material);
+  for (const bucket of buckets.values()) {
+    const merged = new THREE.Mesh(mergeGeometries(bucket.geometries), bucket.material);
     for (const geo of bucket.geometries) geo.dispose();
     merged.castShadow = bucket.castShadow;
     merged.receiveShadow = true;
