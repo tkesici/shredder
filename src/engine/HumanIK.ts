@@ -511,8 +511,12 @@ export interface DigitModel {
   readonly localFrames: readonly [THREE.Quaternion, THREE.Quaternion, THREE.Quaternion];
   /** The bind pose expressed in digit angles. */
   readonly restAngles: readonly [number, number, number, number];
-  /** Per phalanx: half the thickness of the flesh, and how far its centreline lies palmward of the bone. */
+  /**
+   * Per phalanx: half the thickness of the flesh (back to pad), half its width, and how far its
+   * centreline lies palmward of the bone.
+   */
   readonly radii: readonly [number, number, number];
+  readonly halfWidths: readonly [number, number, number];
   readonly fleshOffsets: readonly [number, number, number];
   /** Distance from the last joint to the far end of the fingertip, along the bone. */
   readonly tipLength: number;
@@ -522,9 +526,16 @@ export interface DigitModel {
    */
   readonly tipCentre: THREE.Vector3;
   readonly tipRadius: number;
-  /** Skin vertices of the last phalanx as triples in that same frame; contact is found on these. */
+  /**
+   * Skin vertices of the fingertip, TIP_SKIN_STRIDE numbers each: the vertex in the last phalanx's
+   * frame, the same vertex in the middle phalanx's frame (about the middle joint), and its skin
+   * weight on the last phalanx. Skin near the last joint follows both bones, so both are needed to
+   * tell where it is once the joint bends. Contact is found on these.
+   */
   readonly tipSkin: Float32Array;
 }
+
+export const TIP_SKIN_STRIDE = 7;
 
 /** The digits of one hand, ready to be posed by angles. */
 export interface HandModel {
@@ -553,6 +564,8 @@ const RIGID_SKIN_WEIGHT = 0.5;
 interface PhalanxSkin {
   /** (along, palmward, hinge) triples of the vertices bound to the phalanx. */
   readonly points: number[];
+  /** Last phalanx only, per vertex: the same triple in the middle phalanx's frame, then the weight on the last phalanx. */
+  readonly blend: number[];
 }
 
 const digitForward = new THREE.Vector3();
@@ -596,6 +609,7 @@ function createDigitModel(
   const restAngles: [number, number, number, number] = [spread, inclination[0], inclination[1] - inclination[0], inclination[2] - inclination[1]];
 
   const radii: [number, number, number] = [0, 0, 0];
+  const halfWidths: [number, number, number] = [0, 0, 0];
   const fleshOffsets: [number, number, number] = [0, 0, 0];
   for (let j = 2; j >= 0; j--) {
     const points = skin[j].points;
@@ -617,13 +631,17 @@ function createDigitModel(
       }
     }
     if (count >= 3) {
-      radii[j] = Math.min(high - low, right - left) / 2;
+      radii[j] = (high - low) / 2;
+      halfWidths[j] = (right - left) / 2;
       fleshOffsets[j] = (high + low) / 2;
-    } else {
-      // No skin of its own: a phalanx is at least as thick as the one after it.
-      radii[j] = j < 2 ? radii[j + 1] : DEFAULT_DIGIT_RADIUS;
-      fleshOffsets[j] = j < 2 ? fleshOffsets[j + 1] : 0;
     }
+    // A coarse mesh leaves some phalanges with no skin of their own, or a sliver of it: a digit
+    // never gets thicker toward its tip, so each is at least as thick as the one after it.
+    const next = j < 2 ? radii[j + 1] : DEFAULT_DIGIT_RADIUS;
+    const nextWidth = j < 2 ? halfWidths[j + 1] : DEFAULT_DIGIT_RADIUS;
+    if (count < 3) fleshOffsets[j] = j < 2 ? fleshOffsets[j + 1] : 0;
+    if (count < 3 || radii[j] < next) radii[j] = next;
+    if (count < 3 || halfWidths[j] < nextWidth) halfWidths[j] = nextWidth;
   }
 
   const tipPoints = skin[2].points;
@@ -640,6 +658,11 @@ function createDigitModel(
     left = Math.min(left, tipPoints[o + 2]);
     right = Math.max(right, tipPoints[o + 2]);
   }
+  const tipSkin = new Float32Array((tipPoints.length / 3) * TIP_SKIN_STRIDE);
+  for (let v = 0; v < tipPoints.length / 3; v++) {
+    tipSkin.set(tipPoints.slice(v * 3, v * 3 + 3), v * TIP_SKIN_STRIDE);
+    tipSkin.set(skin[2].blend.slice(v * 4, v * 4 + 4), v * TIP_SKIN_STRIDE + 3);
+  }
   const hasPad = Number.isFinite(padDepth) && padDepth + backDepth > 0;
   const tipRadius = hasPad ? Math.min((padDepth + backDepth) / 2, (right - left) / 2, tipLength / 2) : radii[2];
   const tipCentre = hasPad
@@ -655,11 +678,12 @@ function createDigitModel(
     localFrames: [localFrames[0], localFrames[1], localFrames[2]],
     restAngles,
     radii,
+    halfWidths,
     fleshOffsets,
     tipLength,
     tipCentre,
     tipRadius,
-    tipSkin: new Float32Array(tipPoints),
+    tipSkin,
   };
 }
 
@@ -704,7 +728,11 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
   const skin: PhalanxSkin[][] = [];
   const boneRotation = new THREE.Quaternion();
   chains.forEach((chain, d) => {
-    skin.push([{ points: [] }, { points: [] }, { points: [] }]);
+    skin.push([
+      { points: [], blend: [] },
+      { points: [], blend: [] },
+      { points: [], blend: [] },
+    ]);
     const hinge = new THREE.Vector3().crossVectors(frames[d].forward, frames[d].palmward).applyQuaternion(handRotation);
     for (let j = 0; j < 3; j++) {
       const joint = chain.joints[j];
@@ -724,6 +752,7 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
   // The ball of the thumb would double the reading, so only the half below the middle knuckle counts.
   const middleKnuckleSide = arm.fingers[1].joints[0].position.dot(arm.handThumbSideAxis) * worldScale;
   const vertex = new THREE.Vector3();
+  const skinPoint = new THREE.Vector3();
   model.traverse((object) => {
     const mesh = object as THREE.SkinnedMesh;
     if (!mesh.isSkinnedMesh || !mesh.skeleton.bones.includes(arm.hand as THREE.Bone)) return;
@@ -732,8 +761,11 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
     const skinWeight = mesh.geometry.attributes.skinWeight;
     for (let i = 0; i < skinIndex.count; i++) {
       let slot = -1;
+      let weight = 0;
       for (let k = 0; k < 4; k++) {
-        if (skinWeight.getComponent(i, k) >= RIGID_SKIN_WEIGHT) slot = slotOfBone[skinIndex.getComponent(i, k)];
+        if (skinWeight.getComponent(i, k) < RIGID_SKIN_WEIGHT) continue;
+        slot = slotOfBone[skinIndex.getComponent(i, k)];
+        weight = skinWeight.getComponent(i, k);
       }
       if (slot === -1) continue;
       mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld);
@@ -745,9 +777,20 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
         palm.high = Math.max(palm.high, vertex.dot(palmNormal));
         continue;
       }
+      const phalanx = skin[Math.floor(slot / 3)][slot % 3];
+      if (slot % 3 === 2) {
+        // Fingertip skin: where it is for the middle phalanx too, and how the two bones share it.
+        let middleWeight = 0;
+        for (let k = 0; k < 4; k++) {
+          if (slotOfBone[skinIndex.getComponent(i, k)] === slot - 1) middleWeight = skinWeight.getComponent(i, k);
+        }
+        const middleAxes = boneAxes[slot - 1];
+        skinPoint.copy(vertex).sub(boneOrigins[slot - 1]).divideScalar(worldScale);
+        phalanx.blend.push(skinPoint.dot(middleAxes[0]), skinPoint.dot(middleAxes[1]), skinPoint.dot(middleAxes[2]), weight / (weight + middleWeight));
+      }
       vertex.sub(boneOrigins[slot]).divideScalar(worldScale);
       const axes = boneAxes[slot];
-      skin[Math.floor(slot / 3)][slot % 3].points.push(vertex.dot(axes[0]), vertex.dot(axes[1]), vertex.dot(axes[2]));
+      phalanx.points.push(vertex.dot(axes[0]), vertex.dot(axes[1]), vertex.dot(axes[2]));
     }
   });
 
