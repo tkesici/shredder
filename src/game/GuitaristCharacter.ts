@@ -61,8 +61,15 @@ const WEAR_CHANGE_S = 0.3;
 
 /** Share of a look down or aside that the neck takes; the head takes all of it. */
 const NECK_SHARE_OF_GAZE = 0.4;
-/** Seconds over which the eyes even out the head's bobbing in the body's animations. */
+/**
+ * Seconds over which the eyes even out the head's bobbing in the body's animations: up and down
+ * and from side to side, and forward and back. The latter hardly at all: the eyes sit just ahead
+ * of the face, which would overtake them whenever the body leans into a run.
+ */
 const EYE_SMOOTHING_S = 0.12;
+const EYE_FORWARD_SMOOTHING_S = 0.015;
+/** Furthest the eyes are ever from where the head itself would have them, in metres. */
+const EYE_LEASH = 0.02;
 /** Metres the eyes are ahead of the foremost point of the face, so that no part of the head comes into their view. */
 const EYE_AHEAD_OF_FACE = 0.015;
 /** Height of the eyes above the tip of the nose, as a share of the height of the crown above it. */
@@ -70,8 +77,14 @@ const EYE_ABOVE_NOSE_SHARE = 0.3;
 /** Half width of the strip down the middle of the face in which the tip of the nose is looked for, and its height above the head's joint as a share of the crown's. */
 const NOSE_STRIP_HALF_WIDTH = 0.02;
 const NOSE_STRIP_TOP_SHARE = 0.6;
-/** Meshes that are not the face itself: they may stand out further than the nose. */
+/** Meshes that are not the face itself: they say nothing of where the nose and the crown are. */
 const NOT_FACE_PATTERN = /hair|ponytail|brow|lash|beard/i;
+/**
+ * What the eyes have to be ahead of: anything of the head within this half width of its middle,
+ * from the tip of the nose up to this far above the eyes. A fringe can stand out further than the nose.
+ */
+const BEFORE_EYES_HALF_WIDTH = 0.06;
+const BEFORE_EYES_ABOVE = 0.035;
 /** Eyes above and ahead of the head's joint for a rig whose face cannot be measured. */
 const DEFAULT_EYE_OFFSET = new THREE.Vector3(0, 0.08, 0.17);
 /** Skin weight on the head from which a vertex counts as part of it. */
@@ -102,15 +115,18 @@ function measureEyeOffset(root: THREE.Object3D, model: THREE.Object3D, head: THR
   root.updateMatrixWorld(true);
   const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const headInRoot = head.getWorldPosition(new THREE.Vector3()).applyMatrix4(toRoot);
-  const points: number[] = [];
+  /** Vertices of the face's middle strip, and of everything on the head near its middle: x, y, z from the head's joint. */
+  const face: number[] = [];
+  const all: number[] = [];
   const vertex = new THREE.Vector3();
   let crown = 0;
   model.traverse((obj) => {
     const mesh = obj as THREE.SkinnedMesh;
-    if (!mesh.isSkinnedMesh || NOT_FACE_PATTERN.test(mesh.name)) return;
+    if (!mesh.isSkinnedMesh) return;
     const skinIndex = mesh.geometry.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
     const skinWeight = mesh.geometry.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
     if (!skinIndex || !skinWeight) return;
+    const isFace = !NOT_FACE_PATTERN.test(mesh.name);
     const onHead = mesh.skeleton.bones.map((bone) => {
       for (let b: THREE.Object3D | null = bone; b; b = b.parent) if (b === head) return true;
       return false;
@@ -120,23 +136,30 @@ function measureEyeOffset(root: THREE.Object3D, model: THREE.Object3D, head: THR
       for (let k = 0; k < 4; k++) if (onHead[skinIndex.getComponent(v, k)]) weight += skinWeight.getComponent(v, k);
       if (weight < HEAD_WEIGHT_THRESHOLD) continue;
       mesh.getVertexPosition(v, vertex).applyMatrix4(mesh.matrixWorld).applyMatrix4(toRoot).sub(headInRoot);
+      if (Math.abs(vertex.x) < BEFORE_EYES_HALF_WIDTH) all.push(vertex.y, vertex.z);
+      if (!isFace) continue;
       crown = Math.max(crown, vertex.y);
-      if (Math.abs(vertex.x) < NOSE_STRIP_HALF_WIDTH) points.push(vertex.y, vertex.z);
+      if (Math.abs(vertex.x) < NOSE_STRIP_HALF_WIDTH) face.push(vertex.y, vertex.z);
     }
   });
   let noseY = 0;
   let noseZ = -Infinity;
-  for (let i = 0; i < points.length; i += 2) {
-    if (points[i] < 0 || points[i] > crown * NOSE_STRIP_TOP_SHARE || points[i + 1] <= noseZ) continue;
-    noseY = points[i];
-    noseZ = points[i + 1];
+  for (let i = 0; i < face.length; i += 2) {
+    if (face[i] < 0 || face[i] > crown * NOSE_STRIP_TOP_SHARE || face[i + 1] <= noseZ) continue;
+    noseY = face[i];
+    noseZ = face[i + 1];
   }
   if (noseZ === -Infinity) return DEFAULT_EYE_OFFSET.clone();
-  return new THREE.Vector3(0, noseY + (crown - noseY) * EYE_ABOVE_NOSE_SHARE, noseZ + EYE_AHEAD_OF_FACE);
+  const eyeY = noseY + (crown - noseY) * EYE_ABOVE_NOSE_SHARE;
+  let foremost = noseZ;
+  for (let i = 0; i < all.length; i += 2) {
+    if (all[i] >= noseY && all[i] <= eyeY + BEFORE_EYES_ABOVE) foremost = Math.max(foremost, all[i + 1]);
+  }
+  return new THREE.Vector3(0, eyeY, foremost + EYE_AHEAD_OF_FACE);
 }
 
 /**
- * Full-Body Photorealistic Lead Guitarist (TPS, Front, & Launch Preview views):
+ * Full-Body Photorealistic Lead Guitarist (every view; in first person the camera is its eyes):
  * - Swappable character rigs with real hair/outfit tinting, headwear & shades
  * - Analytical Left fretboard finger contact & Right Thumb-Index pick pinch
  */
@@ -341,7 +364,8 @@ export class GuitaristCharacter {
   /**
    * Turns the head and neck the way the eyes look and finds the eyes. They ride on the head's
    * joint with its bobbing evened out and never take its rotation from an animation, so walking
-   * and running do not shake the view; a jump they follow at once.
+   * and running do not shake the view; a jump they follow at once, and they never fall behind
+   * the face.
    */
   private poseGaze(dt: number): void {
     const head = this.headBone;
@@ -363,8 +387,17 @@ export class GuitaristCharacter {
 
     this.root.worldToLocal(head.getWorldPosition(headPosition));
     headPosition.y -= this.jumpHeight;
-    if (this.headIsSteady) this.steadyHead.lerp(headPosition, 1 - Math.exp(-dt / EYE_SMOOTHING_S));
-    else this.steadyHead.copy(headPosition);
+    const steady = this.steadyHead;
+    if (this.headIsSteady) {
+      const follow = 1 - Math.exp(-dt / EYE_SMOOTHING_S);
+      steady.x += (headPosition.x - steady.x) * follow;
+      steady.y += (headPosition.y - steady.y) * follow;
+      steady.z += (headPosition.z - steady.z) * (1 - Math.exp(-dt / EYE_FORWARD_SMOOTHING_S));
+      const lag = steady.distanceTo(headPosition);
+      if (lag > EYE_LEASH) steady.lerp(headPosition, 1 - EYE_LEASH / lag);
+    } else {
+      steady.copy(headPosition);
+    }
     this.headIsSteady = true;
     this.eye.copy(this.steadyHead).add(eyeAhead.copy(this.eyeOffset).applyQuaternion(gazeRotation));
     this.eye.y += this.jumpHeight;

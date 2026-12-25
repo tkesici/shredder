@@ -89,7 +89,10 @@ export class PickStroke {
     const down = direction === 'down';
     const from = down ? bass + STROKE_MARGIN : treble - STROKE_MARGIN;
     const to = down ? treble - STROKE_MARGIN : bass + STROKE_MARGIN;
-    const sweep = Math.max(SWEEP_MIN_S, (sounding - 1) * (down ? STAGGER_DOWN_S : STAGGER_UP_S));
+    // The strings are crossed at the audio engine's pace; the margins before the first and after the last add to that.
+    const acrossStrings = bass - treble;
+    const pace = acrossStrings > 0 ? (acrossStrings + 2 * STROKE_MARGIN) / acrossStrings : 1;
+    const sweep = Math.max(SWEEP_MIN_S, (sounding - 1) * (down ? STAGGER_DOWN_S : STAGGER_UP_S) * pace);
     this.begin(spec, from, to, sweep, Math.sign(to - from) * FOLLOW_THROUGH);
   }
 

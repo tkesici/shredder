@@ -95,10 +95,10 @@ const STAGE_NEAR = 0.06;
 /**
  * First person is the lead's own eyes: a wide lens, so that both hands, the neck between them and
  * the front of the crowd are in one picture, and a near plane short of the player's own chest,
- * arms and guitar, which begin a hand's breadth from the eyes.
+ * arms, guitar and strap: the strap passes the chin within a few centimetres.
  */
 const POV_FOV = 70;
-const POV_NEAR = 0.03;
+const POV_NEAR = 0.02;
 /** How far the player can look down and up in first person (radians); on entering it the eyes rest on the guitar (WATCHING_GAZE). */
 const POV_PITCH_MIN = THREE.MathUtils.degToRad(-65);
 const POV_PITCH_MAX = THREE.MathUtils.degToRad(25);
