@@ -239,7 +239,7 @@ const THUMB_TIP_FIRMNESS = 0.85;
 const ARM_REACH_SHARE = 0.9;
 const ARM_SWAY_REACH_SHARE = 0.98;
 const ARM_FOLLOW_SHARE = 0.99;
-/** Share of its length within which the arm of a body at rest takes over a grip worked out for another stance (see FrettingStance.gripsFrom). */
+/** Share of its length within which the arm of a body at rest keeps a grip worked out for another stance (see FrettingStance.gripsFrom). */
 const ARM_BORROWED_REACH_SHARE = 0.95;
 /** Rounds of bringing a wrist back inside every reach it has to stay in; each deals with the one it is furthest outside. */
 const REACH_ROUNDS = 4;
