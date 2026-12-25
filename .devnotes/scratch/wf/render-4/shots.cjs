@@ -20,6 +20,8 @@ const CLOSE = {
   beams: { pos: [6.5, Y + 1.7, 7.0], target: [-0.5, Y + 4.4, -3.2], fov: 52 },
   wedge_pedals: { pos: [1.3, Y + 0.9, 2.6], target: [0.6, Y + 0.05, 4.7], fov: 42 },
   truss_pa: { pos: [-2.0, Y + 1.2, 6.5], target: [-7.5, Y + 4.2, 3.5], fov: 50 },
+  tripod: { pos: [-5.4, Y + 1.25, -0.9], target: [-7.3, Y + 0.75, -3.2], fov: 40 },
+  band: { pos: [-1.0, Y + 1.6, 3.2], target: [-2.6, Y + 0.9, -2.6], fov: 58 },
   fretboard: { rel: true, pos: [0.75, 1.42, 0.75], target: [0.42, 1.22, 0.2], fov: 22 },
 };
 (async () => {
@@ -75,6 +77,75 @@ const CLOSE = {
       }, { spec: CLOSE[name], base });
       save(`${out}/a_${name}.png`, r.url); log.stats[`a_${name}`] = r.whole;
       console.log(port, `AO ${name}`.padEnd(22), JSON.stringify(r.whole));
+    }
+  }
+
+  if (parts.includes('P')) {
+    // Play views: third and first person in the three venues; deck chroma (rows 430-600 of 600) over four palette steps; follow-spot disc
+    const venues = (process.env.VENUES || 'hall,festival,club').split(',');
+    log.play = {};
+    for (const venue of venues) {
+      if (venue !== 'hall' || parts.indexOf('P') > 0) await R.setVenue(page, venue);
+      for (const [c, tag] of [[0, 'tps'], [1, 'pov']]) {
+        await cam(c); await settle(60);
+        const row = { chroma: [], disc: null, halo: null };
+        for (const pal of [0, 1, 2, 3]) {
+          const name = `p_${venue}_${tag}${pal ? '_pal' + pal : ''}`;
+          await det(page, pal === 0 ? `${out}/${name}.jpg` : null, { ...base, steps: 30, palette: pal, noImage: pal !== 0, stats: false });
+          if (pal === 0) await shoot(`p_${venue}_${tag}`, { palette: 0 });
+          const m = await page.evaluate(() => { const s = window.__shredder.stageScene; s.cullCrowd(); s.engine.render(s.camera, performance.now()); const img = window.__grab(); const H = img.height, W = img.width; const q = (v) => Math.round(v * H / 600);
+            return { chroma: window.__chroma(img, q(430), H), disc: window.__disc(img, 200, [0, 0, W, q(300)]), halo: window.__disc(img, 120, [0, 0, W, q(300)]) }; });
+          row.chroma.push(m.chroma); if (pal === 0) { row.disc = m.disc; row.halo = m.halo; }
+        }
+        log.play[`${venue}_${tag}`] = row;
+        console.log(port, `${venue} ${tag}`.padEnd(14), 'deck chroma share % (4 palettes)', row.chroma.map((c) => c.share).join(' '), 'mean', row.chroma.map((c) => c.mean).join(' '), 'disc', JSON.stringify(row.disc), 'halo', JSON.stringify(row.halo), 'calls', log.stats[`p_${venue}_${tag}`].calls);
+      }
+    }
+    if (venues[venues.length - 1] !== 'hall') await R.setVenue(page, 'hall');
+  }
+
+  if (parts.includes('W')) {
+    // Wide views for range: mean luma and clipped share
+    for (const venue of ['hall', 'festival', 'club']) {
+      if (venue !== 'hall') await R.setVenue(page, venue);
+      for (const [c, tag] of [[2, 'front'], [3, 'arena']]) {
+        await cam(c); await settle(60);
+        const r = await shoot(`w_${venue}_${tag}`);
+        console.log(port, `${venue} ${tag}`.padEnd(16), JSON.stringify(r.stats), 'calls', r.info.calls);
+      }
+    }
+    await R.setVenue(page, 'hall');
+  }
+
+  if (parts.includes('M') && isNew) {
+    // Shadow map sizes: the same frame with a map at its shipped size and at 1024 (MAPS=stage|hero, env MSHOTS)
+    await cam(2); await settle();
+    for (const which of (process.env.MAPS || 'stage,hero').split(',')) for (const name of (process.env.MSHOTS || 'amp,lead_front').split(',')) {
+      const r = await page.evaluate(({ spec, base, which }) => {
+        const { stageScene: s, THREE } = window.__shredder; const e = s.engine; const look = e.post.look; const r = e.renderer; const rig = s.lightRig;
+        const c = new THREE.PerspectiveCamera(spec.fov, r.domElement.width / r.domElement.height, 0.05, 120);
+        const V = (a) => new THREE.Vector3(a[0], a[1], a[2]); const root = s.guitarist.root;
+        c.position.copy(spec.rel ? root.localToWorld(V(spec.pos)) : V(spec.pos)); c.lookAt(spec.rel ? root.localToWorld(V(spec.target)) : V(spec.target)); c.updateMatrixWorld(true);
+        s.hype = base.hype; s.beatPulse = 0; s.update(0); rig.update(0, s.elapsed, 0, base.hype, s.playerX, s.playerZ, c);
+        e.setFilmLook({ ...look, grain: 0 });
+        const sh = (which === 'stage' ? rig.key : rig.followSpot).shadow; const was = sh.mapSize.x;
+        const frame = (size) => { if (sh.mapSize.x !== size) { sh.mapSize.set(size, size); if (sh.map) sh.map.dispose(); sh.map = null; } rig.key.shadow.needsUpdate = true; rig.followSpot.shadow.needsUpdate = true; e.render(c, performance.now()); return { img: window.__grab(), url: r.domElement.toDataURL('image/png') }; };
+        const a = frame(was); const b = frame(1024); frame(was); e.setFilmLook(look);
+        let max = 0, n8 = 0, n16 = 0; for (let i = 0; i < a.img.data.length; i += 4) { const d = Math.max(Math.abs(a.img.data[i] - b.img.data[i]), Math.abs(a.img.data[i + 1] - b.img.data[i + 1]), Math.abs(a.img.data[i + 2] - b.img.data[i + 2])); if (d > max) max = d; if (d > 8) n8++; if (d > 16) n16++; }
+        return { was, max, n8, n16, a: a.url, b: b.url };
+      }, { spec: CLOSE[name], base, which });
+      save(`${out}/m_${which}_${name}_${r.was}.png`, r.a); save(`${out}/m_${which}_${name}_1024.png`, r.b);
+      log.stats[`m_${which}_${name}`] = { was: r.was, max: r.max, n8: r.n8, n16: r.n16 };
+      console.log(port, `map ${which} ${name}`.padEnd(26), `${r.was} -> 1024: max diff ${r.max}/255, px > 8: ${r.n8}, px > 16: ${r.n16}`);
+    }
+  }
+
+  if (parts.includes('C')) {
+    // Free-camera close-ups through the engine (hall), same state on every build
+    await cam(2); await settle();
+    for (const name of (process.env.CSHOTS || 'tripod,band,floor_graze').split(',')) {
+      const r = await shoot(`c_${name}`, { cam: CLOSE[name], fmt: 'image/png' });
+      console.log(port, `close ${name}`.padEnd(20), JSON.stringify(r.stats), 'calls', r.info.calls, 'tris', r.info.tris);
     }
   }
 

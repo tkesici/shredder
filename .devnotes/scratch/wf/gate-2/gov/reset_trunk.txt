@@ -1,0 +1,28 @@
+# A. 30 Hz cap, fast machine, no reset
+  final 1.00/T0 1.0s:0.85/T0 2.0s:0.72/T0 3.0s:0.61/T0 4.0s:0.55/T2 5.0s:1.00/T0
+  24 Hz cap, no reset: final 1.00/T0  1.0s:0.85/T0 2.0s:0.72/T0 2.9s:0.61/T0 3.9s:0.55/T2 4.8s:1.00/T0
+  30 Hz cap, no reset: final 1.00/T0  1.0s:0.85/T0 2.0s:0.72/T0 3.0s:0.61/T0 3.9s:0.55/T2 4.9s:1.00/T0
+  40 Hz cap, no reset: final 1.00/T0  1.1s:0.85/T0 2.1s:0.72/T0 3.2s:0.61/T0 4.2s:0.55/T2 5.3s:1.00/T0
+  45 Hz cap, no reset: final 1.00/T0  1.2s:0.85/T0 2.5s:0.72/T0 3.7s:0.61/T0 4.9s:0.55/T2 6.1s:1.00/T0
+# C. 30 Hz cap, ONE reset (window resize / tab shown) at time T after start; state after 60 s
+  final 1.00/T0: reset at 0.1..7 s (30 of 70 offsets)  e.g. 0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1,5.1,5.2
+  final 0.85/T0: reset at 1.1..2 s (10 of 70 offsets)  e.g. 1.1,1.2,1.3,1.4,1.5,1.6,1.7,1.8,1.9,2
+  final 0.72/T0: reset at 2.1..3 s (10 of 70 offsets)  e.g. 2.1,2.2,2.3,2.4,2.5,2.6,2.7,2.8,2.9,3
+  final 0.61/T0: reset at 3.1..4 s (10 of 70 offsets)  e.g. 3.1,3.2,3.3,3.4,3.5,3.6,3.7,3.8,3.9,4
+  final 0.55/T2: reset at 4.1..5 s (10 of 70 offsets)  e.g. 4.1,4.2,4.3,4.4,4.5,4.6,4.7,4.8,4.9,5
+  example reset at 4.0 s: 0.61/T0 1.0s:0.85/T0 2.0s:0.72/T0 3.0s:0.61/T0 5.0s:0.55/T0 6.0s:0.55/T1 7.0s:0.55/T2 8.0s:0.61/T0
+  example reset at 2.0 s: 0.85/T0 1.0s:0.85/T0 3.0s:0.72/T0 4.0s:0.61/T0 5.0s:0.55/T0 6.0s:0.55/T2 7.0s:0.85/T0
+  reset at 4.0 s, after 30 min: 0.61/T0 changes 7
+# C2. a drag-resize: resets every 100 ms from 1.0 s to 3.0 s (20 resize events), 30 Hz cap
+  final 1.00/T0 4.0s:0.85/T0 5.0s:0.72/T0 6.0s:0.61/T0 7.0s:0.55/T2 8.0s:1.00/T0
+# C3. same single-reset sweep at a 60 Hz display (not capped) -> must all end 1.00/T0
+  finals 1.00/T0
+# D. cap to 30 Hz arrives at 60 s (battery saver) on a fast 60 Hz machine; one reset T after the cap
+  final 1.00/T0: reset 0.1..7 s after the cap (30 of 70)
+  final 0.85/T0: reset 1.1..2 s after the cap (10 of 70)
+  final 0.72/T0: reset 2.1..3 s after the cap (10 of 70)
+  final 0.61/T0: reset 3.1..4 s after the cap (10 of 70)
+  final 0.55/T2: reset 4.1..5 s after the cap (10 of 70)
+# E. slow GPU-bound machine (58 ms at full/1.0, fill 80 %), reset sweep: where does it end vs no reset
+  no reset: 0.61/T0
+  with one reset: 0.61/T0 x91  0.55/T0 x10  0.55/T1 x10  0.55/T2 x9

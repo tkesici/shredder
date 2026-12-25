@@ -1,38 +1,57 @@
 # Shredder job state (kept by the orchestrator; read this first on every check-in)
 
-## >>> NOW: PAUSED BY THE USER since Dec 25 14:11 UTC (17:11 Turkey time) until Dec 26 00:00 UTC (03:00 Turkey time)
+## >>> NOW: RUNNING again since Dec 25 20:15 UTC (the user said "devam et" at 23:09 Turkey time); stops Dec 26 05:00 UTC
 
-User, Dec 25 17:13 Turkey time: "tamam durdur kredilerimi bitirme gece devam edersin 3te" = stop, do not use up my
-credits, continue at night at 3. Turkey time = UTC+3. Therefore:
-- NOTHING runs before Dec 26 00:00 UTC: no lanes, no check-ins, no verification runs.
-- Night run: Dec 26 00:00-05:00 UTC (03:00-08:00 Turkey time). At 05:00 UTC everything stops again so that the user
-  starts the day with a full allowance (my choice, told to the user; they may change the hour). No lanes outside that
-  range, and no further run unless the user says when.
-- Scheduled tasks: start one-shot trig_01DZA7tfJEj9Tyuzuh8ChnNH (Dec 26 00:00 UTC); check-in trig_01L7sjdrk8Ri3ynwvhd4eTaG
-  (cron `CRON_TZ=Europe/Istanbul 5 4,5,6,7 * * *`, its prompt allows action only on Dec 26 00:00-05:00 UTC; DISABLE it
-  in the stop turn); stop-and-report one-shot trig_01Fu5jzCn7Jp8jpW94h11TyC (Dec 26 05:00 UTC).
-- The user is cost-sensitive now: two lanes at most, no optional stages, short orchestrator turns.
+History of the pause: Dec 25 14:11 UTC the user said "tamam durdur kredilerimi bitirme gece devam edersin 3te"; everything
+was stopped and saved. Dec 25 20:09 UTC the user said "devam et" (with the workflow command; token cost not a constraint).
+- The run stops at Dec 26 05:00 UTC (08:00 Turkey time): one-shot trig_01Fu5jzCn7Jp8jpW94h11TyC (stop, save, deploy only
+  what is verified, disable the check-in, report in Turkish, ask when the next run may happen). Told the user.
+- Check-in trig_01L7sjdrk8Ri3ynwvhd4eTaG: hourly at :05, 00:05-07:05 Turkey time (21:05-04:05 UTC); resume after a limit death.
+- Usage windows are probably 16-21, 21-02, 02-07 UTC (other sessions of the account keep them continuous).
 
-State at the stop (both round-4 workflows stopped with TaskStop; dev servers stopped; lane worktrees removed):
-- Production = origin/main = dd8a7d7 (unchanged since Dec 25 12:01 UTC). trunk = f559519 (TRUNK.txt), not moved.
-- wf/look = b12c31f = trunk + dda71cb (G3: governor reset keeps the descent's start) + b12c31f (V2: AO near fade; A1, Q3).
-  Published by the fix:render agent with its own checks; NOT verified by me, not in trunk. Stage render-4
-  (S/wf/render-4/NOTES.md) still open: P1 floor pools, V1 follow-spot flare + festival tower, M1, M2, W1, MEM, M3, Q1, Q2, H1.
-- wf/fret = fab07d2 = trunk + e3e9da1 (B1: fingerings worked out against the body at rest; M1 detours; M2 idle fingers;
-  small findings; published by the implement:first-person agent with its own checks, NOT verified by me) + fab07d2
-  (checkpoint of interrupted work: GuitarWear lift/away, hangGuitar takes the wear; type check clean; unverified).
-  Stage fret-3 (S/wf/fret-3/NOTES.md): steps 2-5 not started (true first person on the real body, picking hand,
-  issue #4, acceptance).
-- Both round-4 reviews FINISHED. Their returned results (verdict + findings, JSON) are in
-  S/wf/fret-1-review/RESULT.txt (15 findings: B1 blocker, M1, M2 major, ...) and S/wf/render-review/RESULT.txt
-  (14 findings: G3, V2 major, P1, V1, ...); notes in the NOTES.md beside them; journals of both runs in S/wf/journals/.
-  Render verdict to remember: in the two views the game is played in (third and first person) the gain of the render
-  work is small and partly negative (coloured pools on the deck nearly gone in hall and festival, flat white
-  follow-spot disc, AO halo in first person); most of the brief's material list (amps, guitar lacquer and hardware,
-  drum shells, trusses, PA) was not touched. => a materials stage is still owed for "realistic textures".
-- Durable copy: lane branches merged into the dev branch (0dfa194) and .devnotes refreshed; pushed.
+Running (launched Dec 25 20:15 UTC):
+| what | script | run id | task id |
+|------|--------|--------|---------|
+| fret lane (round-4 script RESUMED: review cached, implement:first-person runs as successor of stage fret-3 from wf/fret = fab07d2, then review fret-3-review, fix fret-5) | shredder-fret-lane-4-wf_ee6bf1b7-46c.js | wf_ee6bf1b7-46c | wpen2mfbj |
+| look lane (round-4 script RESUMED, fix:render prompt edited: P1 and V1 first, then W1/MEM if short, leave the tail; then load-1, load-review, load-3) | shredder-look-lane-4-wf_c62a2955-57f.js | wf_c62a2955-57f | wuarpbe8j |
+| release gate 2: DONE, ship=true (5 minor regressions, see below); rc/2 deployed | - | wf_addd371b-f0e | - |
 
-### Night run plan (start Dec 26 00:00 UTC)
+DEPLOYED Dec 25 21:38 UTC: production = origin/main = trunk = 4a04f67 (TRUNK.txt) = dd8a7d7 + e54a6cb + dda71cb (G3) +
+b12c31f (V2) + e3e9da1 (B1, M1, M2). Pages run 51848101223 ok, live serves index-BUhyYa8y.js, prodcheck on the live URL
+without errors (S/rc2/prod_live). Gate notes: S/wf/gate-2/NOTES.md, sheets S/wf/gate-2/sheets/ (looked at four).
+Minor regressions the gate found in what is now live (the fret lane's stages should take them: add to the fix stage):
+(a) after a guitar change the lead's chords are ready after 6 s+ instead of 3 s (the first-person hand takes every other
+preparation turn) -> more on-demand searches on hit frames (4 -> 9); (b) chord changes: a few fingers pass 1-3.6 mm
+below a string top or drag across (5 of 200 changes), price of removing the flicks; (c) more idle fingers wait beside
+the neck or bent back (alex 13 -> 34 third person); alex/bass/Em idle index 1.5 mm below string tops; (d) the
+first-person hand redoes all searches on every guitar selection, also the same guitar (PovViewmodel.setGuitar sets
+stance = null; worst frame 45.7 ms); (e) AO a little weaker everywhere (AO_NEAR_SOFTENING 0.004 -> 0.02; mic stand
+base +5.6 %); (f) frame of a guitar change +10 ms in third person. Not checked by the gate: chloe (M2), jump sweep,
+reduced tier, general fingering rule, settle-on-show.
+The lanes started from trunk f559519; their branches contain these commits already (wf/look has dda71cb+b12c31f, wf/fret
+has e3e9da1), so later merges into trunk are clean.
+
+When a gate reports (procedure): read its verdict (journal of wf_addd371b-f0e), LOOK at its sheets. ship=true and the sheets agree ->
+`git checkout trunk; git merge --ff-only rc/2` (or `git branch -f trunk rc/2` from the dev checkout), build once, deploy
+(`git push origin trunk:main`, Pages run, S/rc1/prodcheck.cjs on the live URL), write TRUNK.txt, merge trunk into the dev
+branch and push, tell the user. ship=false -> pass the regressions to the lane that owns them (they are in the lanes' next
+stages anyway); deploy only the part that is clean (render commits alone are a candidate too).
+When a lane STAGE ends inside a running workflow (journal gets a `result`; the lane branch moved): run a gate of the same
+kind on trunk + the new published commits (not on checkpoints), deploy if it passes. Do not move a lane branch while its
+workflow runs. When a lane workflow ends: same, then the next stages in "After these lanes" below.
+Still owed for the user's request after these lanes: materials stage (guitar lacquer and hardware, amps, drum shells,
+trusses, PA: the render reviewer found them untouched), hand quality (finger against finger), audit lane, integration
+(issue #6), characters (issues #2 #3 #5) if time allows, final whole-tree review.
+
+State at the stop of Dec 25 14:11 UTC, for reference:
+- Production = origin/main = dd8a7d7. trunk = f559519 (TRUNK.txt).
+- wf/look = b12c31f = trunk + dda71cb (G3) + b12c31f (V2, A1, Q3). Stage render-4 open: P1, V1, M1, M2, W1, MEM, M3, Q1, Q2, H1.
+- wf/fret = fab07d2 = trunk + e3e9da1 (B1, M1, M2, small findings) + fab07d2 (checkpoint, unverified, type check clean).
+- Both round-4 reviews finished: S/wf/fret-1-review/RESULT.txt (15 findings), S/wf/render-review/RESULT.txt (14 findings).
+  Render verdict to remember: in the two views the game is played in the gain of the render work is small and partly
+  negative; most of the brief's material list was not touched.
+
+### Night run plan (written for a start at Dec 26 00:00 UTC; SUPERSEDED by NOW above, kept for step 0 = restoring a lost container)
 
 0. Only if this scratch directory is gone (container replaced): `cd /home/user/shredder; git fetch origin
    claude/sharp-archimedes-ve9qjv; git checkout claude/sharp-archimedes-ve9qjv`; copy `.devnotes/scratch/.` to
@@ -180,3 +199,5 @@ about 110 minutes. The scheduled check-in (trig_01L7sjdrk8Ri3ynwvhd4eTaG, enable
 - Dec 25 14:11 UTC: the user said "stop, do not use up my credits, continue at night at 3". Both workflows stopped,
   servers stopped, work saved (wf/fret fab07d2, wf/look b12c31f, merged into the dev branch 0dfa194), scheduled tasks
   set for the night run (start 00:00 UTC, check-ins, stop 05:00 UTC).
+- Dec 25 20:09 UTC: the user said "devam et". 20:15 UTC: both round-4 lanes resumed (resumeFromRunId), release gate 2 launched on rc/2 = 4a04f67; start one-shot deleted, check-in hourly until the 05:00 UTC stop.
+- Dec 25 21:10 UTC: gate 2 ship=true. 21:38 UTC: trunk = 4a04f67 pushed to main, live verified; trunk merged into the dev branch.

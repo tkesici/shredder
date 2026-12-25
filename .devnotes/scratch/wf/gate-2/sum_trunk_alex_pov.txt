@@ -1,0 +1,42 @@
+poses: 140  (pov; alex)   fell back to the simpler fingering: 1 alex/bass/F
+PASS pad across string <=2.5mm                              395 ok    0 fail  worst: 0.8 alex/ibanez/G index | 0.7 alex/ibanez/C ring | 0.6 alex/ibanez/Dm index
+PASS pad on the right string                                395 ok    0 fail  worst: 0.8 alex/ibanez/G index | 0.7 alex/ibanez/C ring | 0.6 alex/ibanez/Dm index
+PASS pad centre in the right fret space                     395 ok    0 fail  worst: 0.3 alex/acoustic/G5 (High) little | 0.3 alex/sunburst/A ring | 0.3 alex/sunburst/G5 (High) little
+FAIL pad patch clear of its wire (>=0mm)                    393 ok    2 fail  worst: 0.1 alex/sunburst/G5 (High) little | 0.0 alex/acoustic/G5 (High) little
+PASS pad patch clear of the wire behind (>=0mm)             395 ok    0 fail  worst: -1.8 alex/12string/E5 (High) ring | -1.8 alex/classical/G5 (High) ring | -2.0 alex/12string/G5 (High) ring
+PASS skin touches string (gap<=1mm)                         395 ok    0 fail  worst: -0.1 alex/classical/A index c2 | -0.1 alex/12string/A index c2 | -0.1 alex/classical/B7 index c2
+PASS string not sunk >1.5mm into the finger                 413 ok    0 fail  worst: 1.3 alex/classical/F index c4 | 1.0 alex/acoustic/F index c4 | 1.0 alex/sunburst/F index c4
+PASS stops the string inside the fret space (0.03..0.97)    413 ok    0 fail  worst: 0.4 alex/acoustic/G5 little c2 | 0.4 alex/classical/C5 little c3 | 0.4 alex/classical/B5 little c3
+PASS fretting finger: knuckle -15..90                       401 ok    0 fail  worst: 0.0 alex/acoustic/A middle | 0.0 alex/strat/B7 index | -0.0 alex/12string/A middle
+PASS fretting finger: spread within 22                      401 ok    0 fail  worst: 22.0 alex/bass/E5 (High) index | 22.0 alex/bass/F5 index | 22.0 alex/bass/F#5 index
+PASS fretting finger: middle 0..110                         401 ok    0 fail  worst: 0.0 alex/ibanez/F index | -0.0 alex/strat/F index | -0.1 alex/acoustic/F index
+PASS fretting finger: end 0..75                             401 ok    0 fail  worst: -0.3 alex/classical/F index | -0.9 alex/ibanez/F index | -1.7 alex/12string/F index
+FAIL idle finger clears strings >=4mm                       138 ok    5 fail  worst: -0.0 alex/sunburst/G5 (High) middle | -0.2 alex/12string/E5 ring | -0.5 alex/12string/E5 little
+FAIL idle finger hovers <=12mm (brief: 6-12)                133 ok   10 fail  worst: 46.3 alex/sunburst/D5 middle | 39.2 alex/acoustic/E5 (High) middle | 38.4 alex/sunburst/E5 (High) middle
+FAIL idle finger is over the fretboard                      143 ok   16 fail  worst: 0.0 alex/strat/A little | 0.0 alex/strat/D little | 0.0 alex/sunburst/A little
+PASS idle finger: knuckle -15..90                           159 ok    0 fail  worst: 0.0 alex/sunburst/Am little | 0.0 alex/ibanez/Am little | 0.0 alex/classical/A little
+FAIL idle finger: knuckle not bent back (>= -5)             131 ok   28 fail  worst: 15.0 alex/sunburst/Am little | 15.0 alex/ibanez/Am little | 15.0 alex/classical/A little
+PASS idle finger: middle 0..110, end 0..75                  159 ok    0 fail  worst: -4.7 alex/classical/D5 middle | -4.7 alex/classical/A little | -9.9 alex/bass/D middle
+FAIL open strings untouched (>=0mm)                          96 ok    3 fail  worst: 0.7 alex/classical/A c5 by part 0 | 0.2 alex/ibanez/E5 c0 by part 2 | 0.0 alex/ibanez/Em c3 by part 8
+PASS fretted sounding strings untouched by other fingers    156 ok    0 fail  worst: -1.0 alex/classical/F c5 by part 9 | -1.4 alex/acoustic/E c3 by part 8 | -1.4 alex/sunburst/Am c4 by part 8
+FAIL finger: no vertex >1mm inside guitar                   139 ok    1 fail  worst: 2.0 alex/bass/G5 (High) part 11 fret 12
+FAIL finger: no skin sample >1.5mm inside guitar            138 ok    2 fail  worst: 4.2 alex/12string/G5 | 2.0 alex/bass/G5 (High)
+PASS thumb: no vertex >1mm inside guitar                    140 ok    0 fail  worst: 0.4 alex/bass/F part 14 fret 2 | 0.2 alex/ibanez/D5 part 14 fret 3 | 0.1 alex/bass/Em part 14 fret 1
+PASS thumb: no skin sample >1.5mm inside guitar             140 ok    0 fail  worst: 0.4 alex/bass/F | 0.3 alex/ibanez/F | 0.2 alex/ibanez/D5
+PASS palm: no vertex >1mm inside guitar                     140 ok    0 fail  worst: 0.5 alex/bass/F part 15 fret 1 | 0.2 alex/strat/G5 (High) part 15 fret 9 | 0.0 alex/strat/E part undefined fret undefined
+FAIL palm: no skin sample >1.5mm inside guitar              135 ok    5 fail  worst: 4.5 alex/12string/G5 | 3.0 alex/strat/G5 (High) | 2.0 alex/bass/F
+PASS forearm: no vertex >1mm inside guitar                  140 ok    0 fail  worst: 0.0 alex/strat/E part undefined fret undefined | 0.0 alex/strat/Em part undefined fret undefined | 0.0 alex/strat/A part undefined fret undefined
+PASS forearm: no skin sample >1.5mm inside guitar           140 ok    0 fail  worst: 0.0 alex/strat/E | 0.0 alex/strat/Em | 0.0 alex/strat/A
+PASS thumb rests on the guitar (gap<=1.5mm)                 140 ok    0 fail  worst: 0.4 alex/classical/F | 0.4 alex/classical/F5 | 0.4 alex/classical/E5
+PASS thumb behind the neck (not beside/in front)            140 ok    0 fail  worst: 0.8 alex/bass/F back | 0.5 alex/12string/Am back | 0.4 alex/acoustic/Am back
+PASS wrist flexion <=65                                     140 ok    0 fail  worst: 61.0 alex/classical/B7 | 60.5 alex/sunburst/A | 60.3 alex/ibanez/A
+FAIL wrist flexion <=55 (not at the stop)                    58 ok   82 fail  worst: 61.0 alex/classical/B7 | 60.5 alex/sunburst/A | 60.3 alex/ibanez/A
+PASS wrist deviation <=30                                   140 ok    0 fail  worst: 15.5 alex/12string/G5 (High) | 15.5 alex/ibanez/A | 15.3 alex/classical/Em
+PASS arm not stretched out (<0.97)                          140 ok    0 fail  worst: 0.9 alex/classical/Em | 0.9 alex/sunburst/Em | 0.9 alex/bass/E
+PASS hand where the solver wants it (<=1mm)                 140 ok    0 fail  worst: 0.0 alex/acoustic/G5 (High) | 0.0 alex/ibanez/G5 (High) | 0.0 alex/sunburst/G5 (High)
+FAIL digits do not interpenetrate (<=1mm)                    93 ok   47 fail  worst: 7.3 alex/classical/A middle1>ring1 | 7.0 alex/12string/A ring1>middle1 | 6.8 alex/acoustic/A ring1>middle1
+FAIL digits do not interpenetrate (<=2.5mm)                 123 ok   17 fail  worst: 7.3 alex/classical/A middle1>ring1 | 7.0 alex/12string/A ring1>middle1 | 6.8 alex/acoustic/A ring1>middle1
+PASS barre: tip past the last string 0..20mm                  6 ok    0 fail  worst: 14.1 alex/acoustic/F index | 13.0 alex/sunburst/F index | 12.8 alex/12string/F index
+PASS barre: knuckle outside treble edge                       6 ok    0 fail  worst: -28.9 alex/classical/F index | -34.6 alex/12string/F index | -37.7 alex/acoustic/F index
+PASS barre: finger straight (mid+end<=40deg)                  6 ok    0 fail  worst: 5.9 alex/acoustic/F index | 3.9 alex/sunburst/F index | 3.7 alex/12string/F index
+PASS barre skin on its strings (gap<=1mm)                    18 ok    0 fail  worst: 0.1 alex/ibanez/F index c5 | -0.0 alex/strat/F index c5 | -0.0 alex/ibanez/F index c0

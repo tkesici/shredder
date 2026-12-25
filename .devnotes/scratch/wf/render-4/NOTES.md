@@ -55,3 +55,30 @@ S = /tmp/claude-0/s/767637191183/scratchpad. Brief: S/tools/brief_render.md. Fin
 - Published and on wf/look: dda71cb (G3) and b12c31f (V2 near fade, A1, Q3). Nothing uncommitted was lost.
 - Left of the plan: P1 floor pools, V1 follow-spot flare + festival tower, M1, M2, W1, MEM, M3, Q1, Q2, H1, closing sheets.
 - Dev servers stopped, worktrees removed (also the trunk reference checkout on 5295: recreate it if needed).
+
+## Resumed Dec 25 20:10 UTC (successor). Servers: mine 5195 (dev.pid), trunk f559519 on 5295 (dev_trunk.pid, checkout ./trunk: REMOVE at end)
+- 84974c9 P1 + V1 + Q1 (published). StageLighting: FLOOR_POOL_ALBEDO_GAIN 2 (the reviewer's term, same program 'floor-spots'),
+  FOLLOW_FLARE_DIRECT_HALF_SIZE_M 0.5 (movers keep 1.15), flare numbers named (Q3 rest), tintRim() (Q1),
+  getFollowSpotHangPoint() exported; ArenaBuilder: festival scaffold tower under the lamp (boxes + tubes of trussMat/skirtMat:
+  existing instance batches, 0 new draw calls, 0 new programs, trussMat/skirtMat cast no shadow), far-crowd keep-out round its legs
+  (rand() order unchanged, so the rest of the crowd is identical).
+  shots.cjs parts P (play views, 4 palette steps) and W (wide), trunk 5295 -> mine 5195, 960x600, logs out/p1_trunk.log, out/p1_mine.log:
+  deck band rows 430-600, share of pixels with chroma > 60/255, palette steps 0..3:
+    hall TPS 4.4 44.4 3.8 43.2 -> 17.8 46.4 22.2 43.6; festival TPS 1.1 1.6 1.1 18.1 -> 25.3 12.2 3.3 33.0 (step 2 = green/white/pink heads);
+    club TPS 53.1 44.9 54.1 50.3 -> 57.6 51.5 58.8 55.5; POV hall 13.5 -> 16; festival 8.9 -> 12; club 28.5 -> 34.
+  follow-spot disc (>=200/255, widest row): TPS 36/39/34 px -> 19/19/19 (hall/festival/club), POV 47/58/47 -> 24/32/24; halo (>=120) TPS 56/76/62 -> 29/48/31.
+  wide views mean luma / clipped %: hall front .1924/.11 -> .1983/.11, hall arena .1357/.02 -> .1386/.02, festival front .2339/.08 -> .2398/.08,
+    festival arena .1404/.01 -> .1438/0, club front .1799/.68 -> .1837/.69, club arena .1194/.14 -> .1210/.14. Draw calls identical in all 12 views.
+  LOOKED AT: out/sheet_p1_tps.jpg, out/sheet_p1_pov.jpg (trunk | mine, hall/festival/club): pools coloured, lamp reads as a lamp, tower stands under it.
+- Q2 left on purpose: the import block of StageScene.ts is where the parallel fret track adds imports; a nit is not worth a merge conflict.
+- NEXT: W1 + MEM (minimal tier: 1024 stage map? walking cost), then closing sheets (baseline 5173 | trunk 5295 | mine), tsc, build, publish, stop servers, remove ./trunk.
+- (uncommitted at 21:25, tsc clean) W1 by removing waste instead of letting a map lag: StageScene.boundBandMember (fixed bounding sphere +
+  frustumCulled for drummer/bassist skinned meshes; 2 call lines after scene.add(bassist), method before cullCrowd, 2 constants after
+  THUMB_EXPOSURE: away from the fret track's hunks at 19, 100, 470-484, 967-980), ArenaBuilder: both work-light tripods merged per
+  material (18 -> 3 draws), DrumKitBuilder.mergeStaticMeshesByMaterial: unpacks quantised attributes to floats (the tripod GLB is
+  quantised: first attempt threw in mergeGeometries, second drew the tripods clamped under the deck = they vanished: seen in
+  out/diff_tripod.jpg) and buckets by material + attribute set.
+  census (full tier, TPS, both maps fresh): 231 -> 191 calls, 741k -> 704k tris (out/census_after.log).
+  walkperf.cjs (reviewer's script; its walk ran the lead into the wing at x = -8, fixed in my copy: calibrates the input sign, wraps).
+- MEM: decided NOT to shrink maps blind; shots part M compares stage map 2048 vs 1024 and hero 2048 vs 1024 on the same frame (see fin_mine.log).
+- Chain 2 running in background: fin/mine PWMC, fin/trunk C, perf4_after, mem, fin/base P -> then closing sheets, commit, publish.

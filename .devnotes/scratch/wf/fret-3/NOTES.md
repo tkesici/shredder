@@ -28,8 +28,26 @@ tools are in S/wf/fret-1-review/s2/ (rv3_page.js, rv4_page.js, run*.cjs).
   GuitarWear = {attitude: Quaternion} is the key of a way of wearing (STRAPPED in GuitaristCharacter, BASSIST_WEAR in StageScene).
   PovViewmodel got a throw-away stance of its own (goes with the view model).
 
+## Successor (Dec 25 20:10 UTC, same worktree path, port 5184; user said "continue")
+- Probe (probe_head.cjs): strapped guitar seen from an eye ahead of the face: fret 3 at pitch -55, 73 deg left; picking position at
+  pitch -82 (straight below the chin); sight angle to the fretboard -1..-8 deg (the eye is BEHIND the fretboard plane). So the
+  brief's re-pose is needed. Prototype renders from the real eye point (proto.cjs, proto/a/sheet.jpg, looked at): real body in
+  first person reads as playing a strapped guitar; candidate a4 (face -0.95, rise 0.4, lift 0.12, away 0.12) frames both hands
+  and the crowd but sight angle only 14.5 deg: "away" costs sight angle (fretboard normal faces forward), tilt and lift help.
+- In the working tree (tsc clean, NOT yet run): PovViewmodel.ts deleted; GuitaristCharacter: WATCHED wear + blend (wearShare,
+  0.3 s), setFirstPerson/setGaze/eye (head+neck turned with the gaze, eye = smoothed head joint + gaze-rotated offset measured
+  from the nose tip), PickStroke.ts (pick tip keyframes: approach, sweep over the sounding strings at the audio stagger 18/14 ms,
+  follow-through, return to rest on the bass side; pluck goes to its string), posePickingArm(pickAcross, pickLift) with a wrist
+  turn; StageScene: camera = guitarist.eye, FOV 68 / near 0.03 in POV, pitch -65..+25, entry -40, head turn 25 deg left between
+  -10 and -40; triggerGuitarHit(direction, frets, pluckedString|null); hold.hangGuitar(..., wear, toward, share);
+  hold.prepareFrettingStance(other wear); issue #4: thighFrontZ = slanted capsule instead of a horizontal circle.
+- The gpu-run queue is contended by the orchestrator's gate (waits of 10-15 min per run): batch everything.
+
 ## Decisions
-(none yet)
+- True first person on the real body (the brief's recommended direction): no fallback needed so far.
+- Head stays (shadow keeps its head); it is turned with the gaze and the eye sits 1.5 cm ahead of the nose tip, so the face is
+  always behind the camera plane. Hiding the head by scaling its bone would leave a headless shadow.
+- Eye smoothing only on the animation part of the head joint (root space, jump height taken out): a jump is followed at once.
 
 ## Measurements
 - Tools here (harness = no WebGL, 2 s boot; all through gpu-run.sh): h.cjs, fh_lib.js (M.*; M.stance/M.memory/M.shown follow the
