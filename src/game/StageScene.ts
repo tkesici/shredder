@@ -397,6 +397,8 @@ export class StageScene {
     const micBall = new THREE.Mesh(new THREE.SphereGeometry(0.034, 14, 14), meshGrilleMat);
     micBall.position.set(0, 1.53, 0.25);
     group.add(pole, clutch, boom, micHandle, micBall);
+    // Nothing on the deck stands closer to the lead, and a stand without a shadow floats
+    for (const part of group.children) part.castShadow = true;
     this.scene.add(group);
   }
 
