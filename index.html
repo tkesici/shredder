@@ -154,7 +154,7 @@
 
   <!-- DESIGN 3: FULL-BLEED ARENA DIORAMA LAUNCH OVERLAY (Revealed once 100% Loaded) -->
   <div id="launchScreen" class="hidden fixed inset-0 z-50 bg-transparent overflow-hidden pointer-events-none">
-    <!-- Subtle Top Scrim Only (Bottom stays crystal-clear for scissored 3D guitar strip) -->
+    <!-- Subtle Top Scrim Only (Bottom stays crystal-clear for the guitar strip) -->
     <div class="pointer-events-none fixed inset-x-0 top-0 h-28 bg-gradient-to-b from-black/70 via-black/25 to-transparent"></div>
 
     <!-- Floating Minimal UI Overlay -->
@@ -165,8 +165,8 @@
         <div class="pointer-events-auto flex items-center gap-3.5">
           <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-white text-shadow-clean">Shredder</h1>
           <div class="rounded-full bg-zinc-950/75 backdrop-blur-md border border-white/15 px-3 py-1 flex items-center gap-2 text-[11px] text-zinc-200">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-            <span>Stage Ready · 100%</span>
+            <span id="stageReadyDot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+            <span id="stageReadyText">Setting the stage...</span>
           </div>
           <div class="hidden md:flex items-center rounded-full bg-zinc-950/75 backdrop-blur-md border border-white/15 p-0.5">
             <button type="button" id="btnPreviewLook" class="preview-tab active">On Stage</button>
@@ -182,38 +182,38 @@
         </div>
       </div>
 
-      <!-- BOTTOM FLOATING DOCK: 7 Scissored 3D Guitar Cards + Character Customization (Left) & Enter Stage Pill (Right) -->
+      <!-- BOTTOM FLOATING DOCK: 7 Guitar Cards + Character Customization (Left) & Enter Stage Pill (Right) -->
       <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 w-full">
         <div class="pointer-events-auto flex flex-col gap-2.5 max-w-full lg:max-w-[78%]">
 
-          <!-- Real-Time Spinning 3D Guitar Selector Strip (Rendered via zero-copy WebGL scissor on #stage-canvas) -->
+          <!-- Guitar Selector Strip (pictures rendered by the game itself: open the dev server with ?thumbs to renew them) -->
           <div id="guitarChoiceRow" role="group" aria-label="Guitar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl bg-black/20 border border-white/15 p-1.5">
             <button type="button" data-guitar="strat" class="guitar-thumb active" title="Stratocaster Red · Clean">
-              <div data-guitar-thumb="strat" class="guitar-thumb-canvas"></div>
+              <img data-guitar-thumb="strat" class="guitar-thumb-canvas" src="./thumbs/strat.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
               <span class="truncate text-shadow-clean">Strat Red</span>
             </button>
             <button type="button" data-guitar="sunburst" class="guitar-thumb" title="Les Paul Standard · Crunch">
-              <div data-guitar-thumb="sunburst" class="guitar-thumb-canvas"></div>
+              <img data-guitar-thumb="sunburst" class="guitar-thumb-canvas" src="./thumbs/sunburst.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
               <span class="truncate text-shadow-clean">Les Paul</span>
             </button>
             <button type="button" data-guitar="ibanez" class="guitar-thumb" title="Ibanez RG · Metal">
-              <div data-guitar-thumb="ibanez" class="guitar-thumb-canvas"></div>
+              <img data-guitar-thumb="ibanez" class="guitar-thumb-canvas" src="./thumbs/ibanez.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
               <span class="truncate text-shadow-clean">Ibanez RG</span>
             </button>
             <button type="button" data-guitar="acoustic" class="guitar-thumb" title="Acoustic Folk · Acoustic">
-              <div data-guitar-thumb="acoustic" class="guitar-thumb-canvas"></div>
+              <img data-guitar-thumb="acoustic" class="guitar-thumb-canvas" src="./thumbs/acoustic.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
               <span class="truncate text-shadow-clean">Acoustic</span>
             </button>
             <button type="button" data-guitar="12string" class="guitar-thumb" title="12-String Acoustic">
-              <div data-guitar-thumb="12string" class="guitar-thumb-canvas"></div>
+              <img data-guitar-thumb="12string" class="guitar-thumb-canvas" src="./thumbs/12string.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
               <span class="truncate text-shadow-clean">12-String</span>
             </button>
             <button type="button" data-guitar="classical" class="guitar-thumb" title="Classical Nylon">
-              <div data-guitar-thumb="classical" class="guitar-thumb-canvas"></div>
+              <img data-guitar-thumb="classical" class="guitar-thumb-canvas" src="./thumbs/classical.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
               <span class="truncate text-shadow-clean">Classical</span>
             </button>
             <button type="button" data-guitar="bass" class="guitar-thumb" title="Jazz Bass · Clean">
-              <div data-guitar-thumb="bass" class="guitar-thumb-canvas"></div>
+              <img data-guitar-thumb="bass" class="guitar-thumb-canvas" src="./thumbs/bass.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
               <span class="truncate text-shadow-clean">Jazz Bass</span>
             </button>
           </div>

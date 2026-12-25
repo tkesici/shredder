@@ -2,14 +2,14 @@ import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { PresetKey } from '../audio/AmpPresets';
 import { ConcertRenderer } from '../engine/ConcertRenderer';
+import { BoxViewTest } from '../engine/ViewCulling';
+import { yieldToMain } from '../engine/yieldToMain';
 import { alignBoneBasisYZ, solveTwoBoneArmIK } from '../engine/HumanIK';
 import { BASS_NOTE_COUNT, bassNoteFingering } from '../theory/fingering';
 import type { FretShape } from '../theory/tunings';
 import { buildConcertArena, type ArenaBuildResult } from './ArenaBuilder';
 import {
-  GUITAR_CATALOG,
   type GuitarGeometrySpec,
-  type GuitarId,
   type LoadedCharacterAsset,
   type NormalizedGuitarAsset,
   type SecondaryStageAssets,
@@ -23,8 +23,10 @@ import { StandingGuitarHold, type GuitarHoldState } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
 import { createGuitarPickMesh, PovViewmodel } from './PovViewmodel';
+import { joinPropMaterialClasses } from './MaterialClasses';
 import { RealisticCrowd } from './RealisticCrowd';
 import { STAGE_MARKS, StageLightRig } from './StageLighting';
+import { bootReport } from '../ui/bootReport';
 import { mergeStaticMeshesByMaterial } from './DrumKitBuilder';
 
 export type CameraMode = 0 | 1 | 2 | 3;
@@ -66,26 +68,25 @@ interface DrummerBoneCache {
   thumbR: THREE.Object3D | undefined;
 }
 
-interface ThumbSlot {
-  id: GuitarId;
-  el: HTMLElement;
-  pivot: THREE.Group;
-  phase: number;
-  /** Cached canvas-space viewport of the card (CSS px, origin bottom-left); `onScreen` is false when clipped away. */
-  viewport: THREE.Vector4;
-  aspect: number;
-  onScreen: boolean;
-}
-
 interface CachedVenue {
   root: THREE.Group;
   arena: ArenaBuildResult;
 }
 
-/** The thumbnail cards are re-measured at least this often, to follow layout changes no event reports. */
-const THUMB_REMEASURE_INTERVAL_S = 0.5;
-/** Tone-curve exposure of the dock's guitar thumbnails; they keep it whatever venue is on show behind them. */
-const THUMB_EXPOSURE = 0.92;
+/**
+ * While assets are prepared behind the launch screen, a device that needs longer than this for a
+ * frame of it (milliseconds) draws only some of its frames: the picture is a slide show there
+ * anyway, and what a frame costs is what the preparation waits for.
+ */
+const PACED_FRAME_COST_MS = 100;
+/** Such a device then starts a frame once per this many frame costs, leaving the rest to the preparation. */
+const PACED_FRAME_SPACING = 4;
+/**
+ * Padding of the audience's bounds (metres, sideways and upwards) for how far a fan leaves the
+ * baked pose: a lean and a turn of the raised arms sideways, a jump upwards. It is kept tight
+ * because the front camera hangs just above the first row, looking away from it.
+ */
+const CROWD_BOUNDS_PADDING_M = new THREE.Vector3(0.4, 0.3, 0.4);
 /**
  * Sphere a band member never leaves while playing on their mark: its centre above the member's
  * origin and its radius (metres), with room for a raised arm, a drum stick and a step to the side.
@@ -115,7 +116,7 @@ export interface StageSceneCallbacks {
 
 /**
  * Orchestrates the grounded photorealistic 3D Concert Stage on a single WebGLRenderer:
- * - Serves both the pre-show Full-Bleed Arena Diorama (orbit + scissored 3D guitar dock cards)
+ * - Serves both the pre-show Full-Bleed Arena Diorama (an orbit round the lead)
  *   and live 60+ FPS gameplay with zero context switches or deferred loading hitches.
  */
 export class StageScene {
@@ -148,12 +149,6 @@ export class StageScene {
   private previewGuitarSpin = 0;
   private readonly previewCloseUpSlot = new THREE.Group();
 
-  private readonly thumbScene = new THREE.Scene();
-  private readonly thumbCamera = new THREE.PerspectiveCamera(29, 216 / 104, 0.05, 10);
-  private readonly thumbPivots = new Map<GuitarId, THREE.Group>();
-  private thumbSlots: ThumbSlot[] = [];
-  private thumbLayoutAgeS = Number.POSITIVE_INFINITY;
-
   private readonly venueCache = new Map<VenueId, CachedVenue>();
   private activeVenueId: VenueId;
   /** Aborted on dispose to drop this scene's own DOM listeners. */
@@ -161,8 +156,21 @@ export class StageScene {
 
   /** World-space box around the whole audience, padded for their sway; used to skip it when off-screen. */
   private readonly crowdBounds = new THREE.Box3();
-  private readonly viewFrustum = new THREE.Frustum();
-  private readonly viewProjection = new THREE.Matrix4();
+  private readonly crowdViewTest = new BoxViewTest();
+  /** The audience is baked and its GPU state resident. */
+  private crowdReady = false;
+  /** The audience has been let into the picture; see {@link cullCrowd}. */
+  private crowdShown = false;
+
+  /** Assets are being prepared behind the launch screen; see {@link PACED_FRAME_COST_MS}. */
+  private backgroundWork = false;
+  private lastDrawnFrameMs = 0;
+  /**
+   * What the last drawn frame cost: the time until the browser was ready for the next one. Zeroed
+   * by whatever changes the picture, so that the change is drawn at once even while frames are paced.
+   */
+  private drawnFrameCostMs = 0;
+  private measuringFrameCost = false;
 
   private cameraMode: CameraMode = 0;
   private zoomOffset = 0;
@@ -194,7 +202,6 @@ export class StageScene {
   private drummerModel: THREE.Group | null = null;
   private drummerBones: DrummerBoneCache | null = null;
   private drumTargets: DrumKitTargets | null = null;
-  private secondaryAttached = false;
   private readonly bandRiserGroup = new THREE.Group();
 
   private wasNearCrowd = false;
@@ -285,77 +292,12 @@ export class StageScene {
     this.crowd = new RealisticCrowd();
     this.scene.add(this.crowd.root);
 
-    this.attachSecondaryAssets(assets.secondary);
-    this.initThumbScene();
+    this.crowd.root.visible = false;
+
+    this.attachBand(assets.secondary);
+    joinPropMaterialClasses(this.scene);
     this.bindPointerAndResize();
     this.applyCameraModeVisibility();
-  }
-
-  private initThumbScene(): void {
-    this.thumbCamera.position.set(0, 0.015, 1.06);
-    this.thumbCamera.lookAt(0, 0, 0);
-
-    this.thumbScene.environment = this.engine.getEnvironmentMap(this.assets.envTexture);
-    this.thumbScene.environmentIntensity = 0.85;
-
-    const amb = new THREE.HemisphereLight(0xfff6eb, 0x383d4d, 1.75);
-    const keyFront = new THREE.DirectionalLight(0xfff4e2, 2.5);
-    keyFront.position.set(1.2, 2.0, 2.8);
-    const keyBack = new THREE.DirectionalLight(0xffe0c4, 2.2);
-    keyBack.position.set(-1.4, 1.6, -2.6);
-    const rim = new THREE.DirectionalLight(0x9ec5ff, 1.65);
-    rim.position.set(-2.4, 1.2, 1.4);
-    const bot = new THREE.DirectionalLight(0xffbe7b, 1.05);
-    bot.position.set(0.6, -1.6, 1.4);
-    this.thumbScene.add(amb, keyFront, keyBack, rim, bot);
-
-    for (const item of GUITAR_CATALOG) {
-      const g = this.assets.getGuitarSync(item.id);
-      const pivot = new THREE.Group();
-      pivot.rotation.order = 'YXZ';
-      pivot.rotation.x = -0.45;
-      pivot.rotation.z = 0.22;
-      pivot.visible = false;
-
-      const clone = g.root.clone();
-      clone.scale.setScalar(item.id === 'bass' ? 0.92 : 1.0);
-      clone.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (m.isMesh) {
-          m.castShadow = false;
-          m.receiveShadow = false;
-        }
-      });
-      pivot.add(clone);
-      this.thumbScene.add(pivot);
-      this.thumbPivots.set(item.id, pivot);
-    }
-  }
-
-  public bindThumbElements(elements: HTMLElement[]): void {
-    this.thumbSlots = [];
-    elements.forEach((el, idx) => {
-      const id = el.dataset.guitarThumb as GuitarId | undefined;
-      if (!id) return;
-      const pivot = this.thumbPivots.get(id);
-      if (!pivot) return;
-      this.thumbSlots.push({
-        id,
-        el,
-        pivot,
-        phase: 0.28 + idx * 0.16,
-        viewport: new THREE.Vector4(),
-        aspect: 1,
-        onScreen: false,
-      });
-    });
-    this.thumbLayoutAgeS = Number.POSITIVE_INFINITY;
-    // Scrolling the guitar strip moves the cards without resizing anything
-    document.addEventListener('scroll', this.invalidateThumbLayout, {
-      capture: true,
-      passive: true,
-      signal: this.lifetime.signal,
-    });
   }
 
   private setupLights(): void {
@@ -412,9 +354,7 @@ export class StageScene {
     this.scene.add(stand);
   }
 
-  public attachSecondaryAssets(secondary: SecondaryStageAssets): void {
-    if (this.secondaryAttached) return;
-    this.secondaryAttached = true;
+  private attachBand(secondary: SecondaryStageAssets): void {
 
     const drummer = SkeletonUtils.clone(secondary.drummerTemplate) as THREE.Group;
     drummer.position.set(0, 0.0, -0.58);
@@ -503,45 +443,51 @@ export class StageScene {
     this.scene.add(bassist);
     this.boundBandMember(drummer);
     this.boundBandMember(bassist);
-
-    this.crowd.populate(secondary);
   }
 
   /**
-   * Prepares the GPU for everything the stage can show, without ever blocking the main thread:
-   * shader programs are created up front and linked by the driver in parallel while textures are
-   * uploaded in slices, then every object (including the hidden POV rig, close-up guitar and dock
-   * thumbnails) is drawn once off-view so the first real frame of any mode has nothing left to set up.
+   * Bakes the audience from its character templates and readies it on the GPU, in slices, while
+   * the scene may be on show. The fans stay out of the picture until {@link cullCrowd} lets them in.
+   */
+  public async attachCrowd(templates: readonly THREE.Group[]): Promise<void> {
+    if (this.crowdReady) return;
+    await this.crowd.populate(templates, yieldToMain);
+    this.crowd.root.updateWorldMatrix(true, true);
+    this.crowdBounds.setFromObject(this.crowd.root).expandByVector(CROWD_BOUNDS_PADDING_M);
+    await this.prewarmAsset(this.crowd.root);
+    this.crowdReady = true;
+  }
+
+  /**
+   * Prepares the GPU for everything the stage shows at first, without ever blocking the main
+   * thread: shader programs are created up front and linked by the driver in parallel while
+   * textures are uploaded in slices, then every object (including the hidden POV rig and close-up
+   * guitar) is drawn once off-view so the first real frame of any mode has nothing left to set up.
    * `onProgress` receives a 0..1 fraction that only ever increases.
    */
   public async warmupFullPipeline(onProgress: (fraction: number) => void = () => {}): Promise<void> {
     this.update(0.016);
 
     const engine = this.engine;
-    await engine.createPrograms([this.scene], this.camera, this.scene, (done, total) =>
-      onProgress(0.3 * (done / total))
-    );
-    await engine.createPrograms([this.thumbScene], this.thumbCamera, this.thumbScene, (done, total) =>
-      onProgress(0.3 + 0.1 * (done / total))
-    );
-    await engine.uploadTextures([this.scene, this.thumbScene], (done, total) =>
-      onProgress(0.4 + 0.15 * (done / total))
-    );
+    await engine.createPrograms([this.scene], this.camera, this.scene, (done, total) => onProgress(0.4 * (done / total)));
+    bootReport.mark('programs-created');
+    await engine.uploadTextures([this.scene], (done, total) => onProgress(0.4 + 0.15 * (done / total)));
     await engine.whenProgramsLinked((linked, total) => onProgress(0.55 + 0.15 * (linked / total)));
-    await engine.warmDraw(this.scene, this.camera, (done, total) => onProgress(0.7 + 0.25 * (done / total)));
-    await engine.warmDraw(this.thumbScene, this.thumbCamera, (done, total) =>
-      onProgress(0.95 + 0.05 * (done / total))
-    );
+    bootReport.mark('programs-linked');
+    await engine.warmDraw(this.scene, this.camera, (done, total) => onProgress(0.7 + 0.3 * (done / total)));
+    bootReport.mark('first-screen-warm');
   }
 
   /**
-   * Readies a character or guitar template that is not on stage (programs linked, textures
-   * uploaded), so that switching to it later does not compile or upload anything on the spot.
+   * Readies something that arrives after the first screen (a guitar or character template, a venue
+   * built off-stage, the audience): programs linked, textures uploaded and everything drawn once
+   * off-view, so that switching to it later compiles and uploads nothing on the spot.
    */
-  public async prewarmAsset(template: THREE.Object3D): Promise<void> {
-    await this.engine.createPrograms([template], this.camera, this.scene);
-    await this.engine.uploadTextures([template]);
+  public async prewarmAsset(root: THREE.Object3D): Promise<void> {
+    await this.engine.createPrograms([root], this.camera, this.scene);
+    await this.engine.uploadTextures([root]);
     await this.engine.whenProgramsLinked();
+    await this.engine.warmDrawLate([root], this.scene, this.camera);
   }
 
   /** Builds a venue off-stage and readies its reflections, programs and textures for an instant switch. */
@@ -549,6 +495,14 @@ export class StageScene {
     const venue = this.getOrBuildVenue(venueId);
     this.engine.getEnvironmentMap(envTexture);
     if (venueId !== this.activeVenueId) await this.prewarmAsset(venue.root);
+  }
+
+  /**
+   * Tells the stage that assets are being prepared in the background. A slow device then spends
+   * most of its time on that instead of on frames of the launch screen.
+   */
+  public setBackgroundWork(busy: boolean): void {
+    this.backgroundWork = busy;
   }
 
   private setCloseUpGuitarMesh(guitar: NormalizedGuitarAsset): void {
@@ -560,6 +514,7 @@ export class StageScene {
 
   public setPreviewMode(mode: PreviewMode): void {
     this.previewMode = mode;
+    this.drawnFrameCostMs = 0;
     const targetFov = mode === 'off' ? 60 : 45;
     if (this.camera.fov !== targetFov) {
       this.camera.fov = targetFov;
@@ -573,18 +528,21 @@ export class StageScene {
   }
 
   public setGuitar(guitar: NormalizedGuitarAsset): void {
+    this.drawnFrameCostMs = 0;
     this.povViewmodel.setGuitar(guitar);
     this.guitarist.setGuitar(guitar);
     this.setCloseUpGuitarMesh(guitar);
   }
 
   public setCharacter(charAsset: LoadedCharacterAsset, appearance: CharacterAppearance): void {
+    this.drawnFrameCostMs = 0;
     this.guitarist.setCharacter(charAsset, appearance);
     this.povViewmodel.setCharacter(charAsset, appearance);
     this.applyCameraModeVisibility();
   }
 
   public setAppearance(appearance: CharacterAppearance): void {
+    this.drawnFrameCostMs = 0;
     this.guitarist.setAppearance(appearance);
     this.povViewmodel.setAppearance(appearance);
   }
@@ -605,6 +563,7 @@ export class StageScene {
     if (!venue) {
       const root = new THREE.Group();
       venue = { root, arena: buildConcertArena(root, STAGE_Y, this.assets, venueId, this.lightRig) };
+      joinPropMaterialClasses(root);
       this.venueCache.set(venueId, venue);
     }
     return venue;
@@ -612,6 +571,7 @@ export class StageScene {
 
   public setVenue(venueId: VenueId, envTexture: THREE.Texture): void {
     const venue = this.getOrBuildVenue(venueId);
+    this.drawnFrameCostMs = 0;
     this.activeVenueId = venueId;
     this.venueRoot.clear();
     this.venueRoot.add(venue.root);
@@ -624,7 +584,6 @@ export class StageScene {
     fog.density = venue.arena.fogDensity;
     this.engine.setEnvironmentTexture(envTexture, venue.arena.environmentIntensity);
     this.engine.setFilmLook(venue.arena.film);
-    this.thumbScene.environment = this.engine.getEnvironmentMap(envTexture);
   }
 
   private bindPointerAndResize(): void {
@@ -711,7 +670,6 @@ export class StageScene {
         this.camera.aspect = w / h;
         this.camera.updateProjectionMatrix();
         this.engine.resize(w, h);
-        this.invalidateThumbLayout();
       },
       listenerOptions
     );
@@ -793,73 +751,37 @@ export class StageScene {
     return true;
   }
 
-  private readonly invalidateThumbLayout = (): void => {
-    this.thumbLayoutAgeS = Number.POSITIVE_INFINITY;
-  };
-
-  /** Reads the dock cards' positions once, so the per-frame overlay never forces a layout. */
-  private measureThumbSlots(canvasW: number, canvasH: number): void {
-    this.thumbLayoutAgeS = 0;
-    for (const slot of this.thumbSlots) {
-      const rect = slot.el.getBoundingClientRect();
-      const x = Math.max(0, rect.left);
-      const y = Math.max(0, canvasH - rect.bottom);
-      const w = Math.min(rect.right, canvasW) - x;
-      const h = Math.min(canvasH - rect.top, canvasH) - y;
-      slot.onScreen = rect.width >= 6 && rect.height >= 6 && w >= 4 && h >= 4;
-      if (!slot.onScreen) continue;
-      // The viewport keeps the card's full size even when the card is partly scrolled out of the
-      // canvas, so the guitar slides out of view instead of being squeezed; the canvas edge clips it.
-      slot.viewport.set(rect.left, canvasH - rect.bottom, rect.width, rect.height);
-      slot.aspect = rect.width / rect.height;
-    }
-  }
-
-  /** Draws the spinning guitar of every visible dock card into the stage canvas, over the finished frame. */
-  private renderThumbOverlay(dt: number): void {
-    if (this.previewMode === 'off' || this.thumbSlots.length === 0) return;
-
-    const dom = this.engine.getDomElement();
-    const fullW = dom.clientWidth;
-    const fullH = dom.clientHeight;
-    if (fullW < 10 || fullH < 10) return;
-
-    this.thumbLayoutAgeS += dt;
-    if (this.thumbLayoutAgeS > THUMB_REMEASURE_INTERVAL_S) this.measureThumbSlots(fullW, fullH);
-
-    const t = this.elapsed * 0.85;
-    for (let i = 0; i < this.thumbSlots.length; i++) {
-      const slot = this.thumbSlots[i];
-      if (!slot.onScreen) continue;
-
-      if (this.thumbCamera.aspect !== slot.aspect) {
-        this.thumbCamera.aspect = slot.aspect;
-        this.thumbCamera.updateProjectionMatrix();
-      }
-
-      slot.pivot.visible = true;
-      slot.pivot.rotation.y = t + slot.phase;
-      slot.pivot.rotation.x = -0.45 + Math.sin(t * 1.4 + slot.phase) * 0.12;
-      this.engine.renderInset(this.thumbScene, this.thumbCamera, slot.viewport, THUMB_EXPOSURE);
-      slot.pivot.visible = false;
-    }
-  }
-
   private readonly renderFrame = (now: number): void => {
     this.animFrameId = requestAnimationFrame(this.renderFrame);
+    if (this.leavesFrameToPreparation(now)) return;
     const dt = Math.min(0.05, Math.max(0, now - this.lastTimeMs) / 1000);
     this.lastTimeMs = now;
     this.update(dt);
     this.cullCrowd();
     this.engine.render(this.camera, now);
-    this.renderThumbOverlay(dt);
   };
 
   /**
-   * The audience is a third of the scene's triangles, drawn as instanced batches that cannot be
-   * culled individually (their instances move), so the whole crowd is skipped whenever its bounds
-   * fall outside the view, e.g. on the launch screen and the front camera, which face the stage.
+   * Whether this animation frame should go undrawn so that background preparation gets the time.
+   * Only on the launch screen, only while something is being prepared, never while the player
+   * drags the view, and only on a device whose last frame cost more than {@link PACED_FRAME_COST_MS}.
    */
+  private leavesFrameToPreparation(now: number): boolean {
+    if (this.measuringFrameCost) {
+      this.measuringFrameCost = false;
+      this.drawnFrameCostMs = now - this.lastDrawnFrameMs;
+    }
+    const pacing = this.backgroundWork && this.previewMode !== 'off' && !this.isDraggingCam;
+    if (pacing && this.drawnFrameCostMs > PACED_FRAME_COST_MS) {
+      if (now - this.lastDrawnFrameMs < this.drawnFrameCostMs * PACED_FRAME_SPACING) return true;
+      // The frames left out are not slow frames: the governor must not answer them by lowering quality
+      this.engine.resetFrameTiming();
+    }
+    this.lastDrawnFrameMs = now;
+    this.measuringFrameCost = true;
+    return false;
+  }
+
   /**
    * Lets the renderer skip a band member who is out of view. Skinned meshes are exempt from
    * culling when loaded, because a bound that follows the skeleton costs a pass over every vertex.
@@ -881,11 +803,22 @@ export class StageScene {
     });
   }
 
+  /**
+   * The audience is a third of the scene's triangles, drawn as instanced batches that cannot be
+   * culled individually (their instances move), so the whole crowd is skipped whenever its bounds
+   * fall outside the view, e.g. on the launch screen and the front camera, which face the stage.
+   */
   private cullCrowd(): void {
+    if (!this.crowdReady) return;
     this.camera.updateWorldMatrix(true, false);
-    this.viewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
-    this.viewFrustum.setFromProjectionMatrix(this.viewProjection);
-    this.crowd.root.visible = this.viewFrustum.intersectsBox(this.crowdBounds);
+    const inView = this.crowdViewTest.isInView(this.camera, this.crowdBounds);
+    if (!this.crowdShown) {
+      // The audience may arrive after the launch screen is up. It must not pop into a picture the
+      // player is looking at, so it joins while the view is turned away or with the cut to the stage.
+      if (inView && this.previewMode !== 'off') return;
+      this.crowdShown = true;
+    }
+    this.crowd.root.visible = inView;
   }
 
   /** A hidden tab gets no animation frames anyway; stopping cleanly keeps the gap out of the frame timing. */
@@ -903,8 +836,6 @@ export class StageScene {
     this.running = true;
     this.lastTimeMs = performance.now();
     this.engine.resetFrameTiming();
-    this.crowd.root.updateWorldMatrix(true, true);
-    this.crowdBounds.setFromObject(this.crowd.root).expandByScalar(0.75);
     document.addEventListener('visibilitychange', this.handleVisibilityChange, { signal: this.lifetime.signal });
     this.animFrameId = requestAnimationFrame(this.renderFrame);
   }
@@ -920,7 +851,7 @@ export class StageScene {
     this.venueCache.clear();
 
     this.lightRig.dispose();
-    for (const root of [this.scene, this.thumbScene, this.lightRig.haze]) {
+    for (const root of [this.scene, this.lightRig.haze]) {
       root.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;

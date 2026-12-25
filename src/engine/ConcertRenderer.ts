@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FrameGovernor } from './FrameGovernor';
 import { PostEffects, type FilmLook, type PostEffectSwitches } from './PostEffects';
+import { yieldToMain } from './yieldToMain';
 
 /** Longest stretch of incremental GPU preparation work before the thread is handed back. */
 const SLICE_BUDGET_MS = 7;
@@ -18,6 +19,13 @@ const SCENE_SAMPLES = 4;
 const HAZE_SCALE = 0.5;
 /** Side of the stand-in buffers that warm-up draws go to: the real formats, next to no pixels. */
 const WARM_TARGET_SIZE = 4;
+/** Most objects a warm-up batch draws at once. */
+const WARM_BATCH_LIMIT = 32;
+/**
+ * Layer on which late arrivals are drawn for the first time. The camera that does it sees this
+ * layer alone, so nothing has to be hidden in a scene that is on show in between batches.
+ */
+const LATE_WARM_LAYER = 31;
 
 const SHADOW_PASS_SIDE: Record<THREE.Side, THREE.Side> = {
   [THREE.FrontSide]: THREE.BackSide,
@@ -111,15 +119,6 @@ function isRenderable(obj: THREE.Object3D): obj is Renderable {
   return o.isMesh === true || o.isPoints === true || o.isLine === true || o.isSprite === true;
 }
 
-/**
- * Hands the thread back to the browser between slices of preparation work. A zero timeout lets a
- * due frame, input and timers run without waiting for the next vsync, and still fires in a
- * background tab, where animation frames are suspended.
- */
-function yieldToMain(delayMs = 0): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, delayMs));
-}
-
 function forEachMaterial(obj: THREE.Object3D, visit: (material: THREE.Material) => void): void {
   if (!isRenderable(obj) || !obj.material) return;
   if (Array.isArray(obj.material)) {
@@ -180,6 +179,13 @@ export class ConcertRenderer {
   private readonly parallelCompile: boolean;
   /** The pass that lays insets over the canvas serves the boot screen, so its program is created with the first batch of any kind. */
   private insetProgramCreated = false;
+  /**
+   * What has been drawn at least once, by program and kind of mesh (see {@link firstUses}). Many
+   * drivers finish a program only when it first draws, so warm-up batches are cut to hold one
+   * first use each: the stall is then one program long at worst.
+   */
+  private readonly drawnOnce = new Set<string>();
+  private readonly lateWarmCamera = new THREE.PerspectiveCamera();
 
   private readonly sceneTarget: THREE.WebGLRenderTarget;
   private readonly hazeTarget: THREE.WebGLRenderTarget;
@@ -449,23 +455,28 @@ export class ConcertRenderer {
    */
   private getShadowStandInMaterial(source: THREE.Material): THREE.MeshDepthMaterial {
     const textured = source as THREE.MeshStandardMaterial;
-    const side = source.shadowSide ?? SHADOW_PASS_SIDE[source.side];
-    const mapChannel = textured.map ? textured.map.channel : -1;
-    const alphaMapChannel = textured.alphaMap ? textured.alphaMap.channel : -1;
-    const alphaTested = source.alphaTest > 0;
-    const key = `${side}:${mapChannel}:${alphaMapChannel}:${alphaTested}`;
+    const key = this.shadowStandInKey(source);
     let depth = this.shadowStandIns.get(key);
     if (!depth) {
       depth = new THREE.MeshDepthMaterial({
         depthPacking: THREE.RGBADepthPacking,
-        side,
-        map: this.getStandInTexture(mapChannel),
-        alphaMap: this.getStandInTexture(alphaMapChannel),
+        side: source.shadowSide ?? SHADOW_PASS_SIDE[source.side],
+        map: this.getStandInTexture(textured.map ? textured.map.channel : -1),
+        alphaMap: this.getStandInTexture(textured.alphaMap ? textured.alphaMap.channel : -1),
         alphaTest: source.alphaTest,
       });
       this.shadowStandIns.set(key, depth);
     }
     return depth;
+  }
+
+  /** The caster properties that select a depth program, as one string. */
+  private shadowStandInKey(source: THREE.Material): string {
+    const textured = source as THREE.MeshStandardMaterial;
+    const side = source.shadowSide ?? SHADOW_PASS_SIDE[source.side];
+    const mapChannel = textured.map ? textured.map.channel : -1;
+    const alphaMapChannel = textured.alphaMap ? textured.alphaMap.channel : -1;
+    return `${side}:${mapChannel}:${alphaMapChannel}:${source.alphaTest > 0}`;
   }
 
   /** A program only records that a texture slot is taken and which UV set addresses it, so stand-ins carry empty textures. */
@@ -614,7 +625,7 @@ export class ConcertRenderer {
       let done = 0;
       while (done < savedDrawState.length) {
         const start = performance.now();
-        const end = Math.min(savedDrawState.length, done + batchSize);
+        const end = this.endOfWarmBatch(savedDrawState, done, batchSize);
         for (let i = done; i < end; i++) savedDrawState[i].obj.layers.mask = savedDrawState[i].layerMask;
         drawBatch();
         for (let i = done; i < end; i++) savedDrawState[i].obj.layers.mask = 0;
@@ -622,7 +633,7 @@ export class ConcertRenderer {
 
         const took = performance.now() - start;
         // Grow gently: a batch of objects that each need first-use driver work must not land in one slice
-        if (took < sliceBudget * 0.5) batchSize = Math.min(32, batchSize + 1);
+        if (took < sliceBudget * 0.5) batchSize = Math.min(WARM_BATCH_LIMIT, batchSize + 1);
         else if (took > sliceBudget) batchSize = Math.max(1, batchSize >> 1);
         onProgress?.(done, savedDrawState.length);
         await yieldToMain();
@@ -663,6 +674,131 @@ export class ConcertRenderer {
     } else {
       this.drawInset(scene, camera, this.insetRect.set(0, 0, 1, 1), 1, this.insetWarmTarget);
     }
+  }
+
+  /**
+   * Draws roots that arrive after their scene was warmed (a guitar, a character, a venue, the
+   * crowd) once into a few off-screen pixels, so that showing them later costs no first-use work.
+   * A root may hang in the scene, hidden or not, or be a template outside it.
+   *
+   * The scene may be on show while this runs, so nothing in it is touched across a yield: each
+   * batch attaches, reveals, draws and restores within one task, and a camera that sees only
+   * {@link LATE_WARM_LAYER} keeps everything else out of the batch. Lights join that layer for the
+   * draw, because a light the camera cannot see would not be counted and lit programs are built
+   * per light count.
+   */
+  public async warmDrawLate(roots: readonly THREE.Object3D[], scene: THREE.Scene, camera: THREE.Camera): Promise<void> {
+    const pending: Array<{ obj: Renderable }> = [];
+    for (const root of roots) {
+      root.traverse((obj) => {
+        if (isRenderable(obj)) pending.push({ obj });
+      });
+    }
+    if (pending.length === 0) return;
+
+    const lights: THREE.Light[] = [];
+    scene.traverse((obj) => {
+      if ((obj as THREE.Light).isLight) lights.push(obj as THREE.Light);
+    });
+
+    const warmCamera = this.lateWarmCamera;
+    const renderer = this.renderer;
+    const hidden: THREE.Object3D[] = [];
+    const unculled: Renderable[] = [];
+    const drawBatch = (from: number, to: number): void => {
+      warmCamera.copy(camera as THREE.PerspectiveCamera, false);
+      warmCamera.layers.set(LATE_WARM_LAYER);
+      const attached = roots.filter((root) => root.parent === null);
+      for (const root of attached) scene.add(root);
+      for (const light of lights) {
+        light.layers.enable(LATE_WARM_LAYER);
+        // The shadow pass has to meet the batch, and the frame that follows has to draw its maps afresh
+        if (light.castShadow && light.shadow) light.shadow.needsUpdate = true;
+      }
+      for (let i = from; i < to; i++) {
+        const obj = pending[i].obj;
+        obj.layers.enable(LATE_WARM_LAYER);
+        if (obj.frustumCulled) {
+          obj.frustumCulled = false;
+          unculled.push(obj);
+        }
+        for (let node: THREE.Object3D | null = obj; node !== null && node !== scene; node = node.parent) {
+          if (node.visible) continue;
+          node.visible = true;
+          hidden.push(node);
+        }
+      }
+
+      renderer.setRenderTarget(this.sceneWarmTarget);
+      renderer.render(scene, warmCamera);
+      renderer.setRenderTarget(null);
+
+      for (let i = from; i < to; i++) pending[i].obj.layers.disable(LATE_WARM_LAYER);
+      for (const node of hidden) node.visible = false;
+      for (const obj of unculled) obj.frustumCulled = true;
+      hidden.length = 0;
+      unculled.length = 0;
+      for (const light of lights) {
+        light.layers.disable(LATE_WARM_LAYER);
+        if (light.castShadow && light.shadow) light.shadow.needsUpdate = true;
+      }
+      for (const root of attached) scene.remove(root);
+    };
+
+    let batchSize = 1;
+    let done = 0;
+    while (done < pending.length) {
+      const start = performance.now();
+      const end = this.endOfWarmBatch(pending, done, batchSize);
+      drawBatch(done, end);
+      done = end;
+      const took = performance.now() - start;
+      if (took < SLICE_BUDGET_MS * 0.5) batchSize = Math.min(WARM_BATCH_LIMIT, batchSize + 1);
+      else if (took > SLICE_BUDGET_MS) batchSize = Math.max(1, batchSize >> 1);
+      await yieldToMain();
+    }
+  }
+
+  /**
+   * Where a warm-up batch that starts at `from` ends: after `limit` objects, or just before the
+   * object that would bring a second first use into it.
+   */
+  private endOfWarmBatch(objects: ReadonlyArray<{ obj: Renderable }>, from: number, limit: number): number {
+    let end = from;
+    let batchHasFirstUse = false;
+    const last = Math.min(objects.length, from + limit);
+    while (end < last) {
+      const uses = this.firstUses(objects[end].obj);
+      if (uses.length > 0) {
+        if (batchHasFirstUse) break;
+        batchHasFirstUse = true;
+        for (const use of uses) this.drawnOnce.add(use);
+      }
+      end++;
+    }
+    return end;
+  }
+
+  /**
+   * The first uses drawing `obj` would be: its materials' programs and, for a shadow caster, the
+   * depth program of the shadow pass, each together with the kind of mesh, which selects a variant
+   * of the program. A material that has no program yet counts as a first use every time.
+   */
+  private firstUses(obj: Renderable): string[] {
+    const mesh = obj as THREE.Mesh & Partial<THREE.InstancedMesh>;
+    const kind = `${(obj as THREE.SkinnedMesh).isSkinnedMesh === true}:${mesh.isInstancedMesh === true}:${Boolean(mesh.instanceColor)}`;
+    const uses: string[] = [];
+    forEachMaterial(obj, (material) => {
+      const cached = this.renderer.properties.get(material) as { currentProgram?: { id: number } };
+      const program = cached.currentProgram ? String(cached.currentProgram.id) : material.uuid;
+      const use = `${program}:${kind}`;
+      if (!this.drawnOnce.has(use)) uses.push(use);
+      if (mesh.isMesh && obj.castShadow) {
+        const depthUse = `depth:${this.shadowStandInKey(material)}:${kind}`;
+        if (!this.drawnOnce.has(depthUse)) uses.push(depthUse);
+      }
+    });
+    return uses;
   }
 
   public getDomElement(): HTMLCanvasElement {

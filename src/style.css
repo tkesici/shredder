@@ -128,6 +128,18 @@
   pointer-events: none;
 }
 
+/* A control whose asset is still being prepared: it stays clickable, so a pick can be changed */
+.is-loading {
+  cursor: progress;
+  animation: loading-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes loading-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
 .guitar-thumb:hover {
   color: #ffffff;
   background: rgba(255, 255, 255, 0.04);
