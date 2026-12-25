@@ -66,9 +66,11 @@ Controls and selectors (default "WASD" scheme):
   `S/tools/t_front.jpg`, `S/tools/t_lhand.jpg`, `S/v_hall_0.jpg`, `S/v_club_*.jpg`, `S/v_festival_*.jpg`.
 - Look at your own renders (Read tool on the image). A change that was not looked at is not verified.
   Use contact sheets to keep the number of images you open small.
-- A dev server of the untouched baseline (commit `f29fe67`, the version in production) runs on
-  port 5173, from its own checkout in `.claude/worktrees/baseline`. Use it for "before" pictures and
-  numbers. Do not stop it and do not touch that checkout.
+- A dev server of the pre-overhaul baseline (commit `f29fe67`, what players had until Dec 25) runs
+  on port 5173, from its own checkout in `.claude/worktrees/baseline`. Use it for "before the
+  overhaul" pictures and numbers. Do not stop it and do not touch that checkout. For "before your
+  stage" serve the trunk yourself: `git worktree add --detach S/wf/<stage>/trunk $(cat S/wf/TRUNK.txt)`,
+  symlink `node_modules`, a second vite config on PORT+100; remove it when you finish.
 - Under an automated browser the game pins its quality tier and switches adaptive resolution off,
   so runs are comparable. `?quality=full|reduced|minimal` in the URL picks the tier.
 - `renderFrom` and any free-camera render of your own must draw through the engine
@@ -79,16 +81,23 @@ Controls and selectors (default "WASD" scheme):
 
 ## Where the code stands (the trunk)
 
-Earlier stages are merged. The trunk is the commit named in `S/wf/TRUNK.txt` (on branch
-`claude/sharp-archimedes-ve9qjv`, checked out in `/home/user/shredder`); both track branches,
-`wf/fret` and `wf/look`, started this round from it. It contains, on top of the baseline `f29fe67`:
+The trunk is the commit named in `S/wf/TRUNK.txt` (local branch `trunk`); both track branches,
+`wf/fret` and `wf/look`, started this round from it. Apart from comments it is what players have:
+it went live on Dec 25. It contains, on top of the pre-overhaul baseline `f29fe67`:
 
-- the fretting-hand work (`git log f29fe67..582c325`, 16 commits): chord fingering theory, measured
-  guitar necks, a hand solver that puts real fingers on the strings and frets of the chord that
-  sounds, for the lead, the first-person view and the bassist. Notes: `S/wf/fret-1/NOTES.md`.
-- the render work (`git log f29fe67..99e04bf`, 8 commits): HDR pipeline with three quality tiers,
-  own shadow filter, light shafts and floor pools, contact patches, stage materials. Notes:
-  `S/wf/render-1/NOTES.md`.
+- the fretting-hand work (`git log f29fe67..582c325`, then the release fixes `4eec138`, `561ca79`,
+  `e54a6cb`): chord fingering theory, measured guitar necks, a hand solver that puts real fingers
+  on the strings and frets of the chord that sounds, for the lead, the first-person view and the
+  bassist; reach is a hard limit; searches are kept out of frames of play. Notes:
+  `S/wf/fret-1/NOTES.md`, `S/wf/fret-2/NOTES.md`; a partial independent review with its own
+  measuring tools: `S/wf/fret-1-review/NOTES.md`.
+- the render work (`git log f29fe67..99e04bf`, then the release fixes `4f5c44c`..`744c919`): HDR
+  pipeline with three quality tiers, own shadow filter, light shafts and floor pools, contact
+  patches, stage materials, a grade with a toe. Notes: `S/wf/render-1/NOTES.md`,
+  `S/wf/render-3/NOTES.md`; partial independent review with tools: `S/wf/render-review/NOTES.md`.
+
+Whatever a stage finishes and proves goes live soon after: leave the track branch shippable at
+every published commit.
 
 Two tracks keep working side by side on the trunk and are merged again afterwards:
 

@@ -1,0 +1,125 @@
+
+# vsync-capped 30 Hz, fast machine (4 ms/frame), maxScale 1
+  final 1.00/T0  changes 4 (after 1st min: 0)  last change at 4.0s  degraded 0.5% of time  mean fps 30.0
+  time at: 1.00/T0=100% 0.61/T0=0% 0.72/T0=0% 0.85/T0=0%
+  first changes: 1.0s:0.85/T0 2.0s:0.72/T0 3.0s:0.61/T0 4.0s:1.00/T0
+
+# vsync-capped 30 Hz, fast machine, maxScale 1.48 (retina)
+  final 1.00/T0  changes 4 (after 1st min: 0)  last change at 4.0s  degraded 0.5% of time  mean fps 30.0
+  time at: 1.00/T0=100% 0.72/T0=0% 0.61/T0=0% 0.85/T0=0%
+  first changes: 1.0s:0.85/T0 2.0s:0.72/T0 3.0s:0.61/T0 4.0s:1.00/T0
+
+# vsync-capped 50 Hz, fast machine (4 ms/frame), maxScale 1
+  final 1.00/T0  changes 0 (after 1st min: 0)  last change at 0.0s  degraded 0.0% of time  mean fps 50.0
+  time at: 1.00/T0=100%
+  first changes: 
+
+# vsync-capped 50 Hz, fast machine, maxScale 1.48 (retina)
+  final 1.48/T0  changes 3 (after 1st min: 0)  last change at 12.0s  degraded 0.0% of time  mean fps 50.0
+  time at: 1.48/T0=98% 1.00/T0=1% 1.18/T0=1% 1.38/T0=1%
+  first changes: 4.0s:1.18/T0 8.0s:1.38/T0 12.0s:1.48/T0
+
+# vsync-capped 60 Hz, fast machine (4 ms/frame), maxScale 1
+  final 1.00/T0  changes 0 (after 1st min: 0)  last change at 0.0s  degraded 0.0% of time  mean fps 60.0
+  time at: 1.00/T0=100%
+  first changes: 
+
+# vsync-capped 60 Hz, fast machine, maxScale 1.48 (retina)
+  final 1.48/T0  changes 3 (after 1st min: 0)  last change at 12.1s  degraded 0.0% of time  mean fps 60.0
+  time at: 1.48/T0=98% 1.00/T0=1% 1.38/T0=1% 1.18/T0=1%
+  first changes: 4.0s:1.18/T0 8.0s:1.38/T0 12.1s:1.48/T0
+
+# vsync-capped 144 Hz, fast machine (4 ms/frame), maxScale 1
+  final 1.00/T0  changes 0 (after 1st min: 0)  last change at 0.0s  degraded 0.0% of time  mean fps 144.0
+  time at: 1.00/T0=100%
+  first changes: 
+
+# vsync-capped 144 Hz, fast machine, maxScale 1.48 (retina)
+  final 1.48/T0  changes 3 (after 1st min: 0)  last change at 12.0s  degraded 0.0% of time  mean fps 144.0
+  time at: 1.48/T0=98% 1.00/T0=1% 1.18/T0=1% 1.38/T0=1%
+  first changes: 4.0s:1.18/T0 8.0s:1.38/T0 12.0s:1.48/T0
+
+# capped 30 Hz but frames arrive unquantised 33.3 +- jitter
+  final 1.00/T0  changes 4 (after 1st min: 0)  last change at 4.0s  degraded 0.5% of time  mean fps 30.0
+  time at: 1.00/T0=100% 0.85/T0=0% 0.72/T0=0% 0.61/T0=0%
+  first changes: 1.0s:0.85/T0 2.0s:0.72/T0 3.0s:0.61/T0 4.0s:1.00/T0
+
+# GPU-bound 60 Hz: 32 ms at full/1.0 (fill 80%)
+  final 1.00/T0  changes 4 (after 1st min: 0)  last change at 4.0s  degraded 0.5% of time  mean fps 30.0
+  time at: 1.00/T0=100% 0.61/T0=0% 0.72/T0=0% 0.85/T0=0%
+  first changes: 1.0s:0.85/T0 2.0s:0.72/T0 3.0s:0.61/T0 4.0s:1.00/T0
+
+# GPU-bound 60 Hz: 60 ms at full/1.0 (needs tiers at min scale)
+  final 0.61/T0  changes 7 (after 1st min: 0)  last change at 6.8s  degraded 99.8% of time  mean fps 29.9
+  time at: 0.61/T0=99% 1.00/T0=0% 0.55/T0=0% 0.55/T2=0% 0.55/T1=0%
+  first changes: 1.0s:0.85/T0 1.9s:0.72/T0 2.9s:0.61/T0 3.9s:0.55/T0 4.9s:0.55/T1 5.9s:0.55/T2 6.8s:0.61/T0
+
+# GPU-bound 60 Hz: 120 ms at full/1.0 (cannot reach calm at all)
+  final 0.55/T1  changes 7 (after 1st min: 0)  last change at 6.7s  degraded 99.8% of time  mean fps 19.9
+  time at: 0.55/T1=99% 1.00/T0=0% 0.55/T2=0% 0.61/T0=0% 0.55/T0=0%
+  first changes: 1.1s:0.85/T0 2.0s:0.72/T0 2.9s:0.61/T0 3.8s:0.55/T0 4.8s:0.55/T1 5.8s:0.55/T2 6.7s:0.55/T1
+
+# GPU-bound 60 Hz unquantised: 26 ms at full/1.0
+  final 0.85/T0  changes 7 (after 1st min: 0)  last change at 39.6s  degraded 99.3% of time  mean fps 48.3
+  time at: 0.85/T0=99% 1.00/T0=1%
+  first changes: 1.1s:0.85/T0 5.1s:1.00/T0 6.1s:0.85/T0 14.1s:1.00/T0 15.2s:0.85/T0 38.5s:1.00/T0 39.6s:0.85/T0
+
+# borderline 60 Hz: 17.2 ms at full/1.0 (just misses vsync)
+  final 0.85/T0  changes 15 (after 1st min: 8)  last change at 516.0s  degraded 98.7% of time  mean fps 59.6
+  time at: 0.85/T0=99% 1.00/T0=1%
+  first changes: 1.0s:0.85/T0 5.0s:1.00/T0 6.0s:0.85/T0 14.0s:1.00/T0 15.0s:0.85/T0 31.0s:1.00/T0 32.0s:0.85/T0 64.0s:1.00/T0 65.0s:0.85/T0 129.0s:1.00/T0 130.0s:0.85/T0 258.0s:1.00/T0 259.0s:0.85/T0 515.0s:1.00/T0 516.0s:0.85/T0
+
+# borderline 60 Hz unquantised: 20.5 ms at full/1.0 (under the 21 ms line)
+  final 1.00/T0  changes 0 (after 1st min: 0)  last change at 0.0s  degraded 0.0% of time  mean fps 48.8
+  time at: 1.00/T0=100%
+  first changes: 
+
+# holds reduced@1.0 (15.5 ms) but not full@1.0 (17.8 ms), 60 Hz
+  final 0.85/T0  changes 15 (after 1st min: 8)  last change at 515.9s  degraded 98.7% of time  mean fps 59.6
+  time at: 0.85/T0=99% 1.00/T0=1%
+  first changes: 1.0s:0.85/T0 5.0s:1.00/T0 6.0s:0.85/T0 14.0s:1.00/T0 15.0s:0.85/T0 31.0s:1.00/T0 31.9s:0.85/T0 64.0s:1.00/T0 64.9s:0.85/T0 128.9s:1.00/T0 129.9s:0.85/T0 257.9s:1.00/T0 258.9s:0.85/T0 515.0s:1.00/T0 515.9s:0.85/T0
+
+# CPU-bound 60 Hz: 28 ms whatever the quality
+  final 1.00/T0  changes 4 (after 1st min: 0)  last change at 4.0s  degraded 0.5% of time  mean fps 30.0
+  time at: 1.00/T0=100% 0.85/T0=0% 0.61/T0=0% 0.72/T0=0%
+  first changes: 1.0s:0.85/T0 2.0s:0.72/T0 3.0s:0.61/T0 4.0s:1.00/T0
+
+# CPU-bound unquantised 24 ms whatever the quality
+  final 1.00/T0  changes 4 (after 1st min: 0)  last change at 4.4s  degraded 0.6% of time  mean fps 41.7
+  time at: 1.00/T0=99% 0.85/T0=0% 0.61/T0=0% 0.72/T0=0%
+  first changes: 1.1s:0.85/T0 2.2s:0.72/T0 3.3s:0.61/T0 4.4s:1.00/T0
+
+# fast 60 Hz + one 200 ms hitch at 30 s
+  final 1.00/T0  changes 0 (after 1st min: 0)  last change at 0.0s  degraded 0.0% of time  mean fps 60.0
+  time at: 1.00/T0=100%
+  first changes: 
+
+# fast 60 Hz + one 240 ms hitch at 30 s
+  final 1.00/T0  changes 0 (after 1st min: 0)  last change at 0.0s  degraded 0.0% of time  mean fps 60.0
+  time at: 1.00/T0=100%
+  first changes: 
+
+# fast 60 Hz + hitches of 120 ms every 2 s for 10 s (venue switch, GC)
+  final 1.00/T0  changes 0 (after 1st min: 0)  last change at 0.0s  degraded 0.0% of time  mean fps 59.9
+  time at: 1.00/T0=100%
+  first changes: 
+
+# fast 60 Hz + 1.2 s of 40 ms frames at 30 s (shader/venue burst)
+  final 1.00/T0  changes 2 (after 1st min: 0)  last change at 36.0s  degraded 0.8% of time  mean fps 59.9
+  time at: 1.00/T0=99% 0.85/T0=1%
+  first changes: 31.0s:0.85/T0 36.0s:1.00/T0
+
+# fast 60 Hz retina (maxScale 1.48), GPU 9 ms at 1.0: probes up
+  final 1.48/T0  changes 3 (after 1st min: 0)  last change at 12.1s  degraded 0.0% of time  mean fps 60.0
+  time at: 1.48/T0=98% 1.00/T0=1% 1.38/T0=1% 1.18/T0=1%
+  first changes: 4.0s:1.18/T0 8.0s:1.38/T0 12.1s:1.48/T0
+
+# thermal: GPU 12 ms for 3 min, then 26 ms for 3 min, then 12 ms (60 Hz)
+  final 1.00/T0  changes 16 (after 1st min: 16)  last change at 572.2s  degraded 65.2% of time  mean fps 59.6
+  time at: 0.61/T0=42% 1.00/T0=35% 0.72/T0=22% 0.85/T0=1%
+  first changes: 181.0s:0.85/T0 182.0s:0.72/T0 183.0s:0.61/T0 187.0s:0.72/T0 188.0s:0.61/T0 196.0s:0.72/T0 197.1s:0.61/T0 213.1s:0.72/T0 214.1s:0.61/T0 246.1s:0.72/T0 247.1s:0.61/T0 311.1s:0.72/T0 312.2s:0.61/T0 440.2s:0.72/T0 568.2s:0.85/T0 572.2s:1.00/T0
+
+# 30 Hz cap arrives after 2 min on a machine sitting at 0.72/T0 (GPU 22 ms)
+  final 0.72/T0  changes 14 (after 1st min: 6)  last change at 123.9s  degraded 99.8% of time  mean fps 35.7
+  time at: 0.72/T0=99% 0.85/T0=1% 1.00/T0=0% 0.55/T1=0% 0.61/T0=0%
+  first changes: 1.0s:0.85/T0 2.0s:0.72/T0 6.0s:0.85/T0 7.0s:0.72/T0 15.0s:0.85/T0 16.0s:0.72/T0 32.0s:0.85/T0 33.0s:0.72/T0 65.0s:0.85/T0 66.0s:0.72/T0 121.0s:0.61/T0 121.9s:0.55/T0 122.9s:0.55/T1 123.9s:0.72/T0

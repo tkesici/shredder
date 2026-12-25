@@ -1,9 +1,9 @@
 export const meta = {
-  name: 'shredder-look-lane-2',
-  description: 'Independent review and fix of the stage rendering work, then the loading optimisation from the measured plan, reviewed and fixed',
+  name: 'shredder-look-lane-4',
+  description: 'Finish the independent review of the render pipeline that is live and fix what it finds, then the loading optimisation from the measured plan; reviewed and fixed',
   phases: [
-    { title: 'Review render', detail: 'independent reviewer of the merged HDR pipeline, shadows and materials' },
-    { title: 'Fix render', detail: 'fix confirmed findings, finish the closing checks' },
+    { title: 'Review render', detail: 'continue the interrupted review on the live trunk' },
+    { title: 'Fix render', detail: 'fix what the review still finds' },
     { title: 'Loading', detail: 'fewer shader programs, staged reveal, thumbnails as images, network' },
     { title: 'Review loading', detail: 'independent reviewer re-measures everything' },
     { title: 'Fix loading', detail: 'fix confirmed findings' },
@@ -32,11 +32,12 @@ const REPORT = {
     numbers: { type: 'string', description: 'Before/after table: programs, draw calls, triangles, frame ms per camera and tier, boot time, bytes' },
     evidence: { type: 'array', items: { type: 'string' }, description: 'Absolute paths of contact sheets and logs' },
     findingsHandled: { type: 'array', items: { type: 'string' }, description: 'Reviewer finding ids: fixed or rejected, with the reason' },
-    knownIssues: { type: 'array', items: { type: 'string' } },
+    knownIssues: { type: 'array', items: { type: 'string' }, description: 'What a player could still notice, most visible first' },
+    safeToShip: { type: 'string', description: 'Honest judgement: is the track better than what is live in every respect a player notices? If not, where not.' },
     ownerActions: { type: 'array', items: { type: 'string' }, description: 'Things only the owner can do (hosting settings, real-hardware measurements), stated exactly' },
     notesForNextStage: { type: 'string' },
   },
-  required: ['summary', 'commit', 'checks', 'knownIssues'],
+  required: ['summary', 'commit', 'checks', 'knownIssues', 'safeToShip'],
 }
 
 const FINDINGS = {
@@ -66,6 +67,18 @@ const FINDINGS = {
 const show = (x, fallback) => (x ? JSON.stringify(x, null, 1) : fallback)
 const count = (v) => (v ? v.findings.length + ' findings (' + v.findings.filter((f) => f.severity === 'blocker' || f.severity === 'major').length + ' blocker/major)' : 'no report')
 
+const KNOWN_OPEN = [
+  'coloured pools on the deck are much subtler from the stage side (third and first person) than before the overhaul: they are real lights now, vivid toward the lamps and diffuse from behind; the festival deck reads grey-brown there',
+  'haze lifts the darkest tones (median luma 1.5-2.4 times the baseline); it reads as haze in a lit room rather than deep black',
+  'first person in the minimal tier costs 2-7 % more frame time than the baseline on software GL; the full and reduced tiers 8-23 % more, by design; nothing measured on a real GPU',
+  'while the lead walks both shadow maps are redrawn every frame (219-222 draw calls in the minimal tier in third person against 159 standing and 188 on the baseline)',
+  'the contact patch and ambient occlusion under the mic stand tripod form a dark triangle heavier than a real stand leaves, in close views',
+  'frame-capped devices: in the first 5 seconds the picture steps down in resolution and spends about a second in the minimal tier before returning to full quality for good',
+  'governor: a setting whose next step up lies within about 1 % of the refresh interval is retried every 20-50 s',
+  'boot is about 11 % slower than the baseline on this machine (18.7 s against 16.8 s; 83 against 75 shader programs at launch): the loading stage after you handles it',
+  'first-person arms and guitar cast no shadow (the view model of the other track, about to be replaced)',
+].map((x) => '- ' + x).join('\n')
+
 function implPrompt(role, stage, port, brief, extra) {
   return [
     'You are ' + role + ' on the browser game "Shredder".',
@@ -87,40 +100,41 @@ function reviewPrompt(stage, port, brief, range, lens, authorClaims) {
   ].join('\n\n')
 }
 
-// --- Render: finished and merged; its author was cut off by the usage cap during the closing checks --------
+// --- Render: live; its review was interrupted and a release-fix stage ran in between ----------------------------
 const RENDER = 'brief_render.md'
-const UNFINISHED =
-  'The author was cut off during its closing steps and delivered no report. Its claims and numbers are in ' + S + '/wf/render-1/NOTES.md; its last pictures and measurements are ' + S + '/wf/render-1/out/final_*.jpg and perf_final_*.txt. Not done according to its own list: a regression run with quality-tier switching (programs linked on first use, memory), the main-thread cost of procedural texture generation at boot, a numbers table per tier, and a clean-up pass over the full diff.'
-
 const v1 = await agent(
   reviewPrompt(
     'render-review',
     5192,
     RENDER,
-    'It is the commit range f29fe67..99e04bf (8 commits, `git diff f29fe67 99e04bf`), which is merged into the trunk you run (branch wf/' + TRACK + ').',
-    '(1) What the player sees. Compare before (port 5173) and after from identical cameras: three venues × TPS, POV, Front, Arena, the launch screen in both preview modes, the boot spinner at several progress values, the guitar thumbnails. Is it actually more real (grounded objects, readable materials with depth, crisp believable shadows of the performers and their guitars, believable light), or only darker, blurrier or more saturated? The owner asked for textures and shadows that are "very realistic and 3D": say plainly where the picture still looks flat or synthetic and what would change that most. Is anything overdone (bloom, haze, vignette, grain, the follow-spot glare seen from the stage) or does it hide gameplay (the note highway and HUD must stay readable; the fretboard must stay readable in first person)? Hunt artefacts: shadow acne, peter-panning, shimmering shadow edges while the character moves, AO halos, banding in haze, beams drawn over nearer objects, flicker between frames, seams in tiled textures, wrong colour space, blank frames on venue switch. Check each quality tier and a narrow window.\n(2) Engineering. Quality tiers and the frame governor: drive it with synthetic frame times (vsync-capped at 30, 50, 60 and 144 Hz; GPU-bound; CPU-bound; one hitch) and check it neither degrades capped machines nor oscillates, and that the minimal tier costs no more than the baseline pipeline (measure both on software GL with the same script). Load: count shader programs before and after, and prove nothing compiles on first use during play (wrap gl.createProgram, gl.linkProgram and gl.compileShader from an init script and log any call after the launch screen is shown, through entering the stage and switching camera, venue, guitar and quality tier). Boot time and long tasks against the baseline. Added bytes in public/. Memory over ten venue switches and window resizes. Boot spinner and thumbnails on the shared canvas. Fallback when float render targets are missing. Dispose paths, per-frame allocations, code quality against COMMON.md, scope discipline.',
-    UNFINISHED + ' Treat every claim as unverified.'
+    'It is the render work as it stands on the trunk, which is live: the range f29fe67..99e04bf plus the release fixes 4f5c44c..744c919 (`git log f29fe67..wf/' + TRACK + ' -- src/engine src/game/StageLighting.ts src/game/StageTextures.ts src/game/ArenaBuilder.ts src/game/DrumKitBuilder.ts src/main.ts`).',
+    '(1) What the player sees. Compare the baseline (port 5173) and the trunk from identical cameras. The owner asked for textures and shadows that are "very realistic and 3D": say plainly, view by view, where the picture still looks flat or synthetic and which single change would move it most (name the material, light or effect; cheap ones first). Judge the trade-offs listed as known below with your own eyes, above all the two views the game is played in (third and first person): floor colour, black depth, the follow-spot glare. Then what the review had not reached: the launch screen in both preview modes, the boot spinner at several progress values, the guitar thumbnails; each quality tier and a narrow window (480 px); artefact hunting in motion (shimmering shadow edges while the lead walks, peter-panning, beams over nearer objects, flicker between frames, seams in tiled textures, blank frames on venue switch); the note highway and HUD readability in rhythm mode over the new picture.\n(2) Engineering. Not yet covered: the fallback when float render targets or their multisampling are missing (stub the extensions from an init script and look at the picture); memory over ten venue switches and window resizes; dispose paths (leftover programs, render targets, shadow maps after teardown); per-frame allocations in the render path; resize and device-pixel-ratio change in each tier; the governor against the real loop (not only its simulation) when the tab is hidden and shown again; code quality against COMMON.md; scope discipline.',
+    'You continue a review that was interrupted about 50 minutes in. Your predecessor left its confirmed findings, its tools and its pictures in ' + S + '/wf/render-review/ (read NOTES.md first; do not redo what it records: governor simulation, frame cost, program count, lazy compiles and boot are done). After it stopped, a release-fix stage fixed its findings F1-F5, G1 and G2 (' + S + '/wf/render-3/NOTES.md), and the orchestrator compared the result with the baseline (' + S + '/rc1/sheet_hall.jpg, sheet_cf.jpg). Spot-check independently that those fixes hold, then spend your time on what the review had not reached. Treat every claim in the notes as unverified.\n\nKnown and still open in what is live. Do not report these again unless you find one worse than described, or have a concrete cheap fix:\n' + KNOWN_OPEN
   ),
   { label: 'review:render', phase: 'Review render', schema: FINDINGS, isolation: 'worktree' }
 )
 log('Render review: ' + count(v1))
 
-const r3 = await agent(
-  implPrompt(
-    'a rendering engineer',
-    'render-3',
-    5194,
-    RENDER,
-    'The brief has already been implemented and is merged into the trunk (commit range f29fe67..99e04bf). You are its closing stage. ' +
-      UNFINISHED +
-      ' Fix every finding below that you can confirm and reject the others with a reason; where the reviewer says the picture still looks flat or synthetic, make the improvement that changes it most within the constraints of the brief. Then do the closing steps the author did not reach, re-run the checks of the brief (numbers table included) and report the results honestly. Do not redesign what works.\n\nFindings of the independent reviewer:\n\n' +
-      show(v1, '(the reviewer delivered nothing; look for its notes in ' + S + '/wf/render-review/NOTES.md, and otherwise review the work yourself against the brief)')
-  ),
-  { label: 'fix:render', phase: 'Fix render', schema: REPORT, isolation: 'worktree' }
-)
-log('Render fix: ' + (r3 ? r3.commit + ' — ' + r3.knownIssues.length + ' known issues' : 'no report'))
+let r3 = null
+if (!v1 || v1.findings.length) {
+  r3 = await agent(
+    implPrompt(
+      'a rendering engineer',
+      'render-4',
+      5195,
+      RENDER,
+      'The brief has already been implemented and is live (see "Where the code stands" in COMMON.md; notes in ' + S + '/wf/render-1/NOTES.md and ' + S + '/wf/render-3/NOTES.md). You are its closing stage: fix every finding below that you can confirm and reject the others with a reason; where the reviewer says the picture still looks flat or synthetic, make the changes that move it most within the constraints of the brief, cheapest first, and show each with a before/after from identical cameras. Do not redesign what works, add no shader programs, and leave boot time and loading to the stage after you. Re-run the checks of the brief that your changes touch and report honestly.\n\nFindings of the independent reviewer:\n\n' +
+        show(v1, '(the reviewer delivered nothing; look for its notes in ' + S + '/wf/render-review/NOTES.md, and otherwise review the work yourself against the brief)') +
+        '\n\nKnown and still open in what is live:\n' + KNOWN_OPEN
+    ),
+    { label: 'fix:render', phase: 'Fix render', schema: REPORT, isolation: 'worktree' }
+  )
+  log('Render fix: ' + (r3 ? r3.commit + ' — ' + r3.knownIssues.length + ' known issues' : 'no report'))
+} else {
+  log('No render findings: skipping the fix stage')
+}
 
-// --- Loading (builds on the fixed render pipeline, same branch) --------------------------------------------
+// --- Loading (same branch, after the render fixes) ------------------------------------------------------------
 const LOAD = 'brief_load.md'
 const l1 = await agent(
   implPrompt(
@@ -128,8 +142,8 @@ const l1 = await agent(
     'load-1',
     5196,
     LOAD,
-    'Final report of the render stage that ran before you on this branch, for orientation (its pipeline is what you warm up and stage):\n\n' +
-      show(r3, '(no report was delivered; read ' + S + '/wf/render-3/NOTES.md and ' + S + '/wf/render-1/NOTES.md)')
+    'Report of the render stage that ran before you on this branch, for orientation (its pipeline is what you warm up and stage):\n\n' +
+      show(r3, '(none: the render review found nothing to fix, or its fix stage delivered no report; read ' + S + '/wf/render-3/NOTES.md, and ' + S + '/wf/render-4/NOTES.md if it exists)')
   ),
   { label: 'implement:loading', phase: 'Loading', schema: REPORT, isolation: 'worktree' }
 )
@@ -140,7 +154,7 @@ const lv = await agent(
     'load-review',
     5197,
     LOAD,
-    'It is the loading work on branch wf/' + TRACK + ': `git log $(cat ' + S + '/wf/TRUNK.txt)..wf/' + TRACK + '` shows this round of the track; the first commits there close the render stage (already reviewed), the loading work follows them.',
+    'It is the loading work on branch wf/' + TRACK + ': `git log $(cat ' + S + '/wf/TRUNK.txt)..wf/' + TRACK + '` shows this round of the track; any first commits there that close the render stage are reviewed already, the loading work follows them.',
     '(1) What the player experiences. A first visit from a fresh browser profile: first paint, spinner, reveal, how the thumbnails look, entering the stage. Nothing blank, nothing popping in, no dead button. Click Enter Stage the moment it appears; pick each guitar, character and venue quickly and in the middle of another load; switch while a busy state shows; abort deferred requests (route interception) once and repeatedly; hide the tab during boot; a 10 Mbit/s and a 1.5 Mbit/s connection through CDP. Then compare looks with the trunk before this work and with the baseline from identical cameras: three venues × four cameras, launch screen in both preview modes, thumbnails, boot spinner. Any material unification must be invisible: look at before/after close-ups of every class that was unified.\n(2) Engineering. Re-measure every acceptance number of the brief with your own scripts: programs linked before the reveal and in total, zero links or compiles in a frame of play (wrap the gl calls), bytes on the wire before the reveal (and no file downloaded twice: preload mismatches show as duplicate requests), texture memory, draws per launch frame, reveal time A/B against the trunk with alternated production builds, time to a playable stage for an immediate click, long tasks. Races in the staging code: Enter early, selection changed mid-load, double clicks, dispose during a load, a late arrival for a selection that is no longer current. Memory over repeated switches. The boot readout (`?boot=1`). Generated assets: reproducible, credited where needed, dev-only tooling behind import.meta.env.DEV. Edits to files of the other track. Code quality against COMMON.md; scope discipline.',
     "The author's report follows. Treat every claim in it as unverified.\n\n" + show(l1, '(no report was delivered; read ' + S + '/wf/load-1/NOTES.md and the diff yourself)')
   ),

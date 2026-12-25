@@ -1,0 +1,59 @@
+ctx  char  guitar     n  armShort     miss wrongStr     sunk inGuitar  openHit  idleLow thumbOff  overlap fellBack   anyBad(excl. overlap, fellBack)
+lead alex  strat     20         0        0        0        0        0        0        0        0        2        0    0  
+lead alex  sunburst  20         0        0        0        0        0        0        0        0        3        0    0  
+lead alex  ibanez    20         0        0        0        0        0        0        1        0        3        0    1  Em
+lead alex  acoustic  20         0        0        0        0        0        0        0        0        3        0    0  
+lead alex  12string  20         0        0        0        0        1        0        1        0        2        0    2  E5,G5
+lead alex  classical 20         0        0        0        0        0        1        0        0        2        0    1  A
+lead alex  bass      20         0        0        0        0        1        0        0        0        1        1    1  C5
+lead chloe strat     20         0        0        0        0        1        0        0        0        0        0    1  F
+lead chloe sunburst  20         0        0        0        1        2        0        0        0        0        0    2  F,B7
+lead chloe ibanez    20         0        0        0        0        0        0        0        0        0        0    0  
+lead chloe acoustic  20         0        0        0        0        0        0        1        0        0        0    1  G5 (High)
+lead chloe 12string  20         0        0        0        0        0        0        0        0        0        0    0  
+lead chloe classical 20         0        0        0        0        1        0        1        0        0        0    2  A,G
+lead chloe bass      20         0        0        0        0        2        0        1        0        0        2    3  Em,B5,C5
+lead devon strat     20         0        0        0        0        0        0        1        0        2        0    1  Em
+lead devon sunburst  20         0        0        1        0        0        0        1        0        1        0    2  C,E5 (High)
+lead devon ibanez    20         0        1        1        0        0        0        1        0        3        0    2  C,G5 (High)
+lead devon acoustic  20         0        0        0        0        0        0        1        0        1        0    1  D5
+lead devon 12string  20         0        0        0        0        0        0        1        0        1        0    1  Em
+lead devon classical 20         0        0        0        0        0        0        2        0        1        0    2  Em,G5 (High)
+lead devon bass      20         0        0        0        0        1        0        0        0        0        3    1  G5
+lead maya  strat     20         0        0        1        0        2        0        0        0        1        0    2  B5,G5 (High)
+lead maya  sunburst  20         0        0        0        0        5        0        0        0        1        0    5  E5,F#5,G5,E5 (High),G5 (High)
+lead maya  ibanez    20         0        0        0        0        6        1        1        0        2        0    7  A,E5,F#5,G5,D5,E5 (High),G5 (High)
+lead maya  acoustic  20         0        0        0        0        2        0        1        0        0        0    3  Em,G5,G5 (High)
+lead maya  12string  20         0        0        0        0        1        0        1        0        0        0    2  Em,G5 (High)
+lead maya  classical 20         0        0        0        0        4        0        1        0        1        0    5  Em,F,E5,F5,E5 (High)
+lead maya  bass      20         0        0        0        0        3        0        0        0        0        3    3  F,F5,G5
+pov  alex  strat     20         0        0        0        0        1        0        0        0        2        0    1  G5 (High)
+pov  alex  sunburst  20         0        0        0        0        0        0        1        0        3        0    1  G5 (High)
+pov  alex  ibanez    20         0        0        0        0        0        0        0        0        2        0    0  
+pov  alex  acoustic  20         0        0        0        0        0        0        0        0        2        0    0  
+pov  alex  12string  20         0        0        0        0        0        0        1        0        2        0    1  E5
+pov  alex  classical 20         0        0        0        0        0        1        0        0        3        0    1  A
+pov  alex  bass      20         0        0        0        0        0        0        1        0        0        1    1  F
+pov  chloe strat     20         0        0        0        0        1        0        0        0        0        0    1  F5
+pov  chloe sunburst  20         0        0        0        1        0        0        0        0        0        0    1  F
+pov  chloe ibanez    20         0        0        0        0        2        0        0        0        0        0    2  F,B7
+pov  chloe acoustic  20         0        0        0        0        0        0        0        0        0        0    0  
+pov  chloe 12string  20         0        0        0        0        0        0        0        0        0        0    0  
+pov  chloe classical 20         0        0        0        0        1        0        0        0        1        0    1  D5
+pov  chloe bass      20         0        0        0        0        0        0        0        0        0        1    0  
+pov  devon strat     20         0        0        0        0        0        0        0        0        0        0    0  
+pov  devon sunburst  20         0        0        0        0        0        0        0        0        1        0    0  
+pov  devon ibanez    20         0        0        0        0        0        0        0        0        1        0    0  
+pov  devon acoustic  20         0        0        0        0        0        0        0        0        1        0    0  
+pov  devon 12string  20         0        0        0        0        0        0        1        0        2        0    1  Em
+pov  devon classical 20         0        0        0        0        0        0        1        0        1        0    1  Em
+pov  devon bass      20         0        0        0        0        0        0        2        0        0        1    2  Em,F5
+pov  maya  strat     20         0        0        0        0        1        0        1        0        0        0    2  Em,D5
+pov  maya  sunburst  20         0        0        0        0        2        0        0        0        1        0    2  F#5,G5 (High)
+pov  maya  ibanez    20         0        0        0        0        3        0        2        0        0        0    5  Em,F#5,D5,E5 (High),G5 (High)
+pov  maya  acoustic  20         0        0        0        0        2        0        1        0        0        0    3  Em,E5 (High),G5 (High)
+pov  maya  12string  20         0        0        0        0        3        0        1        0        0        0    4  Em,G5,C5,G5 (High)
+pov  maya  classical 20         0        0        0        0        2        1        1        0        0        0    3  Em,A,G5 (High)
+pov  maya  bass      20         0        0        0        0        0        0        3        0        0        1    3  Em,C,F
+TOTAL lead n=560: armShort 0, miss 1, wrongStr 3, sunk 1, inGuitar 32, openHit 2, idleLow 16, thumbOff 0, overlap 30, fellBack 9; anyBad 51
+TOTAL pov  n=560: armShort 0, miss 0, wrongStr 0, sunk 1, inGuitar 18, openHit 2, idleLow 16, thumbOff 0, overlap 22, fellBack 4; anyBad 36

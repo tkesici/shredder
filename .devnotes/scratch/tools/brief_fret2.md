@@ -14,6 +14,13 @@ in your report which ones you rejected and why.
   be re-run in that stance. `PovViewmodel` owns a second `FrettingHand`; it goes away with the view
   model. Stage 1's scripts in `S/wf/fret-1/` are yours to reuse (`game_shots.cjs`, `measure.cjs`,
   `transitions.cjs`, `logic_test.cjs`).
+- A release-fix stage ran after stage 1 (`S/wf/fret-2/NOTES.md`, read its notes for the next
+  stage): reach is a hard limit of the search (`FrettingHand.keepInReach`, 0.90 of the arm);
+  searches ahead of need are spread out and kept off frames of play, and whoever triggers a hit
+  must call `notePlayerHit()`; a hidden hand that should prepare needs `prepareAhead()` with the
+  guitar and shoulder where they will be when shown. `PovViewmodel.placeBody`'s shoulder slide,
+  `ARM_STARTS_FROM_SHOULDER` and the `SHOULDER_BELOW_PICTURE` cap exist only because the floating
+  arms have no torso: they go with the view model.
 - The stage is now drawn through an HDR pipeline with haze, bloom and real shadows from a follow
   spot in front of the player (`S/wf/render-1/NOTES.md`). First person must look right under it:
   the player's own arms, hands and guitar cast and receive shadows (the old view model switched
@@ -85,6 +92,17 @@ view model laid out like the real geometry, and explain in the report what faile
   brushes the string plane; it does not sink through strings or the top.
 - If it is cheap and robust: struck strings visibly vibrate for a moment, where the strings are
   separate meshes.
+
+## Left open by the release fixes: yours if first person is done and proven, otherwise report them
+
+- A fingering search costs one frame 13-22 ms on this machine. They no longer stack or fall on
+  frames of play, but a chord played right after a guitar change is still worked out on the frame
+  of its first hit. Slicing the search over frames needs its state separated from
+  `handDropFor`/`detourFor`.
+- The wrist sits at the solver's 60 degree stop in most poses. Re-posing the guitar for first
+  person changes the forearm's approach: re-measure, and use the freedom you have in the hold.
+- Fingers of one chord run into each other (A, B7 up to 7 mm between middle and ring finger):
+  a later stage redesigns that; do not start on it.
 
 ## Also in this stage
 

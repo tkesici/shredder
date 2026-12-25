@@ -13,6 +13,11 @@ Their first complaint about this game was that the screen froze while it loaded.
   you need it. It was measured on the baseline `f29fe67`: every line number and program count in it
   predates the render work that is now in the trunk (off-screen HDR pipeline, post passes, new
   shadow stand-ins, more programs, about 2 s more boot on software GL; see `S/wf/render-1/NOTES.md`).
+- Measured on the trunk by the render track's closing stage (`S/wf/render-3/NOTES.md`): boot to
+  the launch screen 18.7 s against 16.8 s for the baseline on this machine (3 boots each), 83
+  against 75 shader programs at the launch screen, 94 against 85 after streaming; procedural
+  texture prewarm 88-123 ms in total, longest map 20-33 ms. The trunk is live: players currently
+  wait longer than before the overhaul. Getting below the baseline is the first goal of this stage.
 - The plan's tools: `S/wf/loadaudit/run.cjs` with `probe.js` (marks, program, texture and byte
   counters, long tasks), `analyze_*.cjs`, `wire_bytes.py`, `e1.cjs` (programs drawn per view).
 

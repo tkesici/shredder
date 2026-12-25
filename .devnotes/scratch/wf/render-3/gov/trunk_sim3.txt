@@ -1,0 +1,58 @@
+PASS  30 Hz cap, fast machine, 3 tier(s)
+      expect back at 1.00/T0 within 7 s, nothing afterwards
+      final 1/T0, 4 changes, fps last minute 30.0, degraded 3.0 s: 1s:0.85/T0 2s:0.72/T0 3s:0.61/T0 4s:1/T0
+PASS  30 Hz cap, unquantised intervals, 3 tier(s)
+      expect back at 1.00/T0 within 7 s
+      final 1/T0, 4 changes, fps last minute 30.0, degraded 3.0 s: 1s:0.85/T0 2s:0.72/T0 3s:0.61/T0 4s:1/T0
+PASS  CPU-bound 28 ms whatever the quality (60 Hz), 3 tier(s)
+      expect back at 1.00/T0 within 7 s
+      final 1/T0, 4 changes, fps last minute 30.0, degraded 2.9 s: 1s:0.85/T0 2s:0.72/T0 2.9s:0.61/T0 3.9s:1/T0
+PASS  30 Hz cap, fast machine, 1 tier(s)
+      expect back at 1.00/T0 within 7 s, nothing afterwards
+      final 1/T0, 4 changes, fps last minute 30.0, degraded 3.0 s: 1s:0.85/T0 2s:0.72/T0 3s:0.61/T0 4s:1/T0
+PASS  30 Hz cap, unquantised intervals, 1 tier(s)
+      expect back at 1.00/T0 within 7 s
+      final 1/T0, 4 changes, fps last minute 30.0, degraded 3.0 s: 1s:0.85/T0 2s:0.72/T0 3s:0.61/T0 4s:1/T0
+PASS  CPU-bound 28 ms whatever the quality (60 Hz), 1 tier(s)
+      expect back at 1.00/T0 within 7 s
+      final 1/T0, 4 changes, fps last minute 30.0, degraded 2.9 s: 1s:0.85/T0 2s:0.72/T0 2.9s:0.61/T0 3.9s:1/T0
+PASS  fast 60 Hz retina
+      expect three probes up to 1.48/T0
+      final 1.48/T0, 3 changes, fps last minute 60.0, degraded 0.0 s: 4s:1.18/T0 8s:1.38/T0 12s:1.48/T0
+PASS  30 Hz cap, retina
+      expect back at 1.00/T0 within 7 s
+      final 1/T0, 4 changes, fps last minute 30.0, degraded 3.0 s: 1s:0.85/T0 2s:0.72/T0 3s:0.61/T0 4s:1/T0
+PASS  30 Hz cap arriving after 2 min on a machine sitting at 0.72/T0
+      expect restored to 0.72/T0 within 7 s of the cap
+      final 0.72/T0, 14 changes, fps last minute 30.0, degraded 599.0 s: 1s:0.85/T0 2s:0.72/T0 6s:0.85/T0 6.9s:0.72/T0 14.9s:0.85/T0 15.9s:0.72/T0 31.9s:0.85/T0 32.9s:0.72/T0 64.9s:0.85/T0 65.8s:0.72/T0 121s:0.61/T0 121.9s:0.55/T0 122.9s:0.55/T1 123.9s:0.72/T0
+FAIL  60 Hz, 34 / 29.5 / 25 ms per tier, fill 10 %: no setting reaches the next refresh step
+      expect back at 1.00/T0 (nothing on offer helps)
+      final 0.72/T0, 6 changes, fps last minute 30.0, degraded 599.0 s: 1s:0.85/T0 2s:0.72/T0 3s:0.61/T0 3.9s:0.55/T0 4.9s:0.55/T1 5.9s:0.72/T0
+FAIL  G1 draw-call bound 19 / 17.5 / 14.5 ms per tier at any scale (60 Hz)
+      expect minimal tier at full resolution, 60 fps
+      final 1/T0, 4 changes, fps last minute 30.0, degraded 2.9 s: 1s:0.85/T0 2s:0.72/T0 2.9s:0.61/T0 3.9s:1/T0
+FAIL  G1 fill 10 %: 23.5 / 20.5 / 17.5 ms per tier at scale 1 (unquantised)
+      expect a cheaper tier, frames under the 21 ms line
+      final 1/T0, 4 changes, fps last minute 42.6, degraded 3.6 s: 1.2s:0.85/T0 2.3s:0.72/T0 3.5s:0.61/T0 4.7s:1/T0
+FAIL  G1 the same machine behind 60 Hz vsync
+      expect minimal tier, 60 fps
+      final 1/T0, 4 changes, fps last minute 30.0, degraded 2.9 s: 1s:0.85/T0 2s:0.72/T0 2.9s:0.61/T0 3.9s:1/T0
+FAIL  fill-bound 32 ms at 1.00/T0 (60 Hz), vsync hides three steps
+      expect 60 fps at a cheaper setting instead of 30 fps at full quality
+      final 1/T0, 4 changes, fps last minute 30.0, degraded 2.9 s: 1s:0.85/T0 2s:0.72/T0 2.9s:0.61/T0 3.9s:1/T0
+FAIL  draw-call bound 19 / 15.5 / 13 ms: the middle tier holds
+      expect reduced tier at full resolution, 60 fps
+      final 1/T0, 4 changes, fps last minute 30.0, degraded 2.9 s: 1s:0.85/T0 2s:0.72/T0 2.9s:0.61/T0 3.9s:1/T0
+FAIL  G2 thermal: 12 ms, then 26 ms for 3 min, then 12 ms (60 Hz)
+      expect three probes back to 1.00/T0, 4 s apart
+      final 1/T0, 16 changes, fps last minute 60.0, degraded 390.9 s: 181s:0.85/T0 181.9s:0.72/T0 182.9s:0.61/T0 186.9s:0.72/T0 187.9s:0.61/T0 195.9s:0.72/T0 196.9s:0.61/T0 212.9s:0.72/T0 213.9s:0.61/T0 245.9s:0.72/T0 246.9s:0.61/T0 310.9s:0.72/T0 311.8s:0.61/T0 439.8s:0.72/T0 ...
+      climb after the load is gone: 439.8s:0.72/T0 567.8s:0.85/T0 571.8s:1/T0
+PASS  heavy spell that reaches the tiers, then fast again
+      expect back at 1.00/T0
+      final 1/T0, 12 changes, fps last minute 60.0, degraded 173.5 s: 60.9s:0.85/T0 61.9s:0.72/T0 62.8s:0.61/T0 63.7s:0.55/T0 64.7s:0.55/T1 65.7s:0.55/T2 66.6s:0.55/T1 214.5s:0.65/T1 218.5s:0.76/T1 222.5s:0.9/T1 226.5s:1/T1 234.5s:1/T0
+      climb: 214.5s:0.65/T1 218.5s:0.76/T1 222.5s:0.9/T1 226.5s:1/T1 234.5s:1/T0
+PASS  borderline 17.2 ms at 1.00/T0 (60 Hz)
+      expect sits at 0.85/T0, probes backing off
+      final 0.85/T0, 15 changes, fps last minute 60.0, degraded 592.2 s: 1s:0.85/T0 5s:1/T0 6s:0.85/T0 14s:1/T0 14.9s:0.85/T0 30.9s:1/T0 31.9s:0.85/T0 63.9s:1/T0 64.9s:0.85/T0 128.9s:1/T0 129.8s:0.85/T0 257.8s:1/T0 258.8s:0.85/T0 514.8s:1/T0 ...
+
+7 FAILED
