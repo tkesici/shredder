@@ -100,22 +100,26 @@ const BARRE_FIT_HALVINGS = 7;
 const BARRE_FIT_SHIFT_MAX = 0.004;
 /** A string a barre leaves untouched counts this many times a string pressed as deep into the finger. */
 const BARRE_FLOAT_WEIGHT = 3;
+/** Skin of a barring finger that would have to sink into the fretboard counts this many times over. */
+const BARRE_BOARD_WEIGHT = 6;
 /** Weight of the outer joints' bend against the gaps to the strings (per radian, in metres of gap). */
 const BARRE_BEND_COST = 0.002;
 /** Height of an unused fingertip above the strings, and how high it may rise to stay out of a busy finger's way. */
 const HOVER_HEIGHT = 0.009;
 const HOVER_HEIGHT_MAX = 0.012;
+/** No skin of an unused finger comes nearer to the strings than this. */
+const HOVER_HEIGHT_MIN = 0.006;
 /** Least flexion of an unused finger's middle joint. */
 const IDLE_MIDDLE_JOINT_MIN = 40 * DEG;
 /** Ways an unused finger may deviate from its waiting pose to keep clear of its neighbours: sideways and by curling. */
 const IDLE_SPREAD_SHIFTS: readonly number[] = [0, -6 * DEG, 6 * DEG, -12 * DEG, 12 * DEG];
-const IDLE_MIDDLE_JOINTS: readonly number[] = [0, 60 * DEG, 85 * DEG];
-/** Knuckle flexions tried for an unused finger that cannot hover over the strings and waits beside the neck instead. */
+const IDLE_MIDDLE_JOINTS: readonly number[] = [0, 60 * DEG, 85 * DEG, 105 * DEG];
+/** Knuckle flexions tried for an unused finger that cannot hover over the strings and waits beside the neck or curled up instead. */
 const IDLE_KNUCKLES: readonly number[] = [10 * DEG, 35 * DEG, 60 * DEG, 85 * DEG];
 /** Cost of an unused finger's pose per millimetre of overlap with a neighbour or the neck, against one unit per IDLE_UNIT_* of deviation. */
 const IDLE_OVERLAP_WEIGHT = 10;
-/** Cost of waiting beside the neck rather than over the strings, and of hovering higher than usual. */
-const IDLE_BESIDE_NECK_COST = 3;
+/** Cost of being held at a flexion of its own, beside the neck or curled up, rather than hovering over the strings, and of hovering higher than usual. */
+const IDLE_HELD_COST = 3;
 const IDLE_HIGH_HOVER_COST = 1;
 const IDLE_UNIT_SPREAD = 10 * DEG;
 const IDLE_UNIT_MIDDLE_JOINT = 60 * DEG;
@@ -124,15 +128,25 @@ const HEIGHT_SAMPLES = 12;
 const HEIGHT_REFINEMENTS = 6;
 /**
  * Places the thumb may rest on the back of the neck, best first: across it in half widths toward
- * the bass side, and along it in fret spaces from the index finger's place toward the middle finger.
+ * the bass side, and along it in fret spaces from the index finger's place toward the middle
+ * finger (negative: toward the nut, where a hand high up the neck leaves its thumb short of the heel).
  */
-const THUMB_ACROSS_NECK: readonly number[] = [0.25, 0.55, -0.1];
-const THUMB_BEHIND_INDEX: readonly number[] = [0.35, 0.95];
-const THUMB_PLACES = THUMB_ACROSS_NECK.length * THUMB_BEHIND_INDEX.length;
+const THUMB_ACROSS_NECK: readonly number[] = [0.25, 0.55, -0.1, 0.85];
+const THUMB_BEHIND_INDEX: readonly number[] = [0.35, 0.95, -0.7, -1.8];
+const THUMB_PLACES = (THUMB_ACROSS_NECK.length + 2) * THUMB_BEHIND_INDEX.length;
+/** Reach a thumb hooked over the bass edge, or leaning on the treble side, is charged on top of its own (see thumbPlaceHandicap). */
+const THUMB_OVER_EDGE_HANDICAP = 0.008;
+const THUMB_BESIDE_NECK_HANDICAP = 0.016;
+/** Where a thumb resting beside the neck has its tip: this share of the way from the back of the neck to the fretboard. */
+const THUMB_BESIDE_NECK_HEIGHT = 0.5;
+/** The thumb stays this many fret spaces clear of the nut, where the neck turns into the headstock. */
+const THUMB_NEAREST_NUT = 0.6;
+/** Rounds of backing the thumb off the neck; more than a fingertip gets, as it is often not the tip that is inside. */
+const THUMB_SETTLE_ROUNDS = 8;
 /** A thumb inside the neck is this many times worse than one the same distance off it. */
 const THUMB_INSIDE_WEIGHT = 4;
-/** Another place has to rest the thumb this much better than the easiest one to be taken instead. */
-const THUMB_PLACE_ADVANTAGE = 0.0004;
+/** A thumb that ends no worse than this (see settleThumb) has settled, and no further place is tried. */
+const THUMB_SETTLED = 0.0005;
 
 // --- Search weights: the size of an error that counts as one unit of cost -------------------
 
@@ -167,6 +181,8 @@ const PREFERRED_WRIST_FLEX = 30 * DEG;
 const FREE_WRIST_DEVIATION = 6 * DEG;
 /** Height by which a finger clears every string it passes over without stopping it. */
 const STRING_CLEARANCE = 0.0015;
+/** Share of the thumb tip's stand-in sphere that has to stay out of the neck; the pad gives way by the rest. */
+const THUMB_TIP_FIRMNESS = 0.85;
 /** Share of the stretched arm's length the wrist may be from the shoulder. */
 const ARM_REACH_SHARE = 0.96;
 /** The knuckles hang at least this far outside the treble edge of the fretboard. */
@@ -709,15 +725,25 @@ export class FrettingHand {
     // The thumb opposes the index and middle fingers, on the back of the neck.
     const indexSpace = fretWireX(spec, indexFret - 1) - fretWireX(spec, indexFret);
     let place = 0;
+    const thumbRadius = hand.thumb.tipRadius * this.unit;
     for (const behind of THUMB_BEHIND_INDEX) {
+      const thumbX = Math.min(tasks[0].contact.x - behind * indexSpace, fretWireX(spec, THUMB_NEAREST_NUT));
       for (const across of THUMB_ACROSS_NECK) {
-        const thumbX = tasks[0].contact.x - behind * indexSpace;
         const thumbY = spec.neckCenterY + across * neckHalfWidth(spec, thumbX);
         const slope = (neckBackZ(spec, thumbX, thumbY + 0.002) - neckBackZ(spec, thumbX, thumbY - 0.002)) / 0.004;
         const press = this.thumbPresses[place].set(0, -slope, 1).normalize();
-        this.thumbGoals[place++]
-          .set(thumbX, thumbY, neckBackZ(spec, thumbX, thumbY))
-          .addScaledVector(press, -hand.thumb.tipRadius * this.unit);
+        this.thumbGoals[place++].set(thumbX, thumbY, neckBackZ(spec, thumbX, thumbY)).addScaledVector(press, -thumbRadius);
+      }
+    }
+    // Last resorts, beside the neck: hooked over its bass edge, then, for a hand that has come
+    // round in front of the neck high up, against its treble side. The thumb leans on the edge.
+    for (let side = 1; side >= -1; side -= 2) {
+      for (const behind of THUMB_BEHIND_INDEX) {
+        const thumbX = Math.min(tasks[0].contact.x - behind * indexSpace, fretWireX(spec, THUMB_NEAREST_NUT));
+        const edgeY = spec.neckCenterY + side * neckHalfWidth(spec, thumbX);
+        const edgeZ = THREE.MathUtils.lerp(neckBackZ(spec, thumbX, edgeY), fretboardZ(spec, thumbX, edgeY), THUMB_BESIDE_NECK_HEIGHT);
+        this.thumbPresses[place].set(0, -side, 0);
+        this.thumbGoals[place++].set(thumbX, edgeY + side * thumbRadius, edgeZ);
       }
     }
 
@@ -1033,14 +1059,15 @@ export class FrettingHand {
       this.pushRequirement(Math.max(0, knuckle.y - edge) / UNIT_HAND_PLACE);
     }
 
-    // The thumb must reach its place on the back of the neck within its joints' ranges. It rests
-    // wherever on the neck it reaches most easily; earlier places win a tie.
+    // The thumb must reach its place on the neck within its joints' ranges. It rests wherever it
+    // reaches most easily, counting a place beside the neck as if it were that much harder to
+    // reach than it is; earlier places win a tie.
     const thumb = hand.thumb;
     const thumbBase = scratchA.copy(thumb.base).multiplyScalar(unit).applyQuaternion(this.rotation).add(this.wrist);
     let easiest = Infinity;
     for (let place = 0; place < THUMB_PLACES && easiest > 0; place++) {
       const miss = this.aimThumb(this.thumbGoals[place]);
-      const strain = miss.reach * unit + (miss.spread + miss.knuckle) * thumbBase.distanceTo(this.thumbGoals[place]);
+      const strain = miss.reach * unit + (miss.spread + miss.knuckle) * thumbBase.distanceTo(this.thumbGoals[place]) + thumbPlaceHandicap(place);
       if (strain < easiest) {
         easiest = strain;
         this.thumbPlace = place;
@@ -1050,9 +1077,13 @@ export class FrettingHand {
     const thumbDistance = thumbBase.distanceTo(thumbGoal);
     const thumbMiss = this.aimThumb(thumbGoal);
     this.computeDigit(thumb, THUMB * DIGIT_ANGLE_COUNT);
-    this.pushPreference((thumbMiss.reach * unit) / UNIT_THUMB_REACH);
+    this.pushPreference((thumbMiss.reach * unit + thumbPlaceHandicap(this.thumbPlace)) / UNIT_THUMB_REACH);
     this.pushPreference((thumbMiss.spread * thumbDistance) / UNIT_THUMB_REACH);
     this.pushPreference((thumbMiss.knuckle * thumbDistance) / UNIT_THUMB_REACH);
+    // A thumb that cannot fold up far enough ends inside the neck: the hand has to give it room.
+    const thumbTip = this.joints[THUMB * 4 + 3];
+    const thumbRoom = neckDistance(spec, thumbTip.x, thumbTip.y, thumbTip.z) - thumb.tipRadius * unit * THUMB_TIP_FIRMNESS;
+    this.pushRequirement(Math.max(0, -thumbRoom) / UNIT_CLEARANCE);
 
     // No skin of the hand may be inside the neck: fingers and thumb come round it, the palm stays off it.
     this.frameHand();
@@ -1496,6 +1527,9 @@ export class FrettingHand {
       if (stoppedElsewhere) continue;
       const gap = Math.min(this.skinOverString(spec, f, course, task.fret), BARRE_FIT_SHIFT_MAX);
       miss += gap > 0 ? (gap * BARRE_FLOAT_WEIGHT) ** 2 : gap * gap;
+      // Flesh gives way to a string, not to the fretboard under it.
+      const inBoard = -gap - (frettedStringTopZ(spec, course, task.contact.x) - fretboardZ(spec, task.contact.x, courseY(spec, course, task.contact.x)));
+      if (inBoard > 0) miss += (inBoard * BARRE_BOARD_WEIGHT) ** 2;
     }
     return miss;
   }
@@ -1698,14 +1732,11 @@ export class FrettingHand {
           this.computeDigit(finger, o);
 
           let cost = Math.abs(spread - waitingSpread) / IDLE_UNIT_SPREAD + Math.abs(middle - waitingMiddle) / IDLE_UNIT_MIDDLE_JOINT;
-          const clearance = this.skinClearance(spec, f);
-          if (option < 2 && clearance < Infinity) cost += option * IDLE_HIGH_HOVER_COST;
-          else if (option >= 2 && clearance === Infinity) cost += IDLE_BESIDE_NECK_COST;
-          else continue;
+          cost += option === 0 ? 0 : option === 1 ? IDLE_HIGH_HOVER_COST : IDLE_HELD_COST;
 
-          // Neighbours that are busy, or idle and placed already (lower fingers come first), and the neck.
-          // A hovering finger's height is set on its skin at the end, so only the neck counts against it here.
-          let overlap = this.skinDepthInNeck(spec, f);
+          // What it must keep out of: the strings, the neck, and its neighbours that are busy, or
+          // idle and placed already (lower fingers come first).
+          let overlap = Math.max(HOVER_HEIGHT_MIN - this.skinClearance(spec, f), this.skinDepthInNeck(spec, f));
           if (f > 0) overlap = Math.max(overlap, this.fingerOverlap(f, f - 1));
           if (f + 1 < FINGER_COUNT && this.tasks[f + 1].kind !== 0) overlap = Math.max(overlap, this.fingerOverlap(f, f + 1));
           cost += (overlap / 0.001) * IDLE_OVERLAP_WEIGHT;
@@ -1770,22 +1801,24 @@ export class FrettingHand {
   }
 
   /**
-   * Rests the thumb on the back of the neck, at whichever of its places leaves the least of it
-   * inside the neck or, failing that, floating off it; the place the search found easiest to reach
-   * wins unless another is clearly better.
+   * Rests the thumb on the neck: at the place the search found easiest to reach if it settles
+   * there, else at the first of its places, in their order of preference, where it does, else
+   * where it ends least badly.
    */
   private placeThumb(spec: GuitarGeometrySpec): void {
     const easiest = this.thumbPlace;
-    let best = this.settleThumb(spec, easiest) - THUMB_PLACE_ADVANTAGE;
-    for (let place = 0; place < THUMB_PLACES && best > -THUMB_PLACE_ADVANTAGE; place++) {
-      if (place === easiest) continue;
-      const miss = this.settleThumb(spec, place);
+    let best = Infinity;
+    let last = -1;
+    for (let candidate = -1; candidate < THUMB_PLACES && best > THUMB_SETTLED; candidate++) {
+      last = candidate < 0 ? easiest : candidate;
+      if (candidate === easiest) continue;
+      const miss = this.settleThumb(spec, last);
       if (miss < best) {
         best = miss;
-        this.thumbPlace = place;
+        this.thumbPlace = last;
       }
     }
-    this.settleThumb(spec, this.thumbPlace);
+    if (last !== this.thumbPlace) this.settleThumb(spec, this.thumbPlace);
   }
 
   /**
@@ -1802,7 +1835,7 @@ export class FrettingHand {
     const vertices = thumb.skinVertices;
     const positions = this.skinPositions;
     let nearest = 0;
-    for (let round = 0; round <= PAD_SETTLE_ROUNDS; round++) {
+    for (let round = 0; round <= THUMB_SETTLE_ROUNDS; round++) {
       this.aimThumb(goal);
       this.computeDigit(thumb, o);
       this.poseSkin(vertices);
@@ -1811,13 +1844,19 @@ export class FrettingHand {
         const v = vertices[i] * 3;
         nearest = Math.min(nearest, neckDistance(spec, positions[v], positions[v + 1], positions[v + 2]));
       }
-      if (round === PAD_SETTLE_ROUNDS) break;
+      if (round === THUMB_SETTLE_ROUNDS) break;
       // Positive: the thumb is still short of the neck; negative: its deepest point is that far inside.
       goal.addScaledVector(press, nearest);
       if (goal.distanceTo(start) > MAX_PAD_CORRECTION) goal.sub(start).setLength(MAX_PAD_CORRECTION).add(start);
     }
     return nearest < 0 ? -nearest * THUMB_INSIDE_WEIGHT : nearest;
   }
+}
+
+/** How much harder than it is a thumb place counts as being to reach: nothing on the back of the neck, more beside it. */
+function thumbPlaceHandicap(place: number): number {
+  const onBack = THUMB_ACROSS_NECK.length * THUMB_BEHIND_INDEX.length;
+  return place < onBack ? 0 : place < onBack + THUMB_BEHIND_INDEX.length ? THUMB_OVER_EDGE_HANDICAP : THUMB_BESIDE_NECK_HANDICAP;
 }
 
 /** Distance from the bone to the pad of a straight digit, `travel` along it from its first joint (model units). */
