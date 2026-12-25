@@ -5,6 +5,7 @@ import {
   DIGIT_ANGLE_COUNT,
   orientBoneAxes,
   poseDigit,
+  PAD_PROFILE_SAMPLES,
   solveTwoBoneArmIK,
   TIP_SKIN_STRIDE,
   type ArmRig,
@@ -63,6 +64,8 @@ const THUMB_BASE_MIN = -35 * DEG;
 const THUMB_BASE_MAX = 55 * DEG;
 const THUMB_MIDDLE_MAX = 55 * DEG;
 const THUMB_END_MAX = 70 * DEG;
+/** How far the elbow may swing round the line from shoulder to wrist, either way from where its pole puts it. */
+const ELBOW_SWING_LIMIT = 30 * DEG;
 /** Wrist range: flexion (toward the palm, positive) or extension, and sideways deviation. */
 const WRIST_FLEX_LIMIT = 60 * DEG;
 const WRIST_DEVIATION_LIMIT = 26 * DEG;
@@ -76,8 +79,15 @@ const PRESS_NEAREST = 0.2;
 const PRESS_FURTHEST = 0.8;
 /** Fingertips side by side may squeeze together to this share of their combined radii. */
 const PAD_SQUEEZE = 0.9;
-/** A barring finger reaches this far past the last string it stops. */
+/** The end of a barring finger lies this far past the string its tip stops. */
 const BARRE_OVERSHOOT = 0.004;
+/** A barring finger may bend this much at its two outer joints to lie on all of its strings. */
+const BARRE_BEND_MAX = 18 * DEG;
+/** Steps of the search that lays a barring finger on its strings: first step size, and how often it is halved. */
+const BARRE_FIT_STEP = 4 * DEG;
+const BARRE_FIT_HALVINGS = 7;
+/** Weight of the outer joints' bend against the gaps to the strings (per radian, in metres of gap). */
+const BARRE_BEND_COST = 0.002;
 /** Height of an unused fingertip above the strings, and how high it may rise to stay out of a busy finger's way. */
 const HOVER_HEIGHT = 0.009;
 const HOVER_HEIGHT_MAX = 0.012;
@@ -121,6 +131,7 @@ const UNIT_OVERLAP = 0.001;
 const UNIT_STRING_CLEARANCE = 0.0006;
 const UNIT_THUMB_REACH = 0.002;
 const UNIT_ARM_REACH = 0.005;
+const UNIT_ELBOW_SWING = 30 * DEG;
 const UNIT_HAND_PLACE = 0.004;
 const UNIT_BARRE_SLANT = 0.001;
 /** Joint angles a relaxed fretting finger settles at. */
@@ -166,7 +177,7 @@ const SEARCH_STEP_ATTEMPTS = 6;
 const SEARCH_MIN_GAIN = 1e-4;
 const SEARCH_POSITION_STEP = 0.0002;
 const SEARCH_ANGLE_STEP = 0.002;
-const SEARCH_PARAMETERS = 6;
+const SEARCH_PARAMETERS = 7;
 const MAX_RESIDUALS = 96;
 /** Rounds of settling a pad on the fingertip's real skin. */
 const PAD_SETTLE_ROUNDS = 4;
@@ -192,11 +203,14 @@ class HandPlacement {
   public readonly wrist = new THREE.Vector3();
   public readonly rotation = new THREE.Quaternion();
   public readonly angles = new Float32Array(DIGIT_COUNT * DIGIT_ANGLE_COUNT);
+  /** Radians the elbow is swung round the line from shoulder to wrist, away from where the caller's pole puts it. */
+  public elbowSwing = 0;
 
   public copy(other: HandPlacement): this {
     this.wrist.copy(other.wrist);
     this.rotation.copy(other.rotation);
     this.angles.set(other.angles);
+    this.elbowSwing = other.elbowSwing;
     return this;
   }
 }
@@ -238,6 +252,7 @@ const elbowWorld = new THREE.Vector3();
 const forearmDir = new THREE.Vector3();
 const parentRotation = new THREE.Quaternion();
 const scaleProbe = new THREE.Vector3();
+const swungPole = new THREE.Vector3();
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -328,6 +343,7 @@ export class FrettingHand {
   // Search state: the candidate hand pose, in guitar space.
   private readonly wrist = new THREE.Vector3();
   private readonly rotation = new THREE.Quaternion();
+  private elbowSwing = 0;
   private readonly inverse = new THREE.Quaternion();
   private readonly angles = new Float32Array(DIGIT_COUNT * DIGIT_ANGLE_COUNT);
   private readonly tasks: FingerTask[] = [];
@@ -357,6 +373,8 @@ export class FrettingHand {
   private readonly step = new Float64Array(SEARCH_PARAMETERS);
   private readonly triedWrist = new THREE.Vector3();
   private readonly triedRotation = new THREE.Quaternion();
+  private triedSwing = 0;
+  private readonly finalistSwings = new Float64Array(SEED_FINALISTS + 1);
   private readonly finalistWrists = Array.from({ length: SEED_FINALISTS + 1 }, () => new THREE.Vector3());
   private readonly finalistRotations = Array.from({ length: SEED_FINALISTS + 1 }, () => new THREE.Quaternion());
   private readonly finalistCosts = new Float64Array(SEED_FINALISTS + 1);
@@ -461,6 +479,7 @@ export class FrettingHand {
       const current = this.current;
       current.wrist.lerpVectors(this.from.wrist, placement.wrist, eased);
       current.rotation.slerpQuaternions(this.from.rotation, placement.rotation, eased);
+      current.elbowSwing = this.from.elbowSwing + (placement.elbowSwing - this.from.elbowSwing) * eased;
       for (let o = 0; o < current.angles.length; o++) {
         current.angles[o] = this.from.angles[o] + (placement.angles[o] - this.from.angles[o]) * eased;
       }
@@ -475,7 +494,9 @@ export class FrettingHand {
     // Bring the arm to the hand's place on the guitar, then pose the hand and digits.
     worldWrist.copy(this.current.wrist).applyMatrix4(guitarMatrixWorld);
     worldHandRotation.copy(guitarRotation).multiply(this.current.rotation);
-    solveTwoBoneArmIK(arm.upper, arm.fore, arm.hand, worldWrist, elbowPole);
+    arm.upper.getWorldPosition(scratchA);
+    swungPole.copy(elbowPole).applyAxisAngle(scratchB.copy(worldWrist).sub(scratchA).normalize(), this.current.elbowSwing);
+    solveTwoBoneArmIK(arm.upper, arm.fore, arm.hand, worldWrist, swungPole);
 
     arm.fore.getWorldPosition(elbowWorld);
     arm.hand.getWorldPosition(scratchA);
@@ -519,7 +540,7 @@ export class FrettingHand {
     this.inverse.copy(this.rotation).invert();
     for (let f = 0; f < FINGER_COUNT; f++) {
       const task = this.tasks[f];
-      if (task.kind === 2) this.solveBarre(f);
+      if (task.kind === 2) this.solveBarre(spec, f);
       else if (task.kind === 1) this.settlePad(f);
     }
     for (let f = 0; f < FINGER_COUNT; f++) {
@@ -530,6 +551,7 @@ export class FrettingHand {
     const placement = new HandPlacement();
     placement.wrist.copy(this.wrist);
     placement.rotation.copy(this.rotation);
+    placement.elbowSwing = this.elbowSwing;
     placement.angles.set(this.angles);
     return placement;
   }
@@ -591,8 +613,8 @@ export class FrettingHand {
         if (task.kind === 2) {
           const endCourse = courseOfString(spec, placement.barreToString);
           task.barreEnd.set(x, courseY(spec, endCourse, x), frettedStringTopZ(spec, endCourse, x));
-          // The fingertip itself lies just past the string the barre starts on.
-          task.contact.y += BARRE_OVERSHOOT;
+          // The fingertip's end lies just past the string the barre starts on.
+          task.contact.y += BARRE_OVERSHOOT - hand.fingers[f].tipRadius * this.unit;
         }
       }
     }
@@ -670,10 +692,12 @@ export class FrettingHand {
                 costs[k] = costs[k - 1];
                 this.finalistWrists[k].copy(this.finalistWrists[k - 1]);
                 this.finalistRotations[k].copy(this.finalistRotations[k - 1]);
+                this.finalistSwings[k] = this.finalistSwings[k - 1];
               }
               costs[slot] = cost;
               this.finalistWrists[slot].copy(this.wrist);
               this.finalistRotations[slot].copy(this.rotation);
+              this.finalistSwings[slot] = this.elbowSwing;
             }
           }
         }
@@ -686,6 +710,7 @@ export class FrettingHand {
     for (let k = 0; k < SEED_FINALISTS; k++) {
       this.wrist.copy(this.finalistWrists[k]);
       this.rotation.copy(this.finalistRotations[k]);
+      this.elbowSwing = this.finalistSwings[k];
       this.resetGoals();
       this.requirementsOnly = true;
       this.search(spec);
@@ -696,11 +721,13 @@ export class FrettingHand {
         best = cost;
         bestWrist.copy(this.wrist);
         bestRotation.copy(this.rotation);
+        this.finalistSwings[SEED_FINALISTS] = this.elbowSwing;
         for (let f = 0; f < FINGER_COUNT; f++) this.bestGoals[f].copy(this.tasks[f].goal);
       }
     }
     this.wrist.copy(bestWrist);
     this.rotation.copy(bestRotation);
+    this.elbowSwing = this.finalistSwings[SEED_FINALISTS];
     for (let f = 0; f < FINGER_COUNT; f++) this.tasks[f].goal.copy(this.bestGoals[f]);
     this.evaluate(spec);
   }
@@ -745,6 +772,7 @@ export class FrettingHand {
     forward.x = Math.sin(yaw) * thumbSide;
     palm.multiplyScalar(Math.cos(roll)).addScaledVector(scratchC.crossVectors(forward, palm), Math.sin(roll));
     setRotationFromAxes(this.rotation, arm.handFingerAxis, arm.handPalmAxis, forward, palm);
+    this.elbowSwing = 0;
 
     // Along the neck, the busy fingers' knuckles line up with the places they press (all four
     // knuckles with their waiting places when none is busy).
@@ -789,15 +817,17 @@ export class FrettingHand {
       this.baseResiduals.set(this.residuals);
       this.triedWrist.copy(this.wrist);
       this.triedRotation.copy(this.rotation);
+      this.triedSwing = this.elbowSwing;
 
       // Numeric Jacobian: nudge each of the six freedoms in turn.
       for (let p = 0; p < n; p++) {
-        this.nudge(p, p < 3 ? SEARCH_POSITION_STEP : SEARCH_ANGLE_STEP);
-        this.evaluate(spec);
         const h = p < 3 ? SEARCH_POSITION_STEP : SEARCH_ANGLE_STEP;
+        this.nudge(p, h);
+        this.evaluate(spec);
         for (let r = 0; r < count; r++) this.jacobian[r * n + p] = (this.residuals[r] - this.baseResiduals[r]) / h;
         this.wrist.copy(this.triedWrist);
         this.rotation.copy(this.triedRotation);
+        this.elbowSwing = this.triedSwing;
       }
       this.gradient.fill(0);
       this.normal.fill(0);
@@ -822,6 +852,7 @@ export class FrettingHand {
           }
           this.wrist.copy(this.triedWrist);
           this.rotation.copy(this.triedRotation);
+          this.elbowSwing = this.triedSwing;
         }
         damping *= 4;
       }
@@ -831,10 +862,14 @@ export class FrettingHand {
     return cost;
   }
 
-  /** Moves the candidate hand along one of its six freedoms: 0-2 translate, 3-5 turn about the guitar's axes. */
+  /** Moves the candidate along one of its freedoms: 0-2 translate the hand, 3-5 turn it about the guitar's axes, 6 swings the elbow. */
   private nudge(parameter: number, amount: number): void {
     if (parameter < 3) {
       this.wrist.setComponent(parameter, this.wrist.getComponent(parameter) + amount);
+      return;
+    }
+    if (parameter === 6) {
+      this.elbowSwing += amount;
       return;
     }
     scratchA.set(parameter === 3 ? 1 : 0, parameter === 4 ? 1 : 0, parameter === 5 ? 1 : 0);
@@ -883,9 +918,8 @@ export class FrettingHand {
         // on that string too, inside the same fret space.
         const knuckle = this.joints[f * 4];
         const travel = (task.barreEnd.y - knuckle.y) / (Math.abs(this.digitAlong.y) > 0.05 ? this.digitAlong.y : 0.05);
-        const phalanx = travel < finger.chain.lengths[0] * unit ? 0 : travel < (finger.chain.lengths[0] + finger.chain.lengths[1]) * unit ? 1 : 2;
-        const padDepth = (finger.radii[phalanx] + finger.fleshOffsets[phalanx]) * unit;
-        this.pushRequirement((knuckle.z + travel * this.digitAlong.z - padDepth - task.barreEnd.z) / UNIT_REACH);
+        const padDepth = padDepthAt(finger, travel / unit) * unit;
+        this.pushRequirement((knuckle.z + travel * this.digitAlong.z + padDepth * this.digitAcross.z - task.barreEnd.z) / UNIT_REACH);
         this.pushRequirement((knuckle.x + travel * this.digitAlong.x - task.barreEnd.x) / UNIT_BARRE_SLANT);
         continue;
       }
@@ -964,7 +998,8 @@ export class FrettingHand {
     }
 
     // Wrist: comfortable for the forearm that comes from this shoulder.
-    computeTwoBoneJoints(this.shoulder, this.upperLength, this.foreLength, this.wrist, this.pole, this.pole, scratchB, scratchC);
+    swungPole.copy(this.pole).applyAxisAngle(scratchB.copy(this.wrist).sub(this.shoulder).normalize(), this.elbowSwing);
+    computeTwoBoneJoints(this.shoulder, this.upperLength, this.foreLength, this.wrist, swungPole, swungPole, scratchB, scratchC);
     const forearm = scratchC.copy(this.wrist).sub(scratchB).normalize().applyQuaternion(this.inverse);
     const arm = this.arm;
     const alongHand = forearm.dot(arm.handFingerAxis);
@@ -979,6 +1014,8 @@ export class FrettingHand {
     this.pushRequirement(excess(deviation, -WRIST_DEVIATION_LIMIT, WRIST_DEVIATION_LIMIT) / UNIT_WRIST_LIMIT);
     const armLength = (this.upperLength + this.foreLength) * ARM_REACH_SHARE;
     this.pushRequirement(Math.max(0, this.shoulder.distanceTo(this.wrist) - armLength) / UNIT_ARM_REACH);
+    this.pushRequirement(excess(this.elbowSwing, -ELBOW_SWING_LIMIT, ELBOW_SWING_LIMIT) / UNIT_WRIST_LIMIT);
+    this.pushPreference(this.elbowSwing / UNIT_ELBOW_SWING);
 
     // Nothing else holds a hand with few busy fingers along the neck: keep its knuckles by its frets.
     const middleKnuckleX = (this.joints[4].x + this.joints[8].x) / 2;
@@ -1229,9 +1266,75 @@ export class FrettingHand {
     this.reachFor(f, this.toHand(task.goal, this.localGoal));
   }
 
-  /** Final angles of a barring finger: straight, from the knuckle to the fingertip's goal. */
-  private solveBarre(f: number): void {
+  /**
+   * Final angles of a barring finger: from the straight finger the search aimed, its knuckle and a
+   * slight bend of its outer joints are adjusted until its pad lies on every string it has to stop.
+   */
+  private solveBarre(spec: GuitarGeometrySpec, f: number): void {
+    const o = f * DIGIT_ANGLE_COUNT;
     this.aimStraight(f, this.toHand(this.tasks[f].goal, this.localGoal));
+    let miss = this.barreMiss(spec, f);
+    let step = BARRE_FIT_STEP;
+    for (let halving = 0; halving < BARRE_FIT_HALVINGS; halving++) {
+      for (let joint = 1; joint <= 3; joint++) {
+        const min = joint === 1 ? KNUCKLE_MIN : 0;
+        const max = joint === 1 ? KNUCKLE_MAX : BARRE_BEND_MAX;
+        for (let direction = -1; direction <= 1; direction += 2) {
+          const before = this.angles[o + joint];
+          this.angles[o + joint] = clamp(before + direction * step, min, max);
+          const tried = this.barreMiss(spec, f);
+          if (tried < miss) miss = tried;
+          else this.angles[o + joint] = before;
+        }
+      }
+      step /= 2;
+    }
+    this.computeDigit(this.hand!.fingers[f], o);
+  }
+
+  /**
+   * How badly a barring finger with its current angles misses the strings it has to stop: the sum
+   * of the squared gaps between its pad and each of them, plus a little for bending. Strings another
+   * finger stops further up the neck do not need the barre.
+   */
+  private barreMiss(spec: GuitarGeometrySpec, f: number): number {
+    const finger = this.hand!.fingers[f];
+    const unit = this.unit;
+    const task = this.tasks[f];
+    const o = f * DIGIT_ANGLE_COUNT;
+    this.digitFrame(finger, this.angles[o]);
+    this.digitForward.applyQuaternion(this.rotation);
+    this.digitPalmward.copy(finger.palmward).applyQuaternion(this.rotation);
+    const lastCourse = Math.round((courseCount(spec) - 1) * (0.5 - (task.barreEnd.y - spec.neckCenterY) / (courseY(spec, 0, task.barreEnd.x) - courseY(spec, courseCount(spec) - 1, task.barreEnd.x))));
+
+    let miss = (this.angles[o + 2] + this.angles[o + 3]) * BARRE_BEND_COST;
+    miss *= miss;
+    for (let course = task.course; course <= lastCourse; course++) {
+      let stoppedElsewhere = false;
+      for (let other = 0; other < FINGER_COUNT; other++) {
+        stoppedElsewhere ||= other !== f && this.tasks[other].kind !== 0 && this.tasks[other].course === course && this.tasks[other].fret > task.fret;
+      }
+      if (stoppedElsewhere) continue;
+      const stringY = courseY(spec, course, task.contact.x);
+      // Walk the three phalanges to the one that passes over this string.
+      const start = scratchA.copy(finger.base).multiplyScalar(unit).applyQuaternion(this.rotation).add(this.wrist);
+      let inclination = 0;
+      for (let j = 0; j < 3; j++) {
+        inclination += this.angles[o + 1 + j];
+        const along = scratchB.copy(this.digitForward).multiplyScalar(Math.cos(inclination)).addScaledVector(this.digitPalmward, Math.sin(inclination));
+        const length = (j < 2 ? finger.chain.lengths[j] : finger.tipLength) * unit;
+        const travel = Math.abs(along.y) > 1e-4 ? (stringY - start.y) / along.y : -1;
+        if (travel >= 0 && (travel <= length || j === 2)) {
+          const acrossZ = -this.digitForward.z * Math.sin(inclination) + this.digitPalmward.z * Math.cos(inclination);
+          const depth = finger.padProfile[j * PAD_PROFILE_SAMPLES + Math.min(PAD_PROFILE_SAMPLES - 1, Math.floor((travel / length) * PAD_PROFILE_SAMPLES))] * unit;
+          const gap = start.z + along.z * Math.min(travel, length) + acrossZ * depth - frettedStringTopZ(spec, course, task.contact.x);
+          miss += gap * gap;
+          break;
+        }
+        start.addScaledVector(along, length);
+      }
+    }
+    return miss;
   }
 
   /**
@@ -1452,6 +1555,17 @@ export class FrettingHand {
     }
     this.aimThumb(goal);
   }
+}
+
+/** Distance from the bone to the pad of a straight digit, `travel` along it from its first joint (model units). */
+function padDepthAt(digit: DigitModel, travel: number): number {
+  const lengths = digit.chain.lengths;
+  let phalanx = 0;
+  let within = travel;
+  while (phalanx < 2 && within > lengths[phalanx]) within -= lengths[phalanx++];
+  const length = phalanx < 2 ? lengths[phalanx] : digit.tipLength;
+  const station = clamp(Math.floor((within / length) * PAD_PROFILE_SAMPLES), 0, PAD_PROFILE_SAMPLES - 1);
+  return digit.padProfile[phalanx * PAD_PROFILE_SAMPLES + station];
 }
 
 /**

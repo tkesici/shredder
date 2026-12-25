@@ -533,9 +533,16 @@ export interface DigitModel {
    * tell where it is once the joint bends. Contact is found on these.
    */
   readonly tipSkin: Float32Array;
+  /**
+   * How far the skin on the pad side lies from the bone, at PAD_PROFILE_SAMPLES evenly spaced
+   * stations along each of the three phalanges in turn (the last one measured to the fingertip's
+   * end). A finger laid flat across strings touches them with this surface.
+   */
+  readonly padProfile: Float32Array;
 }
 
 export const TIP_SKIN_STRIDE = 7;
+export const PAD_PROFILE_SAMPLES = 6;
 
 /** The digits of one hand, ready to be posed by angles. */
 export interface HandModel {
@@ -564,6 +571,8 @@ const RIGID_SKIN_WEIGHT = 0.5;
 interface PhalanxSkin {
   /** (along, palmward, hinge) triples of the vertices bound to the phalanx. */
   readonly points: number[];
+  /** Greatest palmward reach of the skin's triangles at each station along the phalanx (-Infinity where none crosses). */
+  readonly profile: Float32Array;
   /** Last phalanx only, per vertex: the same triple in the middle phalanx's frame, then the weight on the last phalanx. */
   readonly blend: number[];
 }
@@ -658,6 +667,15 @@ function createDigitModel(
     left = Math.min(left, tipPoints[o + 2]);
     right = Math.max(right, tipPoints[o + 2]);
   }
+  // Stations no triangle crossed (a coarse mesh) take the phalanx's overall pad depth.
+  const padProfile = new Float32Array(3 * PAD_PROFILE_SAMPLES);
+  for (let j = 0; j < 3; j++) {
+    for (let i = 0; i < PAD_PROFILE_SAMPLES; i++) {
+      const measured = skin[j].profile[i];
+      padProfile[j * PAD_PROFILE_SAMPLES + i] = Number.isFinite(measured) ? measured : radii[j] + fleshOffsets[j];
+    }
+  }
+
   const tipSkin = new Float32Array((tipPoints.length / 3) * TIP_SKIN_STRIDE);
   for (let v = 0; v < tipPoints.length / 3; v++) {
     tipSkin.set(tipPoints.slice(v * 3, v * 3 + 3), v * TIP_SKIN_STRIDE);
@@ -684,6 +702,7 @@ function createDigitModel(
     tipCentre,
     tipRadius,
     tipSkin,
+    padProfile,
   };
 }
 
@@ -728,11 +747,7 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
   const skin: PhalanxSkin[][] = [];
   const boneRotation = new THREE.Quaternion();
   chains.forEach((chain, d) => {
-    skin.push([
-      { points: [], blend: [] },
-      { points: [], blend: [] },
-      { points: [], blend: [] },
-    ]);
+    skin.push([0, 1, 2].map(() => ({ points: [], blend: [], profile: new Float32Array(PAD_PROFILE_SAMPLES).fill(-Infinity) })));
     const hinge = new THREE.Vector3().crossVectors(frames[d].forward, frames[d].palmward).applyQuaternion(handRotation);
     for (let j = 0; j < 3; j++) {
       const joint = chain.joints[j];
@@ -753,12 +768,16 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
   const middleKnuckleSide = arm.fingers[1].joints[0].position.dot(arm.handThumbSideAxis) * worldScale;
   const vertex = new THREE.Vector3();
   const skinPoint = new THREE.Vector3();
+  const skinMeshes: Array<{ index: THREE.BufferAttribute; vertexSlots: Int8Array; vertexPositions: Float32Array }> = [];
   model.traverse((object) => {
     const mesh = object as THREE.SkinnedMesh;
     if (!mesh.isSkinnedMesh || !mesh.skeleton.bones.includes(arm.hand as THREE.Bone)) return;
     const slotOfBone = mesh.skeleton.bones.map((bone) => (bone === arm.hand ? -2 : (boneSlots.get(bone) ?? -1)));
     const skinIndex = mesh.geometry.attributes.skinIndex;
     const skinWeight = mesh.geometry.attributes.skinWeight;
+    // Digit skin vertices of this mesh: their bone slot and world position, for the triangle pass below.
+    const vertexSlots = new Int8Array(skinIndex.count).fill(-1);
+    const vertexPositions = new Float32Array(skinIndex.count * 3);
     for (let i = 0; i < skinIndex.count; i++) {
       let slot = -1;
       let weight = 0;
@@ -777,6 +796,8 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
         palm.high = Math.max(palm.high, vertex.dot(palmNormal));
         continue;
       }
+      vertexSlots[i] = slot;
+      vertex.toArray(vertexPositions, i * 3);
       const phalanx = skin[Math.floor(slot / 3)][slot % 3];
       if (slot % 3 === 2) {
         // Fingertip skin: where it is for the middle phalanx too, and how the two bones share it.
@@ -792,7 +813,46 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
       const axes = boneAxes[slot];
       phalanx.points.push(vertex.dot(axes[0]), vertex.dot(axes[1]), vertex.dot(axes[2]));
     }
+
+    if (mesh.geometry.index) skinMeshes.push({ index: mesh.geometry.index, vertexSlots, vertexPositions });
   });
+
+  // Pad profile: where the skin's triangles cross each station along each phalanx, how far palmward
+  // they reach. Vertices alone are too sparse for that on a coarse hand. The last phalanx is
+  // measured as far as its skin goes, which a rig's tip joint may fall short of.
+  const stationLengths = chains.map((chain, d) => {
+    let tipLength = chain.lengths[2];
+    for (let o = 0; o < skin[d][2].points.length; o += 3) tipLength = Math.max(tipLength, skin[d][2].points[o]);
+    return [chain.lengths[0], chain.lengths[1], tipLength];
+  });
+  const along = [0, 0, 0];
+  const palmward = [0, 0, 0];
+  for (const { index, vertexSlots, vertexPositions } of skinMeshes) {
+    for (let t = 0; t < index.count; t += 3) {
+      const corners = [index.getX(t), index.getX(t + 1), index.getX(t + 2)];
+      const digit = Math.floor(vertexSlots[corners[0]] / 3);
+      if (corners.some((corner) => vertexSlots[corner] < 0 || Math.floor(vertexSlots[corner] / 3) !== digit)) continue;
+      for (let j = 0; j < 3; j++) {
+        const slot = digit * 3 + j;
+        if (!corners.some((corner) => vertexSlots[corner] === slot)) continue;
+        for (let k = 0; k < 3; k++) {
+          skinPoint.fromArray(vertexPositions, corners[k] * 3).sub(boneOrigins[slot]).divideScalar(worldScale);
+          along[k] = skinPoint.dot(boneAxes[slot][0]);
+          palmward[k] = skinPoint.dot(boneAxes[slot][1]);
+        }
+        const profile = skin[digit][j].profile;
+        for (let i = 0; i < PAD_PROFILE_SAMPLES; i++) {
+          const station = ((i + 0.5) / PAD_PROFILE_SAMPLES) * stationLengths[digit][j];
+          for (let k = 0; k < 3; k++) {
+            const next = (k + 1) % 3;
+            if (along[k] - station > 0 === along[next] - station > 0) continue;
+            const reach = palmward[k] + ((station - along[k]) / (along[next] - along[k])) * (palmward[next] - palmward[k]);
+            if (reach > profile[i]) profile[i] = reach;
+          }
+        }
+      }
+    }
+  }
 
   const digits = chains.map((chain, d) => createDigitModel(chain, frames[d].forward, frames[d].palmward, frames[d].side, handInverse, skin[d]));
   const hasPalm = palm.high > palm.low;
