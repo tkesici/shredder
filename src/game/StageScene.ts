@@ -883,6 +883,7 @@ export class StageScene {
     for (const venue of this.venueCache.values()) venue.arena.dispose();
     this.venueCache.clear();
 
+    this.lightRig.dispose();
     for (const root of [this.scene, this.thumbScene, this.lightRig.haze]) {
       root.traverse((obj) => {
         const mesh = obj as THREE.Mesh;

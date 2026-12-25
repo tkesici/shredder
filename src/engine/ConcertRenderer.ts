@@ -774,6 +774,8 @@ export class ConcertRenderer {
     this.envTargets.clear();
     this.pmrem.dispose();
     this.depthProbeTarget.dispose();
+    for (const standIn of this.shadowStandIns.values()) standIn.dispose();
+    this.shadowStandIns.clear();
     for (const target of [this.sceneTarget, this.sceneWarmTarget, this.insetTarget, this.insetWarmTarget, this.hazeTarget]) {
       target.depthTexture?.dispose();
       target.dispose();

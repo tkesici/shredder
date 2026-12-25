@@ -165,7 +165,7 @@ const FLOOR_POOL_GAIN = 11;
 /** Darkening of the deck right under the lead's feet (0..1) and the radius it fades out over (metres). */
 const LEAD_CONTACT_STRENGTH = 0.4;
 const LEAD_CONTACT_RADIUS_M = 0.5;
-/** Height of that patch above the deck: clear of depth fighting, below the fixed patches' edge of sight. */
+/** Height of that patch above the deck, which keeps it clear of depth fighting with the planks. */
 const LEAD_CONTACT_LIFT_M = 0.004;
 
 /** Half-angle of the follow spot's cone (radians). */
@@ -255,12 +255,13 @@ const BEAM_VERTEX_SHADER = /* glsl */ `
   }
 `;
 
-// A shaft is evenly lit haze inside a cone. What reaches the eye along a view ray is proportional
-// to the length of the ray inside the cone, which has a closed form: the chord through a cylinder
-// of the cone's local radius, cut short by the lens, the far end, the eye and the first surface
-// behind it. Each pixel therefore gets the exact amount of lit haze in front of the scene: no ray
-// marching, a bright core that thins toward the rim, and a soft fade where the shaft meets the
-// floor or a performer.
+// A shaft is lit haze inside a cone. What reaches the eye along a view ray grows with the length
+// of the ray inside the cone, which has a closed form: the chord through a cylinder of the cone's
+// local radius, cut short by the lens, the far end, the eye and the first surface behind it. Each
+// pixel therefore gets the amount of lit haze in front of the scene without any ray marching: a
+// bright core that thins toward the rim and a soft fade where the shaft meets the floor or a
+// performer. That length is then weighted by how thin the light has become at that point of the
+// cone, by how much haze hangs at that height and by the direction the light is seen from.
 const BEAM_FRAGMENT_SHADER = /* glsl */ `
   // three.js only declares this one for vertex shaders; the same uniform serves both stages
   uniform mat4 projectionMatrix;
@@ -661,6 +662,16 @@ export class StageLightRig {
         .replace('#include <common>', `#include <common>\n${FLOOR_SPOT_PARS_GLSL}`)
         .replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>\n${FLOOR_SPOT_LIGHTS_GLSL}`);
     };
+  }
+
+  /**
+   * Frees what the rig holds outside the scene graph: its two shadow maps and the haze noise. Its
+   * meshes and materials are released by whoever disposes the scenes they are drawn in.
+   */
+  public dispose(): void {
+    this.key.shadow.dispose();
+    this.followSpot.shadow.dispose();
+    getHazeNoiseTexture().dispose();
   }
 
   private writeHanger(index: number, pivot: THREE.Vector3): void {
