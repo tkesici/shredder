@@ -1,0 +1,1 @@
+export default { root: '/tmp/claude-0/s/767637191183/scratchpad/wt-test', base: './', cacheDir: '/tmp/claude-0/s/767637191183/scratchpad/wt-test/.vite-cache', server: { hmr: false, port: 5179, strictPort: true }, clearScreen: false };

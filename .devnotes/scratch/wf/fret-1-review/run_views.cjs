@@ -1,0 +1,39 @@
+// usage: node run_views.cjs PORT outDir char "guitar:chord1|chord2:view1|view2" ... [--pitch -0.4]
+// views: sq sh nut back tre (third person, cam 2)  pov povz (first person, cam 1)
+const L = require('/tmp/claude-0/s/767637191183/scratchpad/tools/lib.cjs');
+const fs = require('fs'); const path = require('path');
+(async () => {
+  const port = +process.argv[2]; const outDir = process.argv[3]; const char = process.argv[4]; let specs = process.argv.slice(5);
+  let pitch = null; const pi = specs.indexOf('--pitch'); if (pi >= 0) { pitch = +specs[pi + 1]; specs.splice(pi, 2); }
+  fs.mkdirSync(outDir, { recursive: true });
+  const { browser, page, errors } = await L.open(port);
+  await L.enterStage(page, { char, guitar: 'strat', cam: 2, settleMs: 1200 });
+  await page.addScriptTag({ path: __dirname + '/rv_page.js' });
+  await page.evaluate(() => window.RV.init());
+  const t0 = Date.now(); let n = 0;
+  for (const sp of specs) {
+    const [guitar, chordsS, viewsS] = sp.split(':'); const views = viewsS.split('|');
+    const povViews = views.filter((v) => v.startsWith('pov')), tpViews = views.filter((v) => !v.startsWith('pov'));
+    for (const group of [tpViews, povViews]) {
+      if (!group.length) continue; const isPov = group === povViews;
+      const names = await page.evaluate(async ({ guitar, chordsS, isPov, pitch }) => {
+        const RV = window.RV; RV.setCam(isPov ? 1 : 2); RV.step(2); RV.setGuitar(guitar); RV.step(1); await RV.drain(isPov ? 'pov' : 'lead', 6000);
+        if (isPov && pitch !== null) RV.s.lookPitch = pitch;
+        const all = RV.chordList().map((c) => c.name); return chordsS === 'all' ? all : chordsS === 'open' ? all.slice(0, 10) : chordsS === 'power' ? all.slice(10) : chordsS.split('|');
+      }, { guitar, chordsS, isPov, pitch });
+      for (const chord of names) {
+        for (const view of group) {
+          const data = await page.evaluate(({ chord, view, isPov }) => {
+            const RV = window.RV; const c = RV.chordList().find((c) => c.name === chord);
+            RV.s.triggerGuitarHit('down', c.frets); RV.step(40);
+            return RV.view(isPov ? 'pov' : 'lead', view);
+          }, { chord, view, isPov });
+          const file = path.join(outDir, `${char}_${guitar}_${chord.replace(/[^A-Za-z0-9#]/g, '')}_${view}.jpg`);
+          fs.writeFileSync(file, Buffer.from(data.split(',')[1], 'base64')); n++;
+        }
+      }
+    }
+  }
+  console.error(`${n} images in ${((Date.now() - t0) / 1000).toFixed(1)} s; errors: ${errors.filter((e) => !/404/.test(e)).slice(0, 3).join(' | ')}`);
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });

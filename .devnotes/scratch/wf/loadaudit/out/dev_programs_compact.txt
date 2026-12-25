@@ -1,0 +1,85 @@
+# 0 boot    795 Std      d3s0p0h1        q=  4.1 dr=  236 m= 1 [OPAQUE MAP METALNESSMAP NORMALMAP ROUGHNESSMAP] <<stage×3 thumbs×1 t:guitar:strat×1>> objs:Mesh mats:
+# 1 boot    798 Std      d3s0p0h1        q= 30.6 dr=  236 m= 1 [OPAQUE COLOR MAP] <<stage×3 thumbs×4 t:guitar:strat×1 t:guitar:acoustic×1 t:guitar:12string×1 t:guitar:classical×1>> objs:GuitarDetailWood mats:
+# 2 boot    801 Std      d3s0p0h1        q=  1.4 dr=  236 m= 1 [OPAQUE COLOR] <<stage×3 thumbs×4 t:guitar:strat×1 t:guitar:acoustic×1 t:guitar:12string×1 t:guitar:classical×1>> objs:GuitarDetailMetal mats:
+# 3 boot   2083 Shader  EquirectangularToCub d0s0p0h0        q=  4.8 dr=    3 m= 0 [] <<>> objs: mats:
+# 4 boot   2095 Shader  SphericalGaussianBlu d0s0p0h0        q= 10.7 dr=   60 m= 0 [n=20] <<>> objs: mats:
+# 5 boot   2261 Phys     d3s3p1h1+sh1/0/0 q= 13.4 dr=  600 m= 4 [CLEARCOAT FOG SHADOWMAP] <<stage×4>> objs:GuitarPick,Mesh mats:
+# 6 boot   2498 Std      d3s3p1h1+sh1/0/0 q= 13.7 dr=  982 m= 6 [OPAQUE ENVMAP FOG MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<stage×8 thumbs×5 t:guitar:strat×1 venue:club×4 venue:festival×4 t:guitar:bass×1 t:guitar:acoustic×1 t:guitar:12string×1 t:guitar:classical×1>> objs:Mesh mats:
+# 7 boot   2539 Std      d3s3p1h1+sh1/0/0 q= 11.9 dr=  261 m= 1 [OPAQUE COLOR ENVMAP FOG MAP SHADOWMAP] <<stage×3 thumbs×4 t:guitar:strat×1 t:guitar:acoustic×1 t:guitar:12string×1 t:guitar:classical×1>> objs:GuitarDetailWood mats:
+# 8 boot   2597 Std      d3s3p1h1+sh1/0/0 q= 20.2 dr=  261 m= 1 [OPAQUE COLOR ENVMAP FOG SHADOWMAP] <<stage×3 thumbs×4 t:guitar:strat×1 t:guitar:acoustic×1 t:guitar:12string×1 t:guitar:classical×1>> objs:GuitarDetailMetal mats:
+# 9 boot   2678 Phys    AvatarBody d3s3p1h1+sh1/0/0 q= 17.2 dr= 1454 m= 9 [DOUBLE_SIDED FOG MAP NORMALMAP SHADOWMAP SKINNING] <<stage×18 t:char:alex×9>> objs:AvatarBody,AvatarHead mats:AvatarBody,AvatarHead
+#10 boot   2747 Phys    AvatarEyelashes d3s3p1h1+sh1/0/0 q= 21.3 dr=  204 m= 1 [DOUBLE_SIDED FOG SHADOWMAP SKINNING] <<stage×2 t:char:alex×1>> objs:AvatarEyelashes mats:AvatarEyelashes
+#11 boot   2819 Shader   d0s0p0h0        q=  5.1 dr=  280 m= 1 [DOUBLE_SIDED TONE_MAPPING COLOR INSTANCING INSTANCING_COLOR SHADOWMAP] <<stage×1>> objs:Mesh mats:ShaderMaterial
+#12 boot   2859 Basic    d0s0p0h0        q= 13.4 dr=  280 m= 1 [COLOR INSTANCING INSTANCING_COLOR MAP] <<stage×1>> objs:Mesh mats:
+#13 boot   2935 Std      d3s3p1h1+sh1/0/0 q=  5.6 dr=  838 m= 4 [OPAQUE COLOR ENVMAP FOG INSTANCING INSTANCING_COLOR SHADOWMAP] <<stage×3 venue:club×1 venue:festival×1>> objs:Mesh mats:
+#14 boot   3002 Basic    d0s0p0h0        q=  7.5 dr=  840 m= 4 [OPAQUE COLOR INSTANCING INSTANCING_COLOR] <<stage×3 venue:club×2 venue:festival×2>> objs:Mesh mats:
+#15 boot   3062 Std      d3s3p1h1+sh1/0/0 q= 16.7 dr= 2099 m= 8 [OPAQUE ENVMAP FOG MAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<stage×8 venue:club×6 venue:festival×1>> objs:Mesh mats:
+#16 boot   3105 Std      d3s3p1h1+sh1/0/0 q= 12.3 dr= 1174 m= 2 [OPAQUE ENVMAP FOG NORMALMAP SHADOWMAP] <<stage×5 venue:club×1>> objs:Mesh mats:
+#17 boot   3180 Std      d3s3p1h1+sh1/0/0 q= 15.4 dr=  181 m= 1 [OPAQUE EMISSIVEMAP ENVMAP FOG MAP SHADOWMAP] <<stage×1>> objs:Mesh mats:
+#18 boot   3258 Std      d3s3p1h1+sh1/0/0 q= 15.6 dr= 5287 m=32 [OPAQUE ENVMAP FOG SHADOWMAP] <<stage×33 t:char:maya×4 t:drummer×4 t:crowd2×4 venue:club×9 venue:festival×8>> objs:Mesh mats:
+#19 boot   3339 Std     flood_lights d3s3p1h1+sh1/0/0 q= 16.7 dr=  847 m= 1 [DOUBLE_SIDED OPAQUE EMISSIVEMAP ENVMAP FOG MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<stage×14 venue:club×14 venue:festival×14>> objs:Cylinder161,Cylinder162,flood_lights_standing_double_c_bar,flood_light mats:flood_lights
+#20 boot   3415 Std     flood_lights_glass d3s3p1h1+sh1/0/0 q= 35.9 dr=  174 m= 1 [FLIP_SIDED ENVMAP FOG MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<stage×4 venue:club×4 venue:festival×4>> objs:Cylinder161_1,Cylinder162_1 mats:flood_lights_glass
+#21 boot   3417 Std     flood_lights_glass d3s3p1h1+sh1/0/0 q=  4.8 dr=  174 m= 1 [ENVMAP FOG MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<stage×4 venue:club×4 venue:festival×4>> objs:Cylinder161_1,Cylinder162_1 mats:flood_lights_glass
+#22 boot   3525 Std      d3s3p1h1+sh1/0/0 q=  7.1 dr= 4675 m=27 [OPAQUE ENVMAP FOG INSTANCING SHADOWMAP] <<stage×18 venue:club×16 venue:festival×14>> objs:Mesh mats:
+#23 boot   3565 Std      d3s3p1h1+sh1/0/0 q=  8.4 dr=  280 m= 3 [OPAQUE COLOR ENVMAP FOG INSTANCING INSTANCING_COLOR SHADOWMAP] C=far-crowd-bounce <<stage×1 venue:club×1 venue:festival×1>> objs:Mesh mats:
+#24 boot   3632 Std      d3s3p1h1+sh1/0/0 q=  6.1 dr=  280 m= 3 [OPAQUE ENVMAP FOG INSTANCING MAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<stage×1 venue:club×1 venue:festival×1>> objs:Mesh mats:
+#25 boot   3695 Std      d3s3p1h1+sh1/0/0 q= 23.7 dr=  181 m= 1 [OPAQUE ENVMAP FOG MAP SHADOWMAP] <<stage×1>> objs:Mesh mats:
+#26 boot   3775 Std      d3s3p1h1+sh1/0/0 q= 21.3 dr=  181 m= 1 [DOUBLE_SIDED OPAQUE ENVMAP FOG MAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<stage×1>> objs:Mesh mats:
+#27 boot   3828 Std     Human.body d3s3p1h1+sh1/0/0 q= 18.4 dr=  313 m= 7 [DOUBLE_SIDED OPAQUE ENVMAP FOG MAP SHADOWMAP SKINNING] <<stage×3 t:drummer×3 t:char:devon×1 t:char:maya×3>> objs:Human,Humanteeth_base,Humantongue01 mats:Human.body,Human.teeth_base,Human.tongue01
+#28 boot   3910 Std     Human.female_casuals d3s3p1h1+sh1/0/0 q= 18.7 dr=  296 m= 2 [DOUBLE_SIDED OPAQUE ENVMAP FOG MAP NORMALMAP SHADOWMAP SKINNING] C=suit-loft-v2 <<stage×1 t:drummer×1 t:char:maya×1>> objs:Humanfemale_casualsuit01 mats:Human.female_casualsuit01
+#29 boot   3968 Std     Human.high-poly d3s3p1h1+sh1/0/0 q= 21.1 dr=  607 m= 5 [DOUBLE_SIDED OPAQUE ALPHATEST ENVMAP FOG MAP SHADOWMAP SKINNING] <<stage×2 t:drummer×2 t:char:devon×1 t:char:maya×2>> objs:Humanhigh-poly,Humanponytail01,avaturn_hair_0 mats:Human.high-poly,Human.ponytail01,avaturn_hair_0_material
+#30 boot   4023 Std     Human.mindfront_eyeb d3s3p1h1+sh1/0/0 q= 20.0 dr=  622 m= 6 [DOUBLE_SIDED OPAQUE ENVMAP FOG SHADOWMAP SKINNING] <<stage×2 t:drummer×2 t:char:devon×2 t:char:maya×2>> objs:Humanmindfront_eyebrows_02,Humanmindfront_eyelashes_02,avaturn_look_0, mats:Human.mindfront_eyebrows_02,avaturn_look_0_material,avaturn_
+#31 boot   4112 Std      d3s3p1h1+sh1/0/0 q= 22.1 dr=  529 m= 2 [OPAQUE COLOR ENVMAP FOG MAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<stage×2>> objs:Mesh mats:
+#32 boot   4199 Phys    AvatarBody d3s3p1h1+sh1/0/0 q=  6.0 dr= 2072 m= 8 [DOUBLE_SIDED FOG INSTANCING MAP NORMALMAP SHADOWMAP] <<stage×8>> objs:Mesh mats:AvatarBody,AvatarHead,AvatarLeftEyeball
+#33 boot   4275 Phys    outfit_bottom d3s3p1h1+sh1/0/0 q= 21.9 dr= 1554 m= 6 [DOUBLE_SIDED COLOR FOG INSTANCING INSTANCING_COLOR MAP NORMALMAP SHADOWMAP] <<stage×6>> objs:Mesh mats:outfit_bottom,outfit_shoes,outfit_top
+#34 boot   4363 Std     Body d3s3p1h1+sh1/0/0 q= 22.8 dr=  518 m= 2 [DOUBLE_SIDED OPAQUE ENVMAP FOG INSTANCING MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<stage×2>> objs:Mesh mats:Body
+#35 boot   4461 Std     Eyes d3s3p1h1+sh1/0/0 q= 22.2 dr=  518 m= 2 [DOUBLE_SIDED OPAQUE ENVMAP FOG INSTANCING MAP NORMALMAP SHADOWMAP] <<stage×2>> objs:Mesh mats:Eyes
+#36 boot   4517 Std     Head d3s3p1h1+sh1/0/0 q= 21.5 dr=  518 m= 2 [OPAQUE ALPHATEST ENVMAP FOG INSTANCING MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<stage×2>> objs:Mesh mats:Head
+#37 boot   4574 Std     avaturn_hair_0_mater d3s3p1h1+sh1/0/0 q= 22.0 dr=  518 m= 2 [DOUBLE_SIDED OPAQUE ALPHATEST COLOR ENVMAP FOG INSTANCING INSTANCING_COLOR MAP NORMALMAP SHADOWMAP] <<stage×2>> objs:Mesh mats:avaturn_hair_0_material
+#38 boot   4662 Std     avaturn_hair_1_mater d3s3p1h1+sh1/0/0 q= 23.0 dr=  518 m= 2 [COLOR ENVMAP FOG INSTANCING INSTANCING_COLOR MAP NORMALMAP SHADOWMAP] <<stage×2>> objs:Mesh mats:avaturn_hair_1_material
+#39 boot   4746 Std     avaturn_shoes_0_mate d3s3p1h1+sh1/0/0 q= 19.2 dr=  518 m= 2 [DOUBLE_SIDED OPAQUE AOMAP ENVMAP FOG INSTANCING MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<stage×2>> objs:Mesh mats:avaturn_shoes_0_material
+#40 boot   4795 Std     avaturn_look_0_mater d3s3p1h1+sh1/0/0 q= 19.2 dr=  518 m= 2 [DOUBLE_SIDED OPAQUE AOMAP COLOR ENVMAP FOG INSTANCING INSTANCING_COLOR MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<stage×2>> objs:Mesh mats:avaturn_look_0_material
+#41 boot   4845 Std     Human.body d3s3p1h1+sh1/0/0 q=  5.7 dr=  518 m= 2 [DOUBLE_SIDED OPAQUE ENVMAP FOG INSTANCING MAP SHADOWMAP] <<stage×2>> objs:Mesh mats:Human.body
+#42 boot   4874 Std     Human.female_casuals d3s3p1h1+sh1/0/0 q= 30.7 dr=  518 m= 2 [DOUBLE_SIDED OPAQUE COLOR ENVMAP FOG INSTANCING INSTANCING_COLOR MAP NORMALMAP SHADOWMAP] <<stage×2>> objs:Mesh mats:Human.female_casualsuit01
+#43 boot   4965 Std     Human.high-poly d3s3p1h1+sh1/0/0 q= 11.4 dr=  518 m= 2 [DOUBLE_SIDED OPAQUE ALPHATEST ENVMAP FOG INSTANCING MAP SHADOWMAP] <<stage×2>> objs:Mesh mats:Human.high-poly
+#44 boot   5044 Std     Human.mindfront_eyeb d3s3p1h1+sh1/0/0 q= 21.5 dr=  518 m= 2 [DOUBLE_SIDED OPAQUE COLOR ENVMAP FOG INSTANCING INSTANCING_COLOR SHADOWMAP] <<stage×2>> objs:Mesh mats:Human.mindfront_eyebrows_02
+#45 boot   5136 Std     Human.ponytail01 d3s3p1h1+sh1/0/0 q= 41.3 dr=  518 m= 2 [DOUBLE_SIDED OPAQUE ALPHATEST COLOR ENVMAP FOG INSTANCING INSTANCING_COLOR MAP SHADOWMAP] <<stage×2>> objs:Mesh mats:Human.ponytail01
+#46 boot   5264 Std     Body d3s3p1h1+sh1/0/0 q=  8.4 dr=  295 m= 2 [DOUBLE_SIDED OPAQUE ENVMAP FOG MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP SKINNING] <<stage×1 t:bassist×1 t:char:chloe×1>> objs:Body_Mesh mats:Body
+#47 boot   5308 Std     Eyes d3s3p1h1+sh1/0/0 q= 10.4 dr=  295 m= 2 [DOUBLE_SIDED OPAQUE ENVMAP FOG MAP NORMALMAP SHADOWMAP SKINNING] <<stage×1 t:bassist×1 t:char:chloe×1>> objs:Eye_Mesh mats:Eyes
+#48 boot   5390 Std     EyeAO d3s3p1h1+sh1/0/0 q= 35.2 dr=  605 m= 5 [FLIP_SIDED ENVMAP FOG MAP NORMALMAP SHADOWMAP SKINNING] <<stage×2 t:bassist×2 t:char:devon×1 t:char:chloe×2>> objs:EyeAO_Mesh,Eyelash_Mesh,avaturn_hair_1 mats:EyeAO,Eyelash,avaturn_hair_1_material
+#49 boot   5398 Std     EyeAO d3s3p1h1+sh1/0/0 q=  2.5 dr=  900 m= 7 [ENVMAP FOG MAP NORMALMAP SHADOWMAP SKINNING] <<stage×3 t:bassist×3 t:char:devon×1 t:char:chloe×3>> objs:EyeAO_Mesh,Eyelash_Mesh,avaturn_hair_1 mats:EyeAO,Eyelash,avaturn_hair_1_material
+#50 boot   5481 Std     Head d3s3p1h1+sh1/0/0 q=  7.7 dr=  295 m= 2 [OPAQUE ALPHATEST ENVMAP FOG MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP SKINNING] <<stage×1 t:bassist×1 t:char:chloe×1>> objs:Head_Mesh mats:Head
+#51 boot   5555 Std     Teeth d3s3p1h1+sh1/0/0 q= 24.2 dr=  886 m= 8 [DOUBLE_SIDED OPAQUE AOMAP ENVMAP FOG MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP SKINNING] <<stage×4 t:bassist×4 t:char:chloe×4>> objs:Teeth_Mesh,Tongue_Mesh,avaturn_shoes_0 mats:Teeth,avaturn_shoes_0_material
+#52 boot   5651 Std     avaturn_hair_0_mater d3s3p1h1+sh1/0/0 q= 20.5 dr=  295 m= 2 [DOUBLE_SIDED OPAQUE ALPHATEST ENVMAP FOG MAP NORMALMAP SHADOWMAP SKINNING] <<stage×1 t:bassist×1 t:char:chloe×1>> objs:avaturn_hair_0 mats:avaturn_hair_0_material
+#53 boot   5755 Depth    d0s0p0h0        q=  8.3 dr= 2222 m= 0 [FLIP_SIDED] <<>> objs: mats:
+#54 boot   5833 Depth    d0s0p0h0        q=  8.8 dr=    6 m= 0 [DOUBLE_SIDED SKINNING] <<>> objs: mats:
+#55 boot   5919 Depth    d0s0p0h0        q=  5.5 dr=    0 m= 0 [DOUBLE_SIDED] <<>> objs: mats:
+#56 boot   5973 Depth    d0s0p0h0        q=  4.0 dr= 1406 m= 0 [FLIP_SIDED INSTANCING] <<>> objs: mats:
+#57 boot   6017 Depth    d0s0p0h0        q=  5.7 dr=  280 m= 0 [FLIP_SIDED COLOR INSTANCING INSTANCING_COLOR] <<>> objs: mats:
+#58 boot   6062 Depth    d0s0p0h0        q=  8.9 dr=  295 m= 0 [FLIP_SIDED ALPHATEST MAP SKINNING] <<>> objs: mats:
+#59 boot   6150 Depth    d0s0p0h0        q= 10.0 dr=  342 m= 0 [DOUBLE_SIDED ALPHATEST MAP SKINNING] <<>> objs: mats:
+#60 boot   6234 Depth    d0s0p0h0        q=  9.3 dr=    0 m= 0 [FLIP_SIDED SKINNING] <<>> objs: mats:
+#61 boot   6362 Std      d4s0p0h1        q= 20.1 dr=  825 m= 5 [OPAQUE ENVMAP MAP METALNESSMAP NORMALMAP ROUGHNESSMAP] <<stage×4 thumbs×5 t:guitar:strat×1 t:guitar:bass×1 t:guitar:acoustic×1 t:guitar:12string×1 t:guitar:classical×1>> objs:Mesh mats:
+#62 boot   6420 Std      d4s0p0h1        q= 14.7 dr=  660 m= 1 [OPAQUE COLOR ENVMAP MAP] <<stage×3 thumbs×4 t:guitar:strat×1 t:guitar:acoustic×1 t:guitar:12string×1 t:guitar:classical×1>> objs:GuitarDetailWood mats:
+#63 boot   6514 Std      d4s0p0h1        q= 14.3 dr=  660 m= 1 [OPAQUE COLOR ENVMAP] <<stage×3 thumbs×4 t:guitar:strat×1 t:guitar:acoustic×1 t:guitar:12string×1 t:guitar:classical×1>> objs:GuitarDetailMetal mats:
+#64 boot   6614 Std     Nickel silver d4s0p0h1        q= 14.8 dr=  165 m= 1 [DOUBLE_SIDED OPAQUE ENVMAP] <<thumbs×1 t:guitar:sunburst×1>> objs:Fretwire mats:Nickel silver
+#65 boot   6700 Phys    Ebony lacquer d4s0p0h1        q= 17.2 dr=  165 m= 1 [DOUBLE_SIDED AOMAP CLEARCOAT MAP METALNESSMAP NORMALMAP ROUGHNESSMAP] <<thumbs×1 t:guitar:sunburst×1>> objs:Body_med001_MainBake_0 mats:Ebony lacquer
+#66 boot   6783 Std     SmallbitsBake d4s0p0h1        q= 17.8 dr=  330 m= 2 [DOUBLE_SIDED OPAQUE AOMAP ENVMAP MAP METALNESSMAP NORMALMAP ROUGHNESSMAP] <<thumbs×2 t:guitar:sunburst×2>> objs:Bridge01_med001_SmallbitsBake_0,Neck_med001_MainBake_0 mats:MainBake,SmallbitsBake
+#67 boot   6871 Phys    Black top hat d4s0p0h1        q= 21.6 dr=  165 m= 1 [DOUBLE_SIDED CLEARCOAT MAP] <<thumbs×1 t:guitar:sunburst×1>> objs:KnobTrans_med001_Refractive_0 mats:Black top hat
+#68 boot   6927 Std     Strings d4s0p0h1        q= 15.4 dr=  165 m= 1 [DOUBLE_SIDED OPAQUE ENVMAP NORMALMAP] <<thumbs×1 t:guitar:sunburst×1>> objs:StringA_01003_Strings_0 mats:Strings
+#69 boot   7013 Std     lambert4SG d4s0p0h1        q= 14.8 dr=  165 m= 1 [DOUBLE_SIDED OPAQUE AOMAP ENVMAP MAP] <<thumbs×1 t:guitar:ibanez×1>> objs:Object_2 mats:lambert4SG
+#70 boot   7120 Std     lambert5SG d4s0p0h1        q= 16.1 dr=  165 m= 1 [DOUBLE_SIDED OPAQUE AOMAP ENVMAP MAP NORMALMAP TANGENT] <<thumbs×1 t:guitar:ibanez×1>> objs:Object_3 mats:lambert5SG
+#71 boot   9279 Depth    d0s0p0h0        q=  7.0 dr= 7369 m= 0 [FLIP_SIDED MAP] <<>> objs: mats:
+#72 boot  14640 Depth    d0s0p0h0        q=  3.6 dr= 4108 m= 0 [DOUBLE_SIDED MAP SKINNING] <<>> objs: mats:
+#73 boot  21087 Std     Nickel silver d3s3p1h1+sh1/0/0 q= 11.3 dr=    6 m= 1 [DOUBLE_SIDED OPAQUE ENVMAP FOG SHADOWMAP] <<thumbs×1 t:guitar:sunburst×1>> objs:Fretwire mats:Nickel silver
+#74 stre  21974 Phys    Ebony lacquer d3s3p1h1+sh1/0/0 q= 17.5 dr=    6 m= 1 [DOUBLE_SIDED AOMAP CLEARCOAT FOG MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<thumbs×1 t:guitar:sunburst×1>> objs:Body_med001_MainBake_0 mats:Ebony lacquer
+#75 stre  24009 Std     SmallbitsBake d3s3p1h1+sh1/0/0 q= 16.8 dr=   12 m= 2 [DOUBLE_SIDED OPAQUE AOMAP ENVMAP FOG MAP METALNESSMAP NORMALMAP ROUGHNESSMAP SHADOWMAP] <<thumbs×2 t:guitar:sunburst×2>> objs:Bridge01_med001_SmallbitsBake_0,Neck_med001_MainBake_0 mats:MainBake,SmallbitsBake
+#76 stre  24891 Phys    Black top hat d3s3p1h1+sh1/0/0 q= 27.3 dr=    6 m= 1 [DOUBLE_SIDED CLEARCOAT FOG MAP SHADOWMAP] <<thumbs×1 t:guitar:sunburst×1>> objs:KnobTrans_med001_Refractive_0 mats:Black top hat
+#77 stre  25841 Std     Strings d3s3p1h1+sh1/0/0 q= 16.2 dr=    6 m= 1 [DOUBLE_SIDED OPAQUE ENVMAP FOG NORMALMAP SHADOWMAP] <<thumbs×1 t:guitar:sunburst×1>> objs:StringA_01003_Strings_0 mats:Strings
+#78 stre  27641 Std     lambert4SG d3s3p1h1+sh1/0/0 q= 19.1 dr=    6 m= 1 [DOUBLE_SIDED OPAQUE AOMAP ENVMAP FOG MAP SHADOWMAP] <<thumbs×1 t:guitar:ibanez×1>> objs:Object_2 mats:lambert4SG
+#79 stre  28741 Std     lambert5SG d3s3p1h1+sh1/0/0 q= 14.7 dr=    6 m= 1 [DOUBLE_SIDED OPAQUE AOMAP ENVMAP FOG MAP NORMALMAP SHADOWMAP TANGENT] <<thumbs×1 t:guitar:ibanez×1>> objs:Object_3 mats:lambert5SG
+#80 stre  51573 Basic    d0s0p0h0        q=  9.6 dr=    0 m= 1 [MAP] <<venue:club×1>> objs:Mesh mats:
+#81 stre  54968 Lambert  d3s3p1h1+sh1/0/0 q= 13.2 dr=    6 m= 1 [HIGH_PRECISION LAMBERT OPAQUE TONE_MAPPING FOG MAP NORMALMAP SHADOWMAP] <<venue:festival×1>> objs:Mesh mats:
+#82 stre  55856 Basic    d0s0p0h0        q=  6.2 dr=    6 m= 1 [FLIP_SIDED OPAQUE MAP] <<venue:festival×1>> objs:Mesh mats:
+#83 stre  56706 Points   d0s0p0h0        q=  7.1 dr=    6 m= 1 [HIGH_PRECISION OPAQUE TONE_MAPPING SHADOWMAP] <<venue:festival×1>> objs:Points mats:PointsMaterial
+#84 stre  57708 Shader   d0s0p0h0        q=  5.2 dr=    6 m= 1 [OPAQUE TONE_MAPPING SHADOWMAP] <<venue:festival×1>> objs:Mesh mats:ShaderMaterial

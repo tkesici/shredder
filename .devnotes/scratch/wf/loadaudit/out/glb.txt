@@ -1,0 +1,231 @@
+amp_cab.glb             302848 B  img=122674 (41%) geo+anim=177382 json=  2764  prims=1 verts=12618 tris=18900 skins=[] mats=1 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_mesh_quantization
+    img0 image/webp 1024x1024 48232 B diffuse
+    img1 image/webp 1024x1024 40384 B orm
+    img2 image/webp 1024x1024 34058 B normal
+    mat "undefined" base=1024x1024 mr=1024x1024 normal=1024x1024 occ=null em=null alpha=OPAQUE ds=false metal=undefined rough=undefined ext=
+    attrs: NORMAL+POSITION+TEXCOORD_0
+animations.glb          584428 B  img=     0 (0%) geo+anim=365712 json=218688  prims=0 verts=0 tris=0 skins=[] mats=0 anims=4 ext=
+    anims: agree:201 idle:201 run:201 walk:201 rawBytes=145632
+    attrs: 
+band_bassist.glb        792780 B  img=425102 (54%) geo+anim=320470 json= 47180  prims=11 verts=15493 tris=20261 skins=[54,54,54,54,54,54,54,54,54,54,54] mats=10 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_mesh_quantization
+    img0 image/webp 512x512 4702 B 
+    img1 image/webp 512x512 7960 B 
+    img2 image/webp 512x512 1698 B 
+    img3 image/webp 512x512 8556 B 
+    img4 image/webp 512x512 12234 B 
+    img5 image/webp 512x512 53412 B 
+    img6 image/webp 512x512 5364 B 
+    img7 image/webp 512x512 3632 B 
+    img8 image/webp 512x512 21266 B 
+    img9 image/webp 512x512 2324 B 
+    img10 image/webp 512x512 2142 B 
+    img11 image/webp 256x256 6864 B 
+    img12 image/webp 256x256 6852 B 
+    img13 image/webp 512x512 144452 B 
+    img14 image/webp 512x512 10466 B 
+    img15 image/webp 512x512 23270 B 
+    img16 image/webp 512x512 23256 B 
+    img17 image/webp 512x512 22320 B 
+    img18 image/webp 512x512 14762 B 
+    img19 image/webp 512x512 13942 B 
+    img20 image/webp 512x512 2984 B 
+    img21 image/webp 512x512 20654 B 
+    img22 image/webp 512x512 11990 B 
+    mat "Body" base=512x512 mr=512x512 normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=undefined rough=undefined ext=
+    mat "Eyes" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.10196078431372549 ext=
+    mat "EyeAO" base=512x512 mr=null normal=512x512 occ=null em=null alpha=BLEND ds=true metal=0 rough=undefined ext=
+    mat "Eyelash" base=512x512 mr=null normal=512x512 occ=null em=null alpha=BLEND ds=true metal=0 rough=0.8 ext=
+    mat "Head" base=512x512 mr=512x512 normal=512x512 occ=null em=null alpha=MASK ds=false metal=undefined rough=undefined ext=
+    mat "Teeth" base=256x256 mr=512x512 normal=256x256 occ=512x512 em=null alpha=OPAQUE ds=true metal=undefined rough=undefined ext=
+    mat "avaturn_hair_0_material" base=512x512 mr=null normal=512x512 occ=null em=null alpha=MASK ds=true metal=0.19090910255908966 rough=0.9 ext=
+    mat "avaturn_hair_1_material" base=512x512 mr=null normal=512x512 occ=null em=null alpha=BLEND ds=false metal=0.19090910255908966 rough=0.9 ext=
+    mat "avaturn_shoes_0_material" base=512x512 mr=512x512 normal=512x512 occ=512x512 em=null alpha=OPAQUE ds=true metal=undefined rough=undefined ext=
+    mat "avaturn_look_0_material" base=512x512 mr=512x512 normal=512x512 occ=512x512 em=null alpha=OPAQUE ds=true metal=undefined rough=undefined ext=
+    attrs: JOINTS_0+NORMAL+POSITION+TEXCOORD_0+WEIGHTS_0 | JOINTS_0+JOINTS_1+NORMAL+POSITION+TEXCOORD_0+WEIGHTS_0+WEIGHTS_1
+band_drummer.glb        538440 B  img=177622 (33%) geo+anim=322782 json= 38008  prims=8 verts=19532 tris=21558 skins=[67,67,67,67,67,67,67,67] mats=7 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_mesh_quantization
+    img0 image/webp 512x512 9876 B young_lightskinned_female_diffuse2
+    img1 image/webp 512x512 5036 B female_casualsuit01_normal
+    img2 image/webp 512x512 17830 B female_casualsuit01_diffuse
+    img3 image/webp 512x512 7302 B brown_eye
+    img4 image/webp 512x512 80168 B ponytail01_diffuse
+    img5 image/webp 512x512 51738 B teeth
+    img6 image/webp 512x512 5672 B tongue01_diffuse
+    mat "Human.body" base=512x512 mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.5 ext=
+    mat "Human.female_casualsuit01" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.8039000034332275 ext=
+    mat "Human.high-poly" base=512x512 mr=null normal=null occ=null em=null alpha=MASK ds=true metal=0 rough=0.699999988079071 ext=
+    mat "Human.mindfront_eyebrows_02" base=null mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.5 ext=
+    mat "Human.ponytail01" base=512x512 mr=null normal=null occ=null em=null alpha=MASK ds=true metal=0 rough=0.699999988079071 ext=
+    mat "Human.teeth_base" base=512x512 mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.20000000298023224 ext=
+    mat "Human.tongue01" base=512x512 mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.8039000034332275 ext=
+    attrs: JOINTS_0+NORMAL+POSITION+TEXCOORD_0+WEIGHTS_0 | JOINTS_0+NORMAL+POSITION+WEIGHTS_0
+char_rocker.glb         406876 B  img=124322 (31%) geo+anim=258550 json= 23976  prims=5 verts=15797 tris=16621 skins=[52,52,52,52,52] mats=5 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_mesh_quantization
+    img0 image/webp 512x512 122186 B Image_3
+    img1 image/webp 512x512 2136 B Image_4
+    mat "avaturn_body_material" base=null mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.5 ext=
+    mat "avaturn_hair_0_material" base=512x512 mr=null normal=null occ=null em=null alpha=MASK ds=true metal=0.19090910255908966 rough=0.8999999761581421 ext=
+    mat "avaturn_hair_1_material" base=512x512 mr=null normal=512x512 occ=null em=null alpha=BLEND ds=true metal=0.19090910255908966 rough=0.8999999761581421 ext=
+    mat "avaturn_look_0_material" base=null mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.5 ext=
+    mat "avaturn_shoes_0_material" base=null mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.5 ext=
+    attrs: JOINTS_0+NORMAL+POSITION+WEIGHTS_0 | JOINTS_0+NORMAL+POSITION+TEXCOORD_0+WEIGHTS_0
+crowd_casual.glb        432888 B  img=158170 (37%) geo+anim=236730 json= 37960  prims=8 verts=14093 tris=13716 skins=[67,67,67,67,67,67,67,67] mats=7 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_mesh_quantization
+    img0 image/webp 512x512 7782 B young_lightskinned_female_diffuse2
+    img1 image/webp 512x512 4056 B female_casualsuit01_normal
+    img2 image/webp 512x512 14246 B female_casualsuit01_diffuse
+    img3 image/webp 512x512 5920 B brown_eye
+    img4 image/webp 512x512 74072 B ponytail01_diffuse
+    img5 image/webp 512x512 47614 B teeth
+    img6 image/webp 512x512 4480 B tongue01_diffuse
+    mat "Human.body" base=512x512 mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.5 ext=
+    mat "Human.female_casualsuit01" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.8039000034332275 ext=
+    mat "Human.high-poly" base=512x512 mr=null normal=null occ=null em=null alpha=MASK ds=true metal=0 rough=0.699999988079071 ext=
+    mat "Human.mindfront_eyebrows_02" base=null mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.5 ext=
+    mat "Human.ponytail01" base=512x512 mr=null normal=null occ=null em=null alpha=MASK ds=true metal=0 rough=0.699999988079071 ext=
+    mat "Human.teeth_base" base=512x512 mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.20000000298023224 ext=
+    mat "Human.tongue01" base=512x512 mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.8039000034332275 ext=
+    attrs: JOINTS_0+NORMAL+POSITION+TEXCOORD_0+WEIGHTS_0 | JOINTS_0+NORMAL+POSITION+WEIGHTS_0
+crowd_lead.glb          441160 B  img=239240 (54%) geo+anim=156320 json= 45572  prims=10 verts=7181 tris=8454 skins=[73,73,73,73,73,73,73,73,73,73] mats=8 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_materials_specular,KHR_mesh_quantization
+    img0 image/webp 512x512 9766 B AvatarBodyMale_Normal1_1K
+    img1 image/webp 512x512 6824 B AvatarBodyMale_Color_1K
+    img2 image/webp 512x512 3036 B AvatarHeadMale_Normal1_1K
+    img3 image/webp 512x512 13344 B AvatarHeadMale_Color_1K
+    img4 image/webp 512x512 12580 B AvatarEyes_Normal_512
+    img5 image/webp 512x512 10748 B AvatarEyes_Color_512
+    img6 image/webp 512x512 23538 B AvatarTeeth_Normal1_1K
+    img7 image/webp 512x512 9424 B AvatarTeeth_Color_1K
+    img8 image/webp 512x512 47576 B jeans_AZAT_Normal_1K
+    img9 image/webp 512x512 24302 B jeans_AZAT_Color_1K
+    img10 image/webp 512x512 35656 B sneakers_AZAT_Normal_1K
+    img11 image/webp 512x512 12650 B sneakers_AZAT_Color_1K
+    img12 image/webp 512x512 27916 B longsleeve_Debed_Normal_1K
+    img13 image/webp 512x512 1880 B longsleeve_Debed_Color_1K
+    mat "AvatarBody" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "AvatarEyelashes" base=null mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "AvatarHead" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "AvatarLeftEyeball" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "AvatarTeethLower" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "outfit_bottom" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "outfit_shoes" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "outfit_top" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    attrs: JOINTS_0+NORMAL+POSITION+TEXCOORD_0+WEIGHTS_0 | JOINTS_0+NORMAL+POSITION+WEIGHTS_0
+crowd_woman.glb         615924 B  img=377428 (61%) geo+anim=191372 json= 47096  prims=11 verts=8293 tris=8961 skins=[54,54,54,54,54,54,54,54,54,54,54] mats=10 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_mesh_quantization
+    img0 image/webp 512x512 4086 B 
+    img1 image/webp 512x512 6444 B 
+    img2 image/webp 512x512 1308 B 
+    img3 image/webp 512x512 6632 B 
+    img4 image/webp 512x512 10668 B 
+    img5 image/webp 512x512 53404 B 
+    img6 image/webp 512x512 4506 B 
+    img7 image/webp 512x512 3260 B 
+    img8 image/webp 512x512 16114 B 
+    img9 image/webp 512x512 1794 B 
+    img10 image/webp 512x512 1928 B 
+    img11 image/webp 256x256 6210 B 
+    img12 image/webp 256x256 6034 B 
+    img13 image/webp 512x512 137044 B 
+    img14 image/webp 512x512 7324 B 
+    img15 image/webp 512x512 19164 B 
+    img16 image/webp 512x512 19368 B 
+    img17 image/webp 512x512 17796 B 
+    img18 image/webp 512x512 12618 B 
+    img19 image/webp 512x512 11688 B 
+    img20 image/webp 512x512 2588 B 
+    img21 image/webp 512x512 17040 B 
+    img22 image/webp 512x512 10410 B 
+    mat "Body" base=512x512 mr=512x512 normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=undefined rough=undefined ext=
+    mat "Eyes" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.10196078431372549 ext=
+    mat "EyeAO" base=512x512 mr=null normal=512x512 occ=null em=null alpha=BLEND ds=true metal=0 rough=undefined ext=
+    mat "Eyelash" base=512x512 mr=null normal=512x512 occ=null em=null alpha=BLEND ds=true metal=0 rough=0.8 ext=
+    mat "Head" base=512x512 mr=512x512 normal=512x512 occ=null em=null alpha=MASK ds=false metal=undefined rough=undefined ext=
+    mat "Teeth" base=256x256 mr=512x512 normal=256x256 occ=512x512 em=null alpha=OPAQUE ds=true metal=undefined rough=undefined ext=
+    mat "avaturn_hair_0_material" base=512x512 mr=null normal=512x512 occ=null em=null alpha=MASK ds=true metal=0.19090910255908966 rough=0.9 ext=
+    mat "avaturn_hair_1_material" base=512x512 mr=null normal=512x512 occ=null em=null alpha=BLEND ds=false metal=0.19090910255908966 rough=0.9 ext=
+    mat "avaturn_shoes_0_material" base=512x512 mr=512x512 normal=512x512 occ=512x512 em=null alpha=OPAQUE ds=true metal=undefined rough=undefined ext=
+    mat "avaturn_look_0_material" base=512x512 mr=512x512 normal=512x512 occ=512x512 em=null alpha=OPAQUE ds=true metal=undefined rough=undefined ext=
+    attrs: JOINTS_0+NORMAL+POSITION+TEXCOORD_0+WEIGHTS_0 | JOINTS_0+JOINTS_1+NORMAL+POSITION+TEXCOORD_0+WEIGHTS_0+WEIGHTS_1
+guitar_12string.glb     371616 B  img=159236 (43%) geo+anim=209588 json=  2764  prims=1 verts=14908 tris=19466 skins=[] mats=1 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_mesh_quantization
+    img0 image/webp 1024x1024 56422 B diffuse
+    img1 image/webp 1024x1024 49978 B orm
+    img2 image/webp 1024x1024 52836 B normal
+    mat "undefined" base=1024x1024 mr=1024x1024 normal=1024x1024 occ=null em=null alpha=OPAQUE ds=false metal=undefined rough=undefined ext=
+    attrs: NORMAL+POSITION+TEXCOORD_0
+guitar_acoustic.glb     448924 B  img=229170 (51%) geo+anim=216966 json=  2760  prims=1 verts=15516 tris=19396 skins=[] mats=1 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_mesh_quantization
+    img0 image/webp 1024x1024 77020 B diffuse
+    img1 image/webp 1024x1024 66076 B orm
+    img2 image/webp 1024x1024 86074 B normal
+    mat "undefined" base=1024x1024 mr=1024x1024 normal=1024x1024 occ=null em=null alpha=OPAQUE ds=false metal=undefined rough=undefined ext=
+    attrs: NORMAL+POSITION+TEXCOORD_0
+guitar_bass.glb         524040 B  img=267302 (51%) geo+anim=253942 json=  2768  prims=1 verts=17947 tris=19718 skins=[] mats=1 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_mesh_quantization
+    img0 image/webp 1024x1024 91794 B diffuse
+    img1 image/webp 1024x1024 91898 B orm
+    img2 image/webp 1024x1024 83610 B normal
+    mat "undefined" base=1024x1024 mr=1024x1024 normal=1024x1024 occ=null em=null alpha=OPAQUE ds=false metal=undefined rough=undefined ext=
+    attrs: NORMAL+POSITION+TEXCOORD_0
+guitar_classical.glb    427640 B  img=216288 (51%) geo+anim=208556 json=  2768  prims=1 verts=15010 tris=19778 skins=[] mats=1 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_mesh_quantization
+    img0 image/webp 1024x1024 75116 B diffuse
+    img1 image/webp 1024x1024 67178 B orm
+    img2 image/webp 1024x1024 73994 B normal
+    mat "undefined" base=1024x1024 mr=1024x1024 normal=1024x1024 occ=null em=null alpha=OPAQUE ds=false metal=undefined rough=undefined ext=
+    attrs: NORMAL+POSITION+TEXCOORD_0
+guitar_ibanez.glb       623148 B  img=160524 (26%) geo+anim=457316 json=  5280  prims=2 verts=30758 tris=32745 skins=[] mats=2 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_mesh_quantization
+    img0 image/webp 1024x1024 33254 B 
+    img1 image/webp 1024x1024 44828 B 
+    img2 image/webp 1024x1024 82442 B 
+    mat "lambert4SG" base=1024x1024 mr=null normal=null occ=1024x1024 em=null alpha=OPAQUE ds=true metal=0.25 rough=0.28 ext=
+    mat "lambert5SG" base=1024x1024 mr=null normal=1024x1024 occ=1024x1024 em=null alpha=OPAQUE ds=true metal=0.25 rough=0.28 ext=
+    attrs: NORMAL+POSITION+TEXCOORD_0 | NORMAL+POSITION+TANGENT+TEXCOORD_0
+guitar_strat.glb        398704 B  img=170714 (43%) geo+anim=225194 json=  2768  prims=1 verts=15926 tris=18600 skins=[] mats=1 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_mesh_quantization
+    img0 image/webp 1024x1024 57720 B diffuse
+    img1 image/webp 1024x1024 58452 B orm
+    img2 image/webp 1024x1024 54542 B normal
+    mat "undefined" base=1024x1024 mr=1024x1024 normal=1024x1024 occ=null em=null alpha=OPAQUE ds=false metal=undefined rough=undefined ext=
+    attrs: NORMAL+POSITION+TEXCOORD_0
+guitar_sunburst.glb     516368 B  img=329818 (64%) geo+anim=171002 json= 15520  prims=6 verts=14204 tris=18829 skins=[] mats=6 anims=0 ext=EXT_mesh_gpu_instancing,EXT_meshopt_compression,EXT_texture_webp,KHR_materials_clearcoat,KHR_mesh_quantization
+    img0 image/webp 1024x1024 22676 B Image_7
+    img1 image/webp 1024x1024 40030 B Image_6
+    img2 image/webp 1024x1024 39992 B Image_5
+    img3 image/webp 1024x1024 54362 B Image_2
+    img4 image/webp 1024x1024 82486 B Image_1
+    img5 image/webp 1024x1024 32716 B Image_0
+    img6 image/webp 512x512 3964 B Control dial
+    img7 image/webp 1024x1024 53592 B Image_3
+    mat "Ebony lacquer" base=1024x1024 mr=1024x1024 normal=1024x1024 occ=1024x1024 em=null alpha=OPAQUE ds=true metal=undefined rough=0.6462084054946899 ext=KHR_materials_clearcoat
+    mat "SmallbitsBake" base=1024x1024 mr=1024x1024 normal=1024x1024 occ=1024x1024 em=null alpha=OPAQUE ds=true metal=undefined rough=undefined ext=
+    mat "Black top hat" base=512x512 mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=0.2800000011920929 ext=KHR_materials_clearcoat
+    mat "MainBake" base=1024x1024 mr=1024x1024 normal=1024x1024 occ=1024x1024 em=null alpha=OPAQUE ds=true metal=undefined rough=0.6462084054946899 ext=
+    mat "Strings" base=null mr=null normal=1024x1024 occ=null em=null alpha=OPAQUE ds=true metal=undefined rough=0.3117988705635071 ext=
+    mat "Nickel silver" base=null mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=undefined rough=0.25999999046325684 ext=
+    attrs: NORMAL+POSITION+TEXCOORD_0 | NORMAL+POSITION
+lead_guitarist.glb      710060 B  img=306050 (43%) geo+anim=358290 json= 45692  prims=10 verts=19541 tris=27224 skins=[73,73,73,73,73,73,73,73,73,73] mats=8 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_materials_specular,KHR_mesh_quantization
+    img0 image/webp 512x512 12654 B AvatarBodyMale_Normal1_1K
+    img1 image/webp 512x512 8674 B AvatarBodyMale_Color_1K
+    img2 image/webp 512x512 3792 B AvatarHeadMale_Normal1_1K
+    img3 image/webp 512x512 18138 B AvatarHeadMale_Color_1K
+    img4 image/webp 512x512 14886 B AvatarEyes_Normal_512
+    img5 image/webp 512x512 12788 B AvatarEyes_Color_512
+    img6 image/webp 512x512 30014 B AvatarTeeth_Normal1_1K
+    img7 image/webp 512x512 11484 B AvatarTeeth_Color_1K
+    img8 image/webp 512x512 59626 B jeans_AZAT_Normal_1K
+    img9 image/webp 512x512 33858 B jeans_AZAT_Color_1K
+    img10 image/webp 512x512 46078 B sneakers_AZAT_Normal_1K
+    img11 image/webp 512x512 16562 B sneakers_AZAT_Color_1K
+    img12 image/webp 512x512 35136 B longsleeve_Debed_Normal_1K
+    img13 image/webp 512x512 2360 B longsleeve_Debed_Color_1K
+    mat "AvatarBody" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "AvatarEyelashes" base=null mr=null normal=null occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "AvatarHead" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "AvatarLeftEyeball" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "AvatarTeethLower" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "outfit_bottom" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "outfit_shoes" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    mat "outfit_top" base=512x512 mr=null normal=512x512 occ=null em=null alpha=OPAQUE ds=true metal=0 rough=undefined ext=KHR_materials_specular
+    attrs: JOINTS_0+NORMAL+POSITION+TEXCOORD_0+WEIGHTS_0 | JOINTS_0+NORMAL+POSITION+WEIGHTS_0
+stage_floodlight.glb    326056 B  img=199562 (61%) geo+anim=112894 json= 13572  prims=9 verts=10027 tris=9636 skins=[] mats=2 anims=0 ext=EXT_meshopt_compression,EXT_texture_webp,KHR_materials_emissive_strength,KHR_mesh_quantization
+    img0 image/webp 512x512 704 B flood_lights_emissive
+    img1 image/webp 512x512 42768 B flood_lights_nor_gl
+    img2 image/webp 512x512 45422 B flood_lights_diff
+    img3 image/webp 512x512 57276 B flood_lights_metal-flood_lights_rough
+    img4 image/webp 512x512 12816 B flood_lights_glass_nor_gl
+    img5 image/webp 512x512 15952 B flood_lights_glass_diff-flood_lights_glass_alpha
+    img6 image/webp 512x512 24624 B flood_lights_glass_rough
+    mat "flood_lights" base=512x512 mr=512x512 normal=512x512 occ=null em=512x512 alpha=OPAQUE ds=true metal=undefined rough=undefined ext=KHR_materials_emissive_strength
+    mat "flood_lights_glass" base=512x512 mr=512x512 normal=512x512 occ=null em=null alpha=BLEND ds=true metal=0 rough=undefined ext=

@@ -1,0 +1,27 @@
+const Y = 1.25; // stage deck height
+const VIEWS = {
+  front_lead: { rel: true, pos: [0.3, 1.3, 2.4], target: [0, 1.05, 0] },
+  lead_wide: { rel: true, pos: [1.6, 1.5, 4.2], target: [0, 0.9, -0.6], fov: 40 },
+  lead_back: { rel: true, pos: [-0.9, 1.9, -3.0], target: [0, 0.9, 0.8], fov: 40 },
+  floor_graze: { pos: [-3.2, Y + 0.22, 4.3], target: [1.5, Y, -2.5], fov: 38 },
+  amp: { pos: [-4.0, Y + 0.7, -1.2], target: [-5.0, Y + 0.38, -2.85], fov: 30 },
+  drums: { pos: [1.7, Y + 1.5, -0.7], target: [0, Y + 0.85, -3.3], fov: 34 },
+  guitar_body: { rel: true, pos: [-0.1, 1.12, 0.8], target: [-0.18, 0.98, 0.12], fov: 30 },
+  hardware: { rel: true, pos: [-0.3, 1.08, 0.5], target: [-0.26, 0.96, 0.12], fov: 22 },
+  fretboard: { bone: 'LeftHand', pos: [0.25, 0.25, 0.6], fov: 28 },
+  beam: { pos: [3.2, Y + 1.3, 3.8], target: [-1.5, Y + 4.6, -4.2], fov: 46 },
+  monitors: { pos: [0.6, Y + 0.9, 3.0], target: [-2.0, Y + 0.15, 4.8], fov: 36 },
+  bassist: { pos: [-3.6, Y + 1.3, 0.9], target: [-4.6, Y + 1.0, -1.6], fov: 34 },
+  pov_down: { rel: true, pos: [0.0, 1.62, 0.06], target: [-0.05, 0.9, 0.45], fov: 60, near: 0.03 },
+  stage_top: { pos: [0, Y + 9, 6], target: [0, Y, -0.5], fov: 50 },
+  pa_left: { pos: [-5.0, Y + 5.0, 8.0], target: [-7.5, Y + 5.4, 4.4], fov: 34 },
+  lead_shadow: { rel: true, pos: [1.2, 1.3, 3.4], target: [0, 0.45, -0.3], fov: 36 },
+  feet: { rel: true, pos: [0.7, 0.45, 1.5], target: [0, 0.06, 0.05], fov: 32 },
+  chest: { rel: true, pos: [0.25, 1.5, 0.8], target: [0.02, 1.22, 0.1], fov: 30 },
+  pools: { pos: [0, Y + 4.5, 7.5], target: [0, Y, 1.0], fov: 42 },
+  floor_back: { pos: [0.5, Y + 0.9, 4.6], target: [0, Y, -1.5], fov: 44 },
+  truss: { pos: [-2.5, Y + 3.2, 2.0], target: [-6.5, Y + 6.6, -4.2], fov: 38 },
+  pedals: { pos: [0.5, Y + 0.75, 4.0], target: [0, Y + 0.03, 2.92], fov: 30 },
+  backdrop: { pos: [0, Y + 2.4, 3.5], target: [0, Y + 3.4, -5.1], fov: 46 },
+};
+module.exports = VIEWS;
