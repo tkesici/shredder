@@ -108,6 +108,18 @@ const VENUE_MOODS: Record<VenueId, VenueMood> = {
   },
 };
 
+/** Drop tube from the truss bottom chord to each fixture's pivot. */
+const HANGER_LENGTH = 0.36;
+
+/**
+ * Where the top of the follow spot's hanger is in a venue (x = 0): whatever carries that lamp at
+ * the back of the house has to put a bar through this point.
+ */
+export function getFollowSpotHangPoint(venueId: VenueId): { y: number; z: number } {
+  const mood = VENUE_MOODS[venueId];
+  return { y: mood.followY + HANGER_LENGTH, z: mood.followZ };
+}
+
 const MOVER_COUNT = 6;
 const WASH_COUNT = 2;
 /** Shafts and fixtures are numbered moving heads first, then the washes, then the follow spot. */
@@ -116,8 +128,6 @@ const BEAM_COUNT = FOLLOW_BEAM + 1;
 const BLINDER_COUNT = 4;
 const LENS_COUNT = BEAM_COUNT + BLINDER_COUNT;
 const DOWN = new THREE.Vector3(0, -1, 0);
-/** Drop tube from the truss bottom chord to each fixture's pivot. */
-const HANGER_LENGTH = 0.36;
 const TRUSS_HALF_HEIGHT = 0.15;
 const LENS_RADIUS = 0.105;
 
@@ -162,6 +172,15 @@ const FLOOR_POOL_CORE = 0.55;
 const FLOOR_POOL_EDGE = 1.6;
 /** Light a moving head puts into the centre of its pool per unit of output, on the scale of the rig's real lights. */
 const FLOOR_POOL_GAIN = 11;
+/**
+ * Albedo a pool's diffuse light meets, as a multiple of the deck's brightest colour channel. Seen
+ * from the lamps' side a pool is mostly gloss, but from behind, where the game is played, only its
+ * diffuse light is left, and bare brown planks swallow the blue and green of a saturated head: the
+ * pools would all turn a dull brown there. A deck under show light returns every colour (scuffed
+ * lacquer, dust, tape), so the heads meet a grey as bright as this many times the wood's strongest
+ * channel, which keeps the grain and the wear of the planks in the pool.
+ */
+const FLOOR_POOL_ALBEDO_GAIN = 2;
 /** Darkening of the deck right under the lead's feet (0..1) and the radius it fades out over (metres). */
 const LEAD_CONTACT_STRENGTH = 0.4;
 const LEAD_CONTACT_RADIUS_M = 0.5;
@@ -178,6 +197,20 @@ const FOLLOW_SPREAD = Math.tan(FOLLOW_SPOT_ANGLE);
 const BEAM_FOLLOW_GAIN = 1.2;
 /** Brightness of the follow spot's lens, on the scale of the moving heads' lenses. */
 const FOLLOW_LENS_LEVEL = 2.2;
+/**
+ * Camera-facing flare of a lens. Half the side of its quad (metres) and its brightness as a share
+ * of the lens': a steady halo, plus what a fixture gains as it turns to point straight into the camera.
+ */
+const FLARE_HALO_HALF_SIZE_M = 0.16;
+const FLARE_DIRECT_HALF_SIZE_M = 1.15;
+const FLARE_HALO_LEVEL = 0.25;
+const FLARE_DIRECT_LEVEL = 0.9;
+/**
+ * The follow spot points at the lead, and so into both cameras the game is played from, for the
+ * whole show. With the swell of a moving head, which only sweeps past the camera, it would hang
+ * over the house as a white disc wider than the lamp's whole housing instead of as a lamp.
+ */
+const FOLLOW_FLARE_DIRECT_HALF_SIZE_M = 0.5;
 /** Share of the follow spot's cone its shadow map covers; the rim of the cone is too dim to show a shadow. */
 const HERO_SHADOW_FOCUS = 0.85;
 /** How far in front of and behind the lead the follow spot's shadow reaches along its beam (metres). */
@@ -365,6 +398,11 @@ const FLOOR_SPOT_LIGHTS_GLSL = /* glsl */ `
       directLight.direction = normalize((viewMatrix * vec4(toLamp, 0.0)).xyz);
       directLight.visible = true;
       RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+      // RE_Direct has added the diffuse light of the wood's own colour: make it up to the pool's grey
+      vec3 woodAlbedo = material.diffuseColor;
+      float poolAlbedo = max(woodAlbedo.r, max(woodAlbedo.g, woodAlbedo.b)) * ${FLOOR_POOL_ALBEDO_GAIN.toFixed(1)};
+      float facing = saturate(dot(geometryNormal, directLight.direction));
+      reflectedLight.directDiffuse += directLight.color * facing * RECIPROCAL_PI * (vec3(poolAlbedo) - woodAlbedo);
     }
   }
 `;
@@ -716,15 +754,33 @@ export class StageLightRig {
    * Flare of one lens as seen from the eye: a small steady halo that swells into a wide bloom the
    * more squarely the fixture points into the camera.
    */
-  private writeGlow(index: number, origin: THREE.Vector3, dir: THREE.Vector3, color: THREE.Color, level: number): void {
+  private writeGlow(
+    index: number,
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    color: THREE.Color,
+    level: number,
+    directHalfSize = FLARE_DIRECT_HALF_SIZE_M
+  ): void {
     this.tmpPos.copy(origin).addScaledVector(dir, 0.2);
     const facing = Math.max(0, this.tmpToEye.copy(this.tmpEye).sub(this.tmpPos).normalize().dot(dir));
     const direct = facing * facing * facing * facing;
-    const size = 0.16 + direct * 1.15;
-    this.tmpScale.set(size, size, 1);
+    const halfSize = FLARE_HALO_HALF_SIZE_M + direct * directHalfSize;
+    this.tmpScale.set(halfSize, halfSize, 1);
     this.tmpMat.compose(this.tmpPos, this.tmpEyeQuat, this.tmpScale);
     this.glows.setMatrixAt(index, this.tmpMat);
-    this.glows.setColorAt(index, this.tmpColor.copy(color).multiplyScalar(level * (0.25 + direct * 0.9)));
+    this.glows.setColorAt(index, this.tmpColor.copy(color).multiplyScalar(level * (FLARE_HALO_LEVEL + direct * FLARE_DIRECT_LEVEL)));
+  }
+
+  /**
+   * The back-truss heads are what rakes the performers from behind, so each rim light follows the
+   * colour of the three heads on its side of the stage, starting at `firstHead`.
+   */
+  private tintRim(rim: THREE.DirectionalLight, baseHex: number, firstHead: number, beatPulse: number): void {
+    this.tmpSideColor.setRGB(0, 0, 0);
+    for (let i = firstHead; i < firstHead + MOVER_COUNT / 2; i++) this.tmpSideColor.add(this.beamColors[i]);
+    rim.color.setHex(baseHex).lerp(this.tmpSideColor.multiplyScalar(2 / MOVER_COUNT), 0.55);
+    rim.intensity = this.mood.rimIntensity * (0.85 + beatPulse * 0.45);
   }
 
   /**
@@ -800,7 +856,7 @@ export class StageLightRig {
     this.beams.setColorAt(FOLLOW_BEAM, this.tmpColor.copy(this.followSpot.color).multiplyScalar(mood.hazeDensity * BEAM_FOLLOW_GAIN));
     this.writeFixture(FOLLOW_BEAM, followOrigin, this.tmpQuat, this.tmpDir);
     this.lenses.setColorAt(FOLLOW_BEAM, this.tmpColor.copy(this.followSpot.color).multiplyScalar(FOLLOW_LENS_LEVEL));
-    this.writeGlow(FOLLOW_BEAM, followOrigin, this.tmpDir, this.followSpot.color, FOLLOW_LENS_LEVEL);
+    this.writeGlow(FOLLOW_BEAM, followOrigin, this.tmpDir, this.followSpot.color, FOLLOW_LENS_LEVEL, FOLLOW_FLARE_DIRECT_HALF_SIZE_M);
 
     this.hazeGlow.setRGB(0, 0, 0);
     for (let i = 0; i < FOLLOW_BEAM; i++) {
@@ -859,17 +915,8 @@ export class StageLightRig {
 
     this.hazeGlow.multiplyScalar((shaftLevel * HAZE_GLOW_GAIN) / MOVER_COUNT);
 
-    // The back-truss heads are what rakes the performers from behind, so each rim light follows
-    // the colour of the heads on its side of the stage
-    for (const [rim, base, first] of [
-      [this.rimLeft, mood.rimLeft, 0],
-      [this.rimRight, mood.rimRight, MOVER_COUNT / 2],
-    ] as const) {
-      this.tmpSideColor.setRGB(0, 0, 0);
-      for (let i = first; i < first + MOVER_COUNT / 2; i++) this.tmpSideColor.add(this.beamColors[i]);
-      rim.color.setHex(base).lerp(this.tmpSideColor.multiplyScalar(2 / MOVER_COUNT), 0.55);
-      rim.intensity = mood.rimIntensity * (0.85 + beatPulse * 0.45);
-    }
+    this.tintRim(this.rimLeft, mood.rimLeft, 0, beatPulse);
+    this.tintRim(this.rimRight, mood.rimRight, MOVER_COUNT / 2, beatPulse);
 
     const blinderLevel = 0.25 + beatPulse * beatPulse * (1.5 + hype * 3.5);
     this.tmpSideColor.setHex(0xffd9a8);
