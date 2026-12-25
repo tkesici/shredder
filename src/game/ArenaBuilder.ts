@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { AMP_PRESETS, type PresetKey } from '../audio/AmpPresets';
 import type { FilmLook } from '../engine/PostEffects';
 import type { StageAssets, VenueId } from './AssetLoader';
-import { DRUM_RISER, DRUM_RUG } from './DrumKitBuilder';
+import { DRUM_RISER, DRUM_RUG, mergeStaticMeshesByMaterial } from './DrumKitBuilder';
 import { getFollowSpotHangPoint, getTrussClearance, STAGE_MARKS, STAGE_RIG, type StageLightRig } from './StageLighting';
 import {
   getBrickWallTextures,
@@ -1020,6 +1020,9 @@ export function buildConcertArena(
   const floodSize = floodBox.getSize(new THREE.Vector3());
   const floodCenter = floodBox.getCenter(new THREE.Vector3());
   const floodScale = 1.35 / Math.max(floodSize.y, 0.01);
+  // A tripod is nine small parts in two materials. Both tripods are baked into one mesh per
+  // material, so they cost two draw calls instead of eighteen in the picture and in the shadow map.
+  const floodRig = new THREE.Group();
   for (const [fx, fz, yaw] of FLOODLIGHT_PLACEMENTS) {
     const pivot = new THREE.Group();
     const flood = assets.stageFloodlight.clone();
@@ -1028,8 +1031,11 @@ export function buildConcertArena(
     pivot.scale.setScalar(floodScale);
     pivot.position.set(fx, stageY, fz);
     pivot.rotation.y = yaw;
-    venueRoot.add(pivot);
+    floodRig.add(pivot);
   }
+  const mergedFloods = new THREE.Group();
+  mergeStaticMeshesByMaterial(floodRig, mergedFloods);
+  for (const mesh of [...mergedFloods.children] as THREE.Mesh[]) kit.adopt(mesh, mesh.geometry);
 
   // --- Pedalboard in front of the lead guitarist ---------------------------------------------------
   const BOARD_Z = 2.92;
