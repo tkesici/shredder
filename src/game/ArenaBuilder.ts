@@ -13,6 +13,7 @@ import {
   getStageCurtainTextures,
   getStageWearTexture,
   getTourBannerTexture,
+  STAGE_DECK_UV_PITCH_M,
   STAGE_WEAR_EXTENT,
 } from './StageTextures';
 
@@ -836,15 +837,7 @@ export function buildConcertArena(
 
   // --- Stage deck ----------------------------------------------------------------------------
   const DECK_THICKNESS = 0.12;
-  const deckGeometry = createWorldUvBox(STAGE_HALF_W * 2, DECK_THICKNESS, STAGE_HALF_D * 2, 2.2);
-  // Second UV set: the deck's plan, edge to edge, for the wear map
-  const deckPositions = deckGeometry.attributes.position;
-  const deckPlanUv = new Float32Array(deckPositions.count * 2);
-  for (let i = 0; i < deckPositions.count; i++) {
-    deckPlanUv[i * 2] = deckPositions.getX(i) / (STAGE_HALF_W * 2) + 0.5;
-    deckPlanUv[i * 2 + 1] = deckPositions.getZ(i) / (STAGE_HALF_D * 2) + 0.5;
-  }
-  deckGeometry.setAttribute('uv1', new THREE.BufferAttribute(deckPlanUv, 2));
+  const deckGeometry = createWorldUvBox(STAGE_HALF_W * 2, DECK_THICKNESS, STAGE_HALF_D * 2, STAGE_DECK_UV_PITCH_M);
   const deck = kit.surface(deckGeometry, deckMat, 0, stageY - DECK_THICKNESS / 2, 0);
   deck.receiveShadow = true;
   kit.box(skirtMat, STAGE_HALF_W * 2 - 0.1, stageY - DECK_THICKNESS, STAGE_HALF_D * 2 - 0.1, 0, (stageY - DECK_THICKNESS) / 2, 0);

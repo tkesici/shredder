@@ -67,14 +67,17 @@ export class FrameGovernor {
 
   /**
    * @param tierCount Number of effects tiers the caller offers; 1 keeps the tier fixed at 0.
+   * @param initialTier Tier the caller is rendering with when the governor takes over.
    */
   constructor(
     private readonly minScale: number,
     private readonly maxScale: number,
     initialScale: number,
-    private readonly tierCount = 1
+    private readonly tierCount = 1,
+    initialTier = 0
   ) {
     this.scaleValue = initialScale;
+    this.tierValue = Math.min(tierCount - 1, Math.max(0, initialTier));
   }
 
   public get scale(): number {

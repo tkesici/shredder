@@ -443,16 +443,20 @@ export class PostEffects {
     this.highlightTint.setHex(look.highlightTint);
   }
 
-  /** The passes with the kind of target each draws into, for creating their programs ahead of use. */
-  public get warmUnits(): WarmUnit[] {
+  /** The passes of a stage frame with the kind of target each draws into, for creating their programs ahead of use. */
+  public get frameWarmUnits(): WarmUnit[] {
     return [
       { object: this.bloomDownPass, camera: this.camera, target: this.bloomDown[0] },
       { object: this.bloomUpPass, camera: this.camera, target: this.bloomUp[0] },
       { object: this.occlusionPass, camera: this.camera, target: this.occlusionRaw },
       { object: this.occlusionBlurPass, camera: this.camera, target: this.occlusionBlurred },
       { object: this.outputPass, camera: this.camera, target: null },
-      { object: this.insetPass, camera: this.camera, target: null },
     ];
+  }
+
+  /** The pass that develops an inset onto the canvas, likewise. */
+  public get insetWarmUnit(): WarmUnit {
+    return { object: this.insetPass, camera: this.camera, target: null };
   }
 
   /** Sizes the effect buffers for a frame of `width` x `height` device pixels. */

@@ -153,9 +153,20 @@ export class ConcertRenderer {
   private readonly pmrem: THREE.PMREMGenerator;
   private readonly envTargets = new Map<THREE.Texture, THREE.WebGLRenderTarget>();
   private readonly basePixelRatio: number;
-  private readonly governor: FrameGovernor;
+  /** Highest resolution scale the governor may reach: the display's own pixel ratio, within MAX_PIXEL_RATIO. */
+  private readonly maxQualityScale: number;
+  private governor: FrameGovernor;
   private readonly depthProbeTarget = new THREE.WebGLRenderTarget(1, 1);
+  /**
+   * Stand-ins for the shadow pass' depth material, by the caster properties that select its program.
+   * They are kept for good: each holds its depth programs in the cache until the pass adopts them,
+   * and none owns a GPU resource.
+   */
+  private readonly shadowStandIns = new Map<string, THREE.MeshDepthMaterial>();
+  private readonly standInTextures = new Map<number, THREE.Texture>();
   private readonly parallelCompile: boolean;
+  /** The pass that lays insets over the canvas serves the boot screen, so its program is created with the first batch of any kind. */
+  private insetProgramCreated = false;
 
   private readonly sceneTarget: THREE.WebGLRenderTarget;
   private readonly hazeTarget: THREE.WebGLRenderTarget;
@@ -166,8 +177,8 @@ export class ConcertRenderer {
   private readonly post: PostEffects;
 
   private tier: QualityTier;
-  /** A tier fixed by the URL, or by an automated browser, is never changed by the governor. */
-  private readonly tierLocked: boolean;
+  /** While a tier is pinned (by the URL, for an automated browser or through {@link setQualityTier}) the governor only adapts the resolution. */
+  private tierPinned: boolean;
 
   private readonly scratchViewport = new THREE.Vector4();
   private readonly scratchScissor = new THREE.Vector4();
@@ -185,16 +196,13 @@ export class ConcertRenderer {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.basePixelRatio = Math.min(deviceRatio, START_PIXEL_RATIO);
 
+    this.maxQualityScale = Math.min(deviceRatio, MAX_PIXEL_RATIO) / this.basePixelRatio;
+
     const requestedTier = new URLSearchParams(window.location.search).get('quality');
     const urlTier = QUALITY_TIERS.find((tier) => tier === requestedTier);
-    this.tierLocked = urlTier !== undefined || navigator.webdriver;
+    this.tierPinned = urlTier !== undefined || navigator.webdriver;
     this.tier = urlTier ?? 'full';
-    this.governor = new FrameGovernor(
-      MIN_QUALITY_SCALE,
-      Math.min(deviceRatio, MAX_PIXEL_RATIO) / this.basePixelRatio,
-      1,
-      this.tierLocked ? 1 : QUALITY_TIERS.length
-    );
+    this.governor = this.createGovernor(1);
 
     this.renderer.setPixelRatio(this.basePixelRatio);
     this.renderer.setSize(width, height);
@@ -259,9 +267,28 @@ export class ConcertRenderer {
     this.scene = scene;
   }
 
+  /** A governor for the tiers it may currently choose from, starting at `scale` and the tier in use. */
+  private createGovernor(scale: number): FrameGovernor {
+    return this.tierPinned
+      ? new FrameGovernor(MIN_QUALITY_SCALE, this.maxQualityScale, scale)
+      : new FrameGovernor(MIN_QUALITY_SCALE, this.maxQualityScale, scale, QUALITY_TIERS.length, QUALITY_TIERS.indexOf(this.tier));
+  }
+
   /** The effect level frames are currently rendered with. */
   public get qualityTier(): QualityTier {
     return this.tier;
+  }
+
+  /**
+   * Pins the effect level from the next frame on, or with `null` hands the choice back to the frame
+   * governor, which carries on from the level in use. Switching costs no shader compilation; a tier
+   * with other shadow-map sizes reallocates those maps once.
+   */
+  public setQualityTier(tier: QualityTier | null): void {
+    if (tier !== null) this.tier = tier;
+    this.tierPinned = tier !== null;
+    // The governor plans its descents around the tiers it may use, so it starts afresh at the resolution it has reached
+    this.governor = this.createGovernor(this.governor.scale);
   }
 
   /** Sets exposure, glow and grade of the stage picture, typically once per venue. */
@@ -313,7 +340,6 @@ export class ConcertRenderer {
   ): Promise<void> {
     const units: CompileUnit[] = [];
     const shadowCasters: CompileUnit[] = [];
-    const depthMaterials = new Map<string, THREE.MeshDepthMaterial>();
     const seen = new Set<string>();
 
     const collect = (obj: THREE.Object3D, scene: THREE.Scene): boolean => {
@@ -334,7 +360,7 @@ export class ConcertRenderer {
         seen.add(variant);
         isNewVariant = true;
         if ((obj as THREE.Mesh).isMesh && obj.castShadow) {
-          const depth = this.getShadowStandInMaterial(material, depthMaterials);
+          const depth = this.getShadowStandInMaterial(material);
           let standIn: THREE.Mesh;
           if (instanced) {
             const instancedStandIn = new THREE.InstancedMesh(obj.geometry, depth, 1);
@@ -352,9 +378,13 @@ export class ConcertRenderer {
     };
     for (const root of roots) collect(root, lightScene);
 
+    if (!this.insetProgramCreated) {
+      this.insetProgramCreated = true;
+      units.push({ ...this.post.insetWarmUnit, lightScene: null, asShadowCaster: false });
+    }
     if (this.scene !== null && roots.includes(this.scene)) {
       collect(this.hazeScene, this.hazeScene);
-      for (const pass of this.post.warmUnits) units.push({ ...pass, lightScene: null, asShadowCaster: false });
+      for (const pass of this.post.frameWarmUnits) units.push({ ...pass, lightScene: null, asShadowCaster: false });
     }
     units.push(...shadowCasters);
 
@@ -394,30 +424,47 @@ export class ConcertRenderer {
         sliceStart = performance.now();
       }
     }
-    // The stand-in materials are deliberately left undisposed: they keep the depth programs
-    // referenced until the real shadow pass adopts them, and own no GPU resources themselves.
     onProgress?.(total, total);
   }
 
-  private getShadowStandInMaterial(
-    source: THREE.Material,
-    cache: Map<string, THREE.MeshDepthMaterial>
-  ): THREE.MeshDepthMaterial {
-    const std = source as THREE.MeshStandardMaterial;
-    const cutout = std.alphaTest > 0 && (std.map || std.alphaMap) ? std : null;
+  /**
+   * The depth material a shadow pass would draw a caster with, as far as its shader program goes.
+   * three.js keeps that material to itself and re-dresses it for every caster: the shadow side,
+   * colour map, alpha map and alpha test of the caster's own material are copied onto it, and all
+   * four are part of the program's cache key. A stand-in dressed the same way therefore yields the
+   * very program the pass will ask for, whichever caster it happens to meet first.
+   */
+  private getShadowStandInMaterial(source: THREE.Material): THREE.MeshDepthMaterial {
+    const textured = source as THREE.MeshStandardMaterial;
     const side = source.shadowSide ?? SHADOW_PASS_SIDE[source.side];
-    const key = `${side}:${cutout ? cutout.uuid : ''}`;
-    let depth = cache.get(key);
+    const mapChannel = textured.map ? textured.map.channel : -1;
+    const alphaMapChannel = textured.alphaMap ? textured.alphaMap.channel : -1;
+    const alphaTested = source.alphaTest > 0;
+    const key = `${side}:${mapChannel}:${alphaMapChannel}:${alphaTested}`;
+    let depth = this.shadowStandIns.get(key);
     if (!depth) {
-      depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side });
-      if (cutout) {
-        depth.map = cutout.map;
-        depth.alphaMap = cutout.alphaMap;
-        depth.alphaTest = cutout.alphaTest;
-      }
-      cache.set(key, depth);
+      depth = new THREE.MeshDepthMaterial({
+        depthPacking: THREE.RGBADepthPacking,
+        side,
+        map: this.getStandInTexture(mapChannel),
+        alphaMap: this.getStandInTexture(alphaMapChannel),
+        alphaTest: source.alphaTest,
+      });
+      this.shadowStandIns.set(key, depth);
     }
     return depth;
+  }
+
+  /** A program only records that a texture slot is taken and which UV set addresses it, so stand-ins carry empty textures. */
+  private getStandInTexture(channel: number): THREE.Texture | null {
+    if (channel < 0) return null;
+    let texture = this.standInTextures.get(channel);
+    if (!texture) {
+      texture = new THREE.Texture();
+      texture.channel = channel;
+      this.standInTextures.set(channel, texture);
+    }
+    return texture;
   }
 
   /** Resolves once the driver has finished linking every program created so far. */
@@ -636,7 +683,7 @@ export class ConcertRenderer {
   public render(camera: THREE.Camera, nowMs: number): void {
     if (this.adaptiveQuality && this.governor.sample(nowMs)) {
       this.renderer.setPixelRatio(this.basePixelRatio * this.governor.scale);
-      if (!this.tierLocked) this.tier = QUALITY_TIERS[this.governor.tier];
+      if (!this.tierPinned) this.tier = QUALITY_TIERS[this.governor.tier];
     }
     this.renderFrame(camera, TIER_EFFECTS[this.tier]);
   }

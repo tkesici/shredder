@@ -712,6 +712,11 @@ export function getHazeNoiseTexture(): THREE.DataTexture {
 
 /** Size of the stage deck the wear map is laid over once, edge to edge (metres). */
 export const STAGE_WEAR_EXTENT = { width: 17.6, depth: 10.4 } as const;
+/**
+ * Metres of deck per unit of the deck top's UVs (u grows with x, v shrinks with z, from 0 at the
+ * stage-right downstage corner). The plank maps repeat at this pitch.
+ */
+export const STAGE_DECK_UV_PITCH_M = 2.2;
 
 let stageWearTexture: THREE.DataTexture | null = null;
 
@@ -734,8 +739,9 @@ export function getStageWearTexture(): THREE.DataTexture {
   addValueNoise(rough, W, H, [{ cellsX: 9, cellsY: 96, weight: 0.3 }, { cellsX: 23, cellsY: 128, weight: 0.14 }], random);
   for (let i = 0; i < rough.length; i++) rough[i] = BASE_ROUGHNESS + (rough[i] - 0.47) * 0.62;
 
-  const px = (xMetres: number): number => ((xMetres + STAGE_WEAR_EXTENT.width / 2) / STAGE_WEAR_EXTENT.width) * W;
-  const py = (zMetres: number): number => ((zMetres + STAGE_WEAR_EXTENT.depth / 2) / STAGE_WEAR_EXTENT.depth) * H;
+  // Rows run from the downstage edge (v = 0 of the deck's UVs) to the upstage edge
+  const px = (xMetres: number): number => (xMetres / STAGE_WEAR_EXTENT.width + 0.5) * W;
+  const py = (zMetres: number): number => (0.5 - zMetres / STAGE_WEAR_EXTENT.depth) * H;
   /** Adds `amount` to roughness in a soft ellipse (metres, centred on stage coordinates x, z). */
   const blob = (x: number, z: number, radiusX: number, radiusZ: number, amount: number): void => {
     const cx = px(x);
@@ -803,8 +809,8 @@ export function getStageWearTexture(): THREE.DataTexture {
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
   texture.anisotropy = 8;
-  // The deck's second UV set addresses the map; three.js numbers that set 1
-  texture.channel = 1;
+  // The deck has one UV set, at the pitch of its planks; this transform spreads the map over the whole top with it
+  texture.repeat.set(STAGE_DECK_UV_PITCH_M / STAGE_WEAR_EXTENT.width, STAGE_DECK_UV_PITCH_M / STAGE_WEAR_EXTENT.depth);
   texture.needsUpdate = true;
   stageWearTexture = texture;
   return texture;

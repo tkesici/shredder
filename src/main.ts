@@ -171,7 +171,8 @@ class BootSpinner {
     renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight);
     renderer.setClearColor(this.backdrop, 1);
     renderer.clear();
-    this.engine.renderInset(this.scene, this.camera, this.slot, BOOT_SPINNER_EXPOSURE);
+    // Until the guitar has arrived there is nothing to lay over the backdrop, and the programs that would do it are not linked yet
+    if (this.pivot.children.length > 0) this.engine.renderInset(this.scene, this.camera, this.slot, BOOT_SPINNER_EXPOSURE);
   }
 }
 
