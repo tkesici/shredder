@@ -278,9 +278,9 @@ const OUTPUT_FRAGMENT_SHADER = /* glsl */ `
   // the highlights is still there afterwards.
   vec3 applyContrast(vec3 code) {
     const float MID_GREY = ${DISPLAY_MID_GREY.toFixed(2)};
-    vec3 toe = smoothstep(0.0, MID_GREY, code);
-    vec3 shoulder = 1.0 - smoothstep(MID_GREY, 1.0, code);
-    return code + (uContrast - 1.0) * toe * shoulder * (code - MID_GREY);
+    // 1 at mid grey; its square reaches 0 at black and at white with no slope left
+    vec3 weight = code * (1.0 - code) * ${(1 / (DISPLAY_MID_GREY * (1 - DISPLAY_MID_GREY))).toFixed(4)};
+    return code + (uContrast - 1.0) * weight * weight * (code - MID_GREY);
   }
 
   void main() {
