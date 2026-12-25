@@ -179,7 +179,6 @@ const UNIT_OVERLAP = 0.001;
 const UNIT_OVERLAP_LIMIT = 0.0005;
 const UNIT_STRING_CLEARANCE = 0.0006;
 const UNIT_THUMB_REACH = 0.002;
-const UNIT_ARM_REACH = 0.002;
 const UNIT_ELBOW_SWING = 30 * DEG;
 const UNIT_HAND_PLACE = 0.004;
 const UNIT_BARRE_SLANT = 0.003;
@@ -239,6 +238,12 @@ const UNMET_PENALTY = 20;
  * this hand on this instrument: about 3.5 mm short of a string, or 2 mm inside the neck.
  */
 const UNMET_LIMIT = 300;
+/**
+ * Unmet requirements from which a fingering with nothing simpler to fall back on is given up
+ * altogether: about a centimetre short of a string, as where the neck is out of the arm's reach.
+ * Short of that the hand still reads as holding the chord, which an idle hand does not.
+ */
+const UNMET_GIVE_UP = 2500;
 const SEARCH_ITERATIONS = 28;
 /** Tries per iteration at finding a step that lowers the cost, each more cautious than the last. */
 const SEARCH_STEP_ATTEMPTS = 6;
@@ -853,8 +858,12 @@ export class FrettingHand {
     if (placement) return placement;
     placement = this.solve(guitarMatrixWorld, spec, held, restFret, elbowPole);
     lastSolvedAt = performance.now();
-    // A fingering this hand cannot manage here gives way to the simpler one it names, if any.
-    if (held?.simpler && this.unmet > UNMET_LIMIT) placement = this.placementFor(guitarMatrixWorld, spec, held.simpler, restFret, elbowPole);
+    // A fingering this hand cannot manage here gives way to the simpler one it names. One that is
+    // out of its reach altogether gives way to the idle hand even where there is nothing simpler:
+    // fingers held clear of the strings, not stretched out short of where they belong.
+    if (held && this.unmet > (held.simpler ? UNMET_LIMIT : UNMET_GIVE_UP)) {
+      placement = this.placementFor(guitarMatrixWorld, spec, held.simpler, restFret, elbowPole);
+    }
     if (held) this.placements.set(held, placement);
     else this.restPlacements.set(restFret, placement);
     return placement;
@@ -1216,10 +1225,13 @@ export class FrettingHand {
       this.triedRotation.copy(this.rotation);
       this.triedSwing = this.elbowSwing;
 
-      // Numeric Jacobian: nudge each of the freedoms in turn.
+      // Numeric Jacobian: nudge each of the freedoms in turn. The hand is moved toward the
+      // shoulder, never away from it, so a hand at the end of the arm's reach is not brought back
+      // by keepInReach with the effect of its move lost.
       this.thumbPlaceHeld = true;
       for (let p = 0; p < n; p++) {
-        const h = p < 3 ? SEARCH_POSITION_STEP : SEARCH_ANGLE_STEP;
+        const towardShoulder = p < 3 && this.wrist.getComponent(p) > this.shoulder.getComponent(p) ? -1 : 1;
+        const h = (p < 3 ? SEARCH_POSITION_STEP : SEARCH_ANGLE_STEP) * towardShoulder;
         this.nudge(p, h);
         this.evaluate(spec);
         for (let r = 0; r < count; r++) this.jacobian[r * n + p] = (this.residuals[r] - this.baseResiduals[r]) / h;
@@ -1296,6 +1308,7 @@ export class FrettingHand {
     const unit = this.unit;
     this.residualCount = 0;
     this.unmet = 0;
+    this.keepInReach();
     this.inverse.copy(this.rotation).invert();
 
     for (let f = 0; f < FINGER_COUNT; f++) {
@@ -1430,8 +1443,6 @@ export class FrettingHand {
     this.pushRequirement(excess(flex, -WRIST_FLEX_LIMIT, WRIST_FLEX_LIMIT) / UNIT_WRIST_LIMIT);
     this.pushPreference(Math.max(0, Math.abs(deviation) - FREE_WRIST_DEVIATION) / UNIT_DEVIATION);
     this.pushRequirement(excess(deviation, -WRIST_DEVIATION_LIMIT, WRIST_DEVIATION_LIMIT) / UNIT_WRIST_LIMIT);
-    const armLength = (this.upperLength + this.foreLength) * ARM_REACH_SHARE;
-    this.pushRequirement(Math.max(0, this.shoulder.distanceTo(this.wrist) - armLength) / UNIT_ARM_REACH);
     this.pushRequirement(excess(this.elbowSwing, -ELBOW_SWING_LIMIT, ELBOW_SWING_LIMIT) / UNIT_WRIST_LIMIT);
     this.pushPreference(this.elbowSwing / UNIT_ELBOW_SWING);
 
@@ -1442,6 +1453,23 @@ export class FrettingHand {
     let cost = 0;
     for (let r = 0; r < this.residualCount; r++) cost += this.residuals[r] * this.residuals[r];
     return cost;
+  }
+
+  /** Whether the candidate's wrist is where the arm reaches it (see ARM_REACH_SHARE). */
+  private withinReach(): boolean {
+    const reach = (this.upperLength + this.foreLength) * ARM_REACH_SHARE;
+    return this.wrist.distanceToSquared(this.shoulder) <= reach * reach;
+  }
+
+  /**
+   * Brings a candidate whose wrist is beyond the arm's reach straight back to it. The search only
+   * ever weighs hands the arm can bring to their place, so the fingers are posed for where the
+   * hand will be, not for a place it then stops short of.
+   */
+  private keepInReach(): void {
+    if (this.withinReach()) return;
+    const reach = (this.upperLength + this.foreLength) * ARM_REACH_SHARE;
+    this.wrist.sub(this.shoulder).setLength(reach).add(this.shoulder);
   }
 
   /** Guitar-space point to hand space, in hand model units. */
@@ -1869,7 +1897,7 @@ export class FrettingHand {
           const tried = clamp(before + direction * (parameter === 0 ? shift : turn), min, max);
           if (parameter === 0) this.wrist.z = tried;
           else this.angles[o + parameter] = tried;
-          const triedMiss = this.barreMiss(spec, f);
+          const triedMiss = this.withinReach() ? this.barreMiss(spec, f) : Infinity;
           if (triedMiss < miss) miss = triedMiss;
           else if (parameter === 0) this.wrist.z = before;
           else this.angles[o + parameter] = before;

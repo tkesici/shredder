@@ -5,7 +5,7 @@ import type { Fingering } from '../theory/fingering';
 import type { FretShape } from '../theory/tunings';
 import type { GuitarGeometrySpec, LoadedCharacterAsset, NormalizedGuitarAsset, StageAssets } from './AssetLoader';
 import { applyCharacterAppearance, DEFAULT_APPEARANCE, type CharacterAppearance } from './CharacterCustomizer';
-import { fretWireX, stringPlaneZ } from './FretboardGeometry';
+import { fretboardZ, fretWireX, neckHalfWidth, stringPlaneZ } from './FretboardGeometry';
 import { chordBankFingerings, fingeringOn, FrettingHand, REST_FRET } from './FrettingHand';
 import { posePickingArm, strumOffsetFor } from './GuitarHoldPose';
 
@@ -72,9 +72,28 @@ const axisTurn = new THREE.Quaternion();
 
 /** Fret (fractional) the fretting hand is taken to be at when the guitar is laid out in the view. */
 const LAYOUT_FRET = 4.5;
+/**
+ * Furthest the first fret may be from the fretting arm's shoulder, as a share of the arm's length.
+ * The hand works below the neck there, a little nearer the shoulder than the fret itself, which
+ * leaves it inside the reach fingerings are worked out for (see FrettingHand).
+ */
+const FIRST_FRET_REACH = 0.86;
+/** How far behind its wire a finger presses in the first fret space, as a share of that space. */
+const FIRST_FRET_PRESS = 0.3;
+/**
+ * Angle the fretting shoulder is kept below the bottom edge of the picture, in radians: the arm
+ * is drawn from a little below the shoulder on, and its open end must not come into view.
+ */
+const SHOULDER_BELOW_PICTURE = THREE.MathUtils.degToRad(5);
 /** Skin weight on arm bones from which a vertex is drawn in first person. */
 const ARM_WEIGHT_THRESHOLD = 0.45;
 const ARM_BONE_PATTERN = /^(Left|Right)(Arm|ForeArm|Hand)/;
+/**
+ * Distance from the shoulder joint, along the upper arm, from which the arm is drawn. Skin and
+ * cloth nearer the joint belong as much to the armpit and the side of the chest as to the arm,
+ * and would trail from it as a torn flap wherever the upper arm comes into the picture.
+ */
+const ARM_STARTS_FROM_SHOULDER = 0.03;
 
 /** Summed skin weight of a vertex on the bones flagged in `isArmBone`. */
 function armWeight(skinIndex: THREE.BufferAttribute, skinWeight: THREE.BufferAttribute, vertex: number, isArmBone: boolean[]): number {
@@ -85,7 +104,26 @@ function armWeight(skinIndex: THREE.BufferAttribute, skinWeight: THREE.BufferAtt
   return weight;
 }
 
-/** Copy of a skinned geometry (attributes shared) that keeps only the triangles skinned to the arms. */
+/** The upper arm of one side as the skeleton has it now: its shoulder joint and the unit direction to its elbow (world space). */
+interface UpperArmAxis {
+  readonly shoulder: THREE.Vector3;
+  readonly toElbow: THREE.Vector3;
+}
+
+function upperArmAxis(skeleton: THREE.Skeleton, side: 'Left' | 'Right'): UpperArmAxis | null {
+  const upper = skeleton.bones.find((bone) => bone.name === `${side}Arm`);
+  const fore = skeleton.bones.find((bone) => bone.name === `${side}ForeArm`);
+  if (!upper || !fore) return null;
+  const shoulder = upper.getWorldPosition(new THREE.Vector3());
+  return { shoulder, toElbow: fore.getWorldPosition(new THREE.Vector3()).sub(shoulder).normalize() };
+}
+
+const vertexPosition = new THREE.Vector3();
+
+/**
+ * Copy of a skinned geometry (attributes shared) that keeps only the triangles skinned to the arms,
+ * from a little way down the upper arm on. The mesh's skeleton must have current world matrices.
+ */
 function extractArmGeometry(mesh: THREE.SkinnedMesh): THREE.BufferGeometry | null {
   const source = mesh.geometry;
   const index = source.index;
@@ -94,9 +132,22 @@ function extractArmGeometry(mesh: THREE.SkinnedMesh): THREE.BufferGeometry | nul
   if (!index || !skinIndex || !skinWeight) return null;
 
   const isArmBone = mesh.skeleton.bones.map((bone) => ARM_BONE_PATTERN.test(bone.name));
+  const arms = [upperArmAxis(mesh.skeleton, 'Left'), upperArmAxis(mesh.skeleton, 'Right')];
   const onArm = new Uint8Array(skinIndex.count);
   for (let v = 0; v < onArm.length; v++) {
-    onArm[v] = armWeight(skinIndex, skinWeight, v, isArmBone) >= ARM_WEIGHT_THRESHOLD ? 1 : 0;
+    if (armWeight(skinIndex, skinWeight, v, isArmBone) < ARM_WEIGHT_THRESHOLD) continue;
+    // How far down its own arm the vertex is: its own is the one whose shoulder is nearer.
+    mesh.getVertexPosition(v, vertexPosition).applyMatrix4(mesh.matrixWorld);
+    let downArm = Infinity;
+    let nearest = Infinity;
+    for (const arm of arms) {
+      if (!arm) continue;
+      const distance = vertexPosition.distanceToSquared(arm.shoulder);
+      if (distance >= nearest) continue;
+      nearest = distance;
+      downArm = (vertexPosition.x - arm.shoulder.x) * arm.toElbow.x + (vertexPosition.y - arm.shoulder.y) * arm.toElbow.y + (vertexPosition.z - arm.shoulder.z) * arm.toElbow.z;
+    }
+    onArm[v] = downArm >= ARM_STARTS_FROM_SHOULDER ? 1 : 0;
   }
 
   const kept: number[] = [];
@@ -130,6 +181,8 @@ export class PovViewmodel {
   private guitarSpec: GuitarGeometrySpec;
   /** Guitar-space X of the point midway between the hands, which sits on the layout anchor. */
   private handsX = 0;
+  /** Radians the fretting shoulder lies below the view axis while the view model is not turned (see placeBody). */
+  private shoulderDrop = Math.PI / 2;
 
   private frettingHand: FrettingHand | null = null;
   private rightArm: ArmRig | null = null;
@@ -137,6 +190,9 @@ export class PovViewmodel {
   private readonly pole = new THREE.Vector3();
   private readonly rootRotation = new THREE.Quaternion();
   private readonly anchorOffset = new THREE.Vector3();
+  private readonly frettingShoulder = new THREE.Vector3();
+  private readonly pickingShoulder = new THREE.Vector3();
+  private readonly firstFret = new THREE.Vector3();
 
   private strumEnergy = 0;
   private strumDir = 1;
@@ -170,6 +226,7 @@ export class PovViewmodel {
     this.armGeometries.length = 0;
 
     const body = SkeletonUtils.clone(charAsset.template) as THREE.Group;
+    body.updateMatrixWorld(true);
     body.traverse((obj) => {
       const mesh = obj as THREE.SkinnedMesh;
       if (!mesh.isMesh) return;
@@ -198,22 +255,64 @@ export class PovViewmodel {
     applyCharacterAppearance(body, appearance, { skipHeadAccessories: true });
   }
 
-  /** Turns and banks the (invisible) torso and puts the midpoint of the shoulder joints on the layout point. */
+  /**
+   * Turns and banks the (invisible) torso and puts the midpoint of the shoulder joints on the layout
+   * point, then brings the fretting shoulder as much nearer to the neck as its arm needs to reach
+   * the first fret: arms differ in length from character to character, and necks from guitar to guitar.
+   */
   private placeBody(): void {
     const body = this.bodyModel;
     const leftShoulder = body?.getObjectByName('LeftArm');
     const rightShoulder = body?.getObjectByName('RightArm');
-    if (!body || !leftShoulder || !rightShoulder) return;
+    const leftElbow = body?.getObjectByName('LeftForeArm');
+    const leftWrist = body?.getObjectByName('LeftHand');
+    if (!body || !leftShoulder || !rightShoulder || !leftElbow || !leftWrist) return;
 
     // The character faces +Z; the eye looks along -Z.
     body.quaternion
       .setFromAxisAngle(UP_AXIS, Math.PI - LAYOUT.shoulderTurn)
       .premultiply(axisTurn.setFromAxisAngle(BACK_AXIS, LAYOUT.shoulderBank));
     body.updateWorldMatrix(true, true);
-    body.worldToLocal(leftShoulder.getWorldPosition(this.pole));
-    body.worldToLocal(rightShoulder.getWorldPosition(this.anchorOffset));
-    this.pole.add(this.anchorOffset).multiplyScalar(0.5).applyQuaternion(body.quaternion);
-    body.position.copy(LAYOUT.shoulders).sub(this.pole);
+    // Bone lengths are the same in any pose.
+    const armLength =
+      leftShoulder.getWorldPosition(this.pole).distanceTo(leftElbow.getWorldPosition(this.anchorOffset)) +
+      this.anchorOffset.distanceTo(leftWrist.getWorldPosition(this.pole));
+    const fretting = body.worldToLocal(leftShoulder.getWorldPosition(this.frettingShoulder)).applyQuaternion(body.quaternion);
+    const picking = body.worldToLocal(rightShoulder.getWorldPosition(this.pickingShoulder)).applyQuaternion(body.quaternion);
+    body.position.copy(LAYOUT.shoulders).addScaledVector(fretting, -0.5).addScaledVector(picking, -0.5);
+
+    // From here on in eye space, which the body and the guitar share: where the shoulders are, and
+    // where a finger presses in the first fret space, at the treble edge the hand comes round.
+    fretting.add(body.position);
+    picking.add(body.position);
+    const spec = this.guitarSpec;
+    const mount = this.guitarMount;
+    const wire = fretWireX(spec, 1);
+    const firstFret = this.firstFret
+      .set(wire + (spec.nutX - wire) * FIRST_FRET_PRESS, spec.neckCenterY - neckHalfWidth(spec, wire), fretboardZ(spec, wire, spec.neckCenterY))
+      .applyQuaternion(mount.quaternion)
+      .add(mount.position);
+    const reach = armLength * FIRST_FRET_REACH;
+    this.shoulderDrop = Math.atan2(-fretting.y, -fretting.z);
+    if (fretting.distanceTo(firstFret) <= reach) return;
+
+    // The shoulder goes half toward the fret and half along the neck toward the headstock, which
+    // raises it less into the picture than the straight way would and keeps the forearm coming up
+    // to the neck from below, as the hand needs it.
+    const offset = this.anchorOffset.copy(fretting).sub(firstFret);
+    const way = this.pole.set(1, 0, 0).applyQuaternion(mount.quaternion).addScaledVector(offset, -1 / offset.length()).normalize();
+    // How far along `way` the shoulder comes to within `reach` of the fret: the nearer root of a quadratic.
+    const along = offset.dot(way);
+    const travel = -along - Math.sqrt(Math.max(0, along * along - offset.lengthSq() + reach * reach));
+    const goal = way.multiplyScalar(travel).add(fretting);
+
+    // The torso turns about the fretting shoulder so that the picking shoulder stays as near as it
+    // can to where the layout put it: the picking arm has no need to move.
+    const shoulderLine = this.anchorOffset.copy(picking).sub(fretting).normalize();
+    axisTurn.setFromUnitVectors(shoulderLine, picking.sub(goal).normalize());
+    body.quaternion.premultiply(axisTurn);
+    body.position.sub(fretting).applyQuaternion(axisTurn).add(goal);
+    this.shoulderDrop = Math.atan2(-goal.y, -goal.z);
   }
 
   public setAppearance(appearance: CharacterAppearance): void {
@@ -227,6 +326,7 @@ export class PovViewmodel {
     this.guitarMount.add(guitar.root.clone());
     this.guitarSpec = guitar.spec;
     this.layoutGuitar();
+    this.placeBody();
     this.frettingHand?.prepare(chordBankFingerings(guitar.spec));
     // The same shape is fingered differently on a bass.
     if (this.heldShape) this.holdShape(this.heldShape);
@@ -311,8 +411,15 @@ export class PovViewmodel {
     // Swells and fades (zero at the instant of the strum) so the guitar never snaps.
     const strumKick = 4 * this.strumEnergy * (1 - this.strumEnergy);
 
-    // The hands belong to the body, not to the head: they only partly follow the look pitch.
-    this.root.rotation.x = -this.lookPitch * LAYOUT.pitchStay;
+    // The hands belong to the body, not to the head: they only partly follow the look pitch. They
+    // stop rising in the picture before the fretting shoulder would come into it from below.
+    let rise = -this.lookPitch * LAYOUT.pitchStay;
+    const camera = this.root.parent as THREE.PerspectiveCamera | null;
+    if (camera?.isPerspectiveCamera) {
+      const pictureEdge = THREE.MathUtils.degToRad(camera.fov / 2);
+      rise = Math.min(rise, Math.max(0, this.shoulderDrop - pictureEdge - SHOULDER_BELOW_PICTURE));
+    }
+    this.root.rotation.x = rise;
     this.swayPivot.position.set(swayX - this.lookLagX, -swayY + this.lookLagY - strumKick * 0.003, 0);
     this.swayPivot.rotation.set(0, this.lookLagX * 0.25, swayX * 0.4 - strumKick * 0.006);
 
