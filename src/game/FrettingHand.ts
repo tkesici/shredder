@@ -176,11 +176,14 @@ const PREFERRED_MIDDLE_JOINT = 70 * DEG;
  */
 const FREE_TIP_LEAN = 35 * DEG;
 const TIP_LEAN_LIMIT = 50 * DEG;
+/** Nor does a fingertip curl in under its finger by more than this: it would press with its nail. */
+const TIP_CURL_UNDER_LIMIT = 10 * DEG;
 const UNIT_TIP_LEAN_LIMIT = 1.5 * DEG;
 const PREFERRED_WRIST_FLEX = 30 * DEG;
 const FREE_WRIST_DEVIATION = 6 * DEG;
-/** Height by which a finger clears every string it passes over without stopping it. */
+/** Height by which a finger clears every string it passes over without stopping it, and the least it may clear one by. */
 const STRING_CLEARANCE = 0.0015;
+const STRING_CLEARANCE_MIN = 0.0003;
 /** Share of the thumb tip's stand-in sphere that has to stay out of the neck; the pad gives way by the rest. */
 const THUMB_TIP_FIRMNESS = 0.85;
 /** Share of the stretched arm's length the wrist may be from the shoulder. */
@@ -424,10 +427,15 @@ export class FrettingHand {
   /** Unit direction from the thumb's pad into the neck at each of those places, in guitar space. */
   private readonly thumbPresses = Array.from({ length: THUMB_PLACES }, () => new THREE.Vector3());
   private thumbPlace = 0;
+  /** While set, evaluate keeps the thumb's place instead of choosing it afresh: a search step is judged against one place. */
+  private thumbPlaceHeld = false;
   /** X the knuckle row is centred on, which keeps an otherwise unconstrained hand in place. */
   private homeX = 0;
   /** Radius of the guitar's thickest string. */
   private thickestString = 0;
+  /** Per course, the highest fret at which the fingering stops it (0 where no finger does), and whether it rings open. */
+  private readonly stopFrets = new Float32Array(SIX_STRING_COURSES);
+  private readonly ringsOpen = new Uint8Array(SIX_STRING_COURSES);
 
   private readonly residuals = new Float64Array(MAX_RESIDUALS);
   private residualCount = 0;
@@ -636,6 +644,8 @@ export class FrettingHand {
     const hand = this.hand!;
     const tasks = this.tasks;
     for (let f = 0; f < FINGER_COUNT; f++) tasks[f].kind = 0;
+    this.stopFrets.fill(0);
+    this.ringsOpen.fill(0);
 
     let indexFret = clamp(restFret, 1, spec.fretCount - 3);
     if (fingering) {
@@ -653,6 +663,16 @@ export class FrettingHand {
         task.fret = placement.fret;
         task.course = courseOfString(spec, placement.string);
       }
+
+      for (const placement of fingering.placements) {
+        const first = courseOfString(spec, placement.string);
+        const last = courseOfString(spec, placement.barreToString);
+        for (let course = first; course <= last; course++) this.stopFrets[course] = Math.max(this.stopFrets[course], placement.fret);
+      }
+      // String numbers count from the treble side, courses from the bass side; an instrument
+      // with fewer courses carries the lowest strings.
+      const courses = courseCount(spec);
+      for (let course = 0; course < courses; course++) this.ringsOpen[course] = (fingering.openStrings >> (SIX_STRING_COURSES - 1 - course)) & 1;
 
       // Along the neck: a lone finger presses just behind its wire; fingers sharing a fret space
       // line up side by side, the higher finger nearer the wire.
@@ -800,10 +820,11 @@ export class FrettingHand {
       this.search(spec, SEARCH_ITERATIONS);
       this.requirementsOnly = false;
       this.search(spec, SEARCH_ITERATIONS);
-      // So far only a selection of the skin was kept out of the neck; finish with all of it.
+      // The searches kept only a selection of the skin out of the neck; the grips are compared on
+      // all of it. A pose that leaves a requirement unmet loses to any that meets them, whatever
+      // else it offers.
       this.wholeSkin = true;
-      // A pose that leaves a requirement unmet loses to any that meets them, whatever else it offers.
-      const cost = this.search(spec, WHOLE_SKIN_ITERATIONS) + this.unmet * UNMET_PENALTY;
+      const cost = this.evaluate(spec) + this.unmet * UNMET_PENALTY;
       this.wholeSkin = false;
       if (cost < best) {
         best = cost;
@@ -817,8 +838,17 @@ export class FrettingHand {
     this.rotation.copy(bestRotation);
     this.elbowSwing = this.finalistSwings[SEED_FINALISTS];
     for (let f = 0; f < FINGER_COUNT; f++) this.tasks[f].goal.copy(this.bestGoals[f]);
-    this.evaluate(spec);
-    this.requirementsOnly = false;
+    // The winner is finished with its whole skin kept out of the neck, unless that only makes it worse.
+    this.wholeSkin = true;
+    const before = this.evaluate(spec) + this.unmet * UNMET_PENALTY;
+    if (this.search(spec, WHOLE_SKIN_ITERATIONS) + this.unmet * UNMET_PENALTY > before) {
+      this.wrist.copy(bestWrist);
+      this.rotation.copy(bestRotation);
+      this.elbowSwing = this.finalistSwings[SEED_FINALISTS];
+      for (let f = 0; f < FINGER_COUNT; f++) this.tasks[f].goal.copy(this.bestGoals[f]);
+      this.evaluate(spec);
+    }
+    this.wholeSkin = false;
   }
 
   /** Puts every finger's goal back where the stand-in sphere alone would have it: straight above its contact. */
@@ -843,7 +873,7 @@ export class FrettingHand {
       const finger = this.hand!.fingers[f];
       const o = f * DIGIT_ANGLE_COUNT;
       this.computeDigit(finger, o);
-      if (-this.digitAlong.z < Math.cos(TIP_LEAN_LIMIT)) continue;
+      if (excess(this.tipLean(f), -TIP_CURL_UNDER_LIMIT, TIP_LEAN_LIMIT) > 0) continue;
       this.findPadContact(finger, o, this.pressDirection);
       task.goal.addScaledVector(scratchA.copy(task.contact).sub(this.contactPoint), PAD_SETTLE_GAIN);
       const start = scratchA.copy(task.contact);
@@ -915,7 +945,8 @@ export class FrettingHand {
       this.triedRotation.copy(this.rotation);
       this.triedSwing = this.elbowSwing;
 
-      // Numeric Jacobian: nudge each of the six freedoms in turn.
+      // Numeric Jacobian: nudge each of the freedoms in turn.
+      this.thumbPlaceHeld = true;
       for (let p = 0; p < n; p++) {
         const h = p < 3 ? SEARCH_POSITION_STEP : SEARCH_ANGLE_STEP;
         this.nudge(p, h);
@@ -952,6 +983,7 @@ export class FrettingHand {
         }
         damping *= 4;
       }
+      this.thumbPlaceHeld = false;
       // Either no step helps any more, or the last ones barely did.
       if (gain < 0 || (gain < SEARCH_MIN_GAIN && iteration >= 3)) break;
     }
@@ -1038,12 +1070,14 @@ export class FrettingHand {
       this.pushPreference((this.angles[o + 2] - PREFERRED_MIDDLE_JOINT) / UNIT_MIDDLE_JOINT);
       this.pushPreference((this.angles[o + 1] - PREFERRED_KNUCKLE) / UNIT_KNUCKLE);
       this.pushPreference(this.angles[o] / UNIT_SPREAD);
-      // The last phalanx should come down on the string, not lie along it.
-      const last = scratchA.copy(this.joints[f * 4 + 3]).sub(this.joints[f * 4 + 2]).normalize();
-      const lean = Math.acos(clamp(-last.z, -1, 1));
+      // The last phalanx should come down on the string, not lie along it or curl in under itself.
+      const lean = this.tipLean(f);
       this.pushPreference(Math.max(0, lean - FREE_TIP_LEAN) / UNIT_TIP_LEAN);
-      this.pushRequirement(Math.max(0, lean - TIP_LEAN_LIMIT) / UNIT_TIP_LEAN_LIMIT);
-      this.pushPreference(Math.max(0, STRING_CLEARANCE - this.clearanceOverStrings(spec, f)) / UNIT_STRING_CLEARANCE);
+      this.pushRequirement(excess(lean, -TIP_CURL_UNDER_LIMIT, TIP_LEAN_LIMIT) / UNIT_TIP_LEAN_LIMIT);
+      // It should clear every string but its own, and must clear those that sound: judged
+      // quickly on spheres here, on its real skin at the end.
+      this.pushPreference(Math.max(0, STRING_CLEARANCE - this.clearanceOverStrings(spec, f, false)) / UNIT_STRING_CLEARANCE);
+      if (!this.wholeSkin) this.pushRequirement(Math.max(0, STRING_CLEARANCE_MIN - this.clearanceOverStrings(spec, f, true)) / UNIT_CLEARANCE);
     }
 
     // Neighbouring fingers must not run through each other.
@@ -1065,7 +1099,7 @@ export class FrettingHand {
     const thumb = hand.thumb;
     const thumbBase = scratchA.copy(thumb.base).multiplyScalar(unit).applyQuaternion(this.rotation).add(this.wrist);
     let easiest = Infinity;
-    for (let place = 0; place < THUMB_PLACES && easiest > 0; place++) {
+    for (let place = 0; place < THUMB_PLACES && easiest > 0 && !this.thumbPlaceHeld; place++) {
       const miss = this.aimThumb(this.thumbGoals[place]);
       const strain = miss.reach * unit + (miss.spread + miss.knuckle) * thumbBase.distanceTo(this.thumbGoals[place]) + thumbPlaceHandicap(place);
       if (strain < easiest) {
@@ -1101,6 +1135,11 @@ export class FrettingHand {
       if (depth > deepest[group]) deepest[group] = depth;
     }
     for (let group = 0; group < NECK_CONTACT_GROUPS; group++) this.pushRequirement(deepest[group] / UNIT_CLEARANCE);
+    if (this.wholeSkin) {
+      for (let f = 0; f < FINGER_COUNT; f++) {
+        if (this.tasks[f].kind === 1) this.pushRequirement(Math.max(0, STRING_CLEARANCE_MIN - this.skinClearanceOverStrings(spec, f)) / UNIT_CLEARANCE);
+      }
+    }
 
     // Wrist: comfortable for the forearm that comes from this shoulder.
     swungPole.copy(this.pole).applyAxisAngle(scratchB.copy(this.wrist).sub(this.shoulder).normalize(), this.elbowSwing);
@@ -1402,11 +1441,35 @@ export class FrettingHand {
   }
 
   /**
-   * How far a fretting finger clears the strings it passes over on its way to the one it stops
-   * (negative: it lies on one). The finger is taken as spheres along the flesh of its two outer
-   * phalanges. Needs computeDigit to have run for it.
+   * Angle of finger `f`'s last phalanx from square to the fretboard: positive where it leans the
+   * way the finger reaches, toward lying flat, negative where it curls in under the finger. Needs
+   * computeDigit to have run for it.
    */
-  private clearanceOverStrings(spec: GuitarGeometrySpec, f: number): number {
+  private tipLean(f: number): number {
+    const knuckle = this.joints[f * 4];
+    const lastJoint = this.joints[f * 4 + 2];
+    const reachX = lastJoint.x - knuckle.x;
+    const reachY = lastJoint.y - knuckle.y;
+    const reach = Math.hypot(reachX, reachY);
+    const outward = reach > 1e-6 ? (this.digitAlong.x * reachX + this.digitAlong.y * reachY) / reach : 0;
+    return Math.atan2(outward, -this.digitAlong.z);
+  }
+
+  /**
+   * Whether a course would be silenced by a finger touching it in the fret space `fret`: it rings
+   * open, or is stopped nearer the nut than that.
+   */
+  private soundsUnder(course: number, fret: number): boolean {
+    const stopped = this.stopFrets[course];
+    return stopped > 0 ? stopped < fret : this.ringsOpen[course] === 1;
+  }
+
+  /**
+   * How far a fretting finger clears the strings it passes over on its way to the one it stops
+   * (negative: it lies on one), or with `soundingOnly` those of them that sound. The finger is
+   * taken as spheres along the flesh of its two outer phalanges. Needs computeDigit to have run.
+   */
+  private clearanceOverStrings(spec: GuitarGeometrySpec, f: number, soundingOnly: boolean): number {
     const finger = this.hand!.fingers[f];
     const unit = this.unit;
     const own = this.tasks[f].course;
@@ -1429,11 +1492,47 @@ export class FrettingHand {
         }
       }
       for (let course = 0; course < courses; course++) {
-        if (course === own) continue;
+        if (course === own || (soundingOnly && !this.soundsUnder(course, this.tasks[f].fret))) continue;
         const aside = courseY(spec, course, centre.x) - centre.y;
         if (Math.abs(aside) >= radius) continue;
         const underside = centre.z - Math.sqrt(radius * radius - aside * aside);
         clearance = Math.min(clearance, underside - openStringTopZ(spec, course, centre.x));
+      }
+    }
+    return clearance;
+  }
+
+  /**
+   * The same on the finger's real skin, for the strings that sound: where its triangles' edges
+   * pass over one, how far above it they are at least. Needs the whole skin posed.
+   */
+  private skinClearanceOverStrings(spec: GuitarGeometrySpec, f: number): number {
+    const triangles = this.hand!.fingers[f].skinTriangles;
+    const points = this.skinPositions;
+    const own = this.tasks[f].course;
+    const fret = this.tasks[f].fret;
+    const last = courseCount(spec) - 1;
+    let clearance = Infinity;
+    for (let t = 0; t < triangles.length; t += 3) {
+      for (let edge = 0; edge < 3; edge++) {
+        const a = triangles[t + edge] * 3;
+        const b = triangles[t + ((edge + 1) % 3)] * 3;
+        const x = (points[a] + points[b]) / 2;
+        if (x > spec.nutX || x < spec.fretboardEndX) continue;
+        // Courses are evenly spaced across the neck, so the ones an edge passes over follow from
+        // where its ends lie between them.
+        const spacing = (courseY(spec, 0, x) - courseY(spec, last, x)) / last;
+        const top = courseY(spec, 0, x);
+        const atA = (top - points[a + 1]) / spacing;
+        const atB = (top - points[b + 1]) / spacing;
+        const from = Math.max(0, Math.ceil(Math.min(atA, atB)));
+        const to = Math.min(last, Math.floor(Math.max(atA, atB)));
+        for (let course = from; course <= to; course++) {
+          if (course === own || !this.soundsUnder(course, fret)) continue;
+          const along = atA === atB ? 0 : (course - atA) / (atB - atA);
+          const z = points[a + 2] + (points[b + 2] - points[a + 2]) * along;
+          clearance = Math.min(clearance, z - openStringTopZ(spec, course, x));
+        }
       }
     }
     return clearance;
