@@ -209,6 +209,11 @@ const SEED_KNUCKLE_DEPTHS: readonly number[] = [-0.3, -0.1, 0.1];
 const SEED_FINALISTS = 3;
 /** Weight of unmet requirements when the refined grips are compared. */
 const UNMET_PENALTY = 20;
+/**
+ * Unmet requirements (the sum of their squared residuals) from which a fingering counts as beyond
+ * this hand on this instrument: about 3.5 mm short of a string, or 2 mm inside the neck.
+ */
+const UNMET_LIMIT = 300;
 const SEARCH_ITERATIONS = 28;
 /** Tries per iteration at finding a step that lowers the cost, each more cautious than the last. */
 const SEARCH_STEP_ATTEMPTS = 6;
@@ -525,8 +530,17 @@ export class FrettingHand {
     let placement = useFingering ? this.placements.get(useFingering) : this.restPlacements.get(restKey);
     if (!placement) {
       placement = this.solve(guitarMatrixWorld, spec, useFingering, restKey, elbowPole);
-      if (useFingering) this.placements.set(useFingering, placement);
-      else this.restPlacements.set(restKey, placement);
+      if (useFingering) {
+        // A fingering this hand cannot manage here gives way to the simpler one it names, if any.
+        const simpler = useFingering.simpler;
+        if (simpler && this.unmet > UNMET_LIMIT) {
+          const held = simpler.placements.length > 0 ? simpler : null;
+          placement = (held ? this.placements.get(held) : this.restPlacements.get(restKey)) ?? this.solve(guitarMatrixWorld, spec, held, restKey, elbowPole);
+          if (held) this.placements.set(held, placement);
+          else this.restPlacements.set(restKey, placement);
+        }
+        this.placements.set(useFingering, placement);
+      } else this.restPlacements.set(restKey, placement);
     }
 
     if (placement !== this.target) {

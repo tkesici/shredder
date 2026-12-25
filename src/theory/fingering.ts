@@ -20,10 +20,15 @@ export interface Fingering {
   readonly placements: readonly FingerPlacement[];
   /** Strings that ring open in the shape, which no finger may touch: bit `string - 1` is set for each. */
   readonly openStrings: number;
+  /**
+   * What to hold instead where a hand cannot manage this fingering on its instrument: a guitar
+   * shape on a bass, for instance, comes down to its root. Null where there is nothing simpler.
+   */
+  readonly simpler: Fingering | null;
 }
 
 /** Nothing is fretted: every sounding string is open. */
-export const OPEN_FINGERING: Fingering = { placements: [], openStrings: 0 };
+export const OPEN_FINGERING: Fingering = { placements: [], openStrings: 0, simpler: null };
 
 const FINGER_COUNT = 4;
 /** Frets are encoded as base-26 digits (muted -1 .. fret 24), which keeps a shape's key inside 31 bits. */
@@ -173,11 +178,11 @@ function deriveFingering(frets: FretShape): Fingering {
     assignFingers(frets, lowestFret, highestFret, false) ??
     (canBarre ? assignFingers(frets, lowestFret, highestFret, true) : null) ??
     assignCompressed(frets, lowestFret, highestFret);
-  return { placements, openStrings: openStringsOf(frets) };
+  return { placements, openStrings: openStringsOf(frets), simpler: null };
 }
 
 const guitarFingerings = new Map<number, Fingering>(
-  STANDARD_FINGERINGS.map(([frets, placements]) => [shapeKey(frets), { placements, openStrings: openStringsOf(frets) }])
+  STANDARD_FINGERINGS.map(([frets, placements]) => [shapeKey(frets), { placements, openStrings: openStringsOf(frets), simpler: null }])
 );
 const bassFingerings = new Map<number, Fingering>();
 const bassNoteFingerings = new Map<number, Fingering>();
@@ -223,17 +228,21 @@ export function bassFingeringFor(frets: FretShape): Fingering {
     if (placement.string < highestBassString) continue;
     placements.push({ ...placement, barreToString: Math.max(placement.barreToString, highestBassString) });
   }
-  if (placements.length === 0 && onGuitar.length > 0) {
-    // The chord's root is its lowest sounding string.
-    for (let s = STRING_COUNT - 1; s >= 0; s--) {
-      if (frets[s] < 0) continue;
-      placements.push(bassRootPlacement(STANDARD_TUNING[s] + frets[s]));
-      break;
-    }
+  // The chord's root is its lowest sounding string.
+  let rootString = STRING_COUNT - 1;
+  while (rootString > 0 && frets[rootString] < 0) rootString--;
+  const root = bassNoteFingering(STANDARD_TUNING[rootString] + frets[rootString]);
+  if (onGuitar.length === 0) fingering = OPEN_FINGERING;
+  else if (placements.length === 0) fingering = root;
+  else {
+    // The open strings a bass has: those of the guitar's four lowest.
+    const openStrings = openStringsOf(frets) & (((1 << BASS_STRING_COUNT) - 1) << (STRING_COUNT - BASS_STRING_COUNT));
+    // A bass string is much longer than a guitar's, so a shape that leaves several fingers down
+    // may be out of a hand's reach. The root alone, which is what a bassist plays under the chord
+    // anyway, is there to fall back on; a root that rings open needs no finger at all.
+    const rootAlone = frets[rootString] === 0 ? OPEN_FINGERING : root;
+    fingering = { placements, openStrings, simpler: placements.length > 1 ? rootAlone : null };
   }
-  // The open strings a bass has: those of the guitar's four lowest.
-  const openStrings = openStringsOf(frets) & (((1 << BASS_STRING_COUNT) - 1) << (STRING_COUNT - BASS_STRING_COUNT));
-  fingering = placements.length > 0 ? { placements, openStrings } : OPEN_FINGERING;
   bassFingerings.set(key, fingering);
   return fingering;
 }
@@ -243,7 +252,7 @@ export function bassNoteFingering(midi: number): Fingering {
   const pitchClass = ((midi % 12) + 12) % 12;
   let fingering = bassNoteFingerings.get(pitchClass);
   if (!fingering) {
-    fingering = { placements: [bassRootPlacement(midi)], openStrings: 0 };
+    fingering = { placements: [bassRootPlacement(midi)], openStrings: 0, simpler: null };
     bassNoteFingerings.set(pitchClass, fingering);
   }
   return fingering;
