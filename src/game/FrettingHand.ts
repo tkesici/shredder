@@ -79,8 +79,14 @@ const PRESS_NEAREST = 0.2;
 const PRESS_FURTHEST = 0.8;
 /** Fingertips side by side may squeeze together to this share of their combined radii. */
 const PAD_SQUEEZE = 0.9;
-/** The end of a barring finger lies this far past the string its tip stops. */
-const BARRE_OVERSHOOT = 0.004;
+/** The end of a barring finger lies between these distances past the last string it stops. */
+const BARRE_OVERSHOOT_MIN = 0.003;
+const BARRE_OVERSHOOT_MAX = 0.016;
+/** A barring finger crosses its strings between these shares of the fret space behind the wire. */
+const BARRE_NEAREST = 0.12;
+const BARRE_FURTHEST = 0.7;
+/** A barring finger may be rolled this far onto its side before it counts. */
+const FREE_BARRE_ROLL = 12 * DEG;
 /** A barring finger may bend this much at its two outer joints to lie on all of its strings. */
 const BARRE_BEND_MAX = 18 * DEG;
 /** Steps of the search that lays a barring finger on its strings: first step size, and how often it is halved. */
@@ -133,7 +139,8 @@ const UNIT_THUMB_REACH = 0.002;
 const UNIT_ARM_REACH = 0.005;
 const UNIT_ELBOW_SWING = 30 * DEG;
 const UNIT_HAND_PLACE = 0.004;
-const UNIT_BARRE_SLANT = 0.001;
+const UNIT_BARRE_SLANT = 0.003;
+const UNIT_BARRE_ROLL = 10 * DEG;
 /** Joint angles a relaxed fretting finger settles at. */
 const PREFERRED_KNUCKLE = 45 * DEG;
 const PREFERRED_MIDDLE_JOINT = 70 * DEG;
@@ -227,6 +234,8 @@ interface FingerTask {
   readonly goal: THREE.Vector3;
   fret: number;
   course: number;
+  /** Barre only: the last course it covers. */
+  endCourse: number;
 }
 
 /** Distance of a finger's tip sphere from its knuckle, and the direction to it, against the middle joint's flexion. */
@@ -404,7 +413,7 @@ export class FrettingHand {
     this.hand = createHandModel(model, arm);
     for (let d = 0; d < DIGIT_COUNT; d++) {
       for (let j = 0; j < 4; j++) this.joints.push(new THREE.Vector3());
-      this.tasks.push({ kind: 0, contact: new THREE.Vector3(), barreEnd: new THREE.Vector3(), goal: new THREE.Vector3(), fret: 0, course: 0 });
+      this.tasks.push({ kind: 0, contact: new THREE.Vector3(), barreEnd: new THREE.Vector3(), goal: new THREE.Vector3(), fret: 0, course: 0, endCourse: 0 });
     }
     if (!this.hand) return;
     let mostSkin = this.hand.thumb.tipSkin.length;
@@ -611,10 +620,8 @@ export class FrettingHand {
         const x = wire + space * share;
         task.contact.set(x, courseY(spec, task.course, x), frettedStringTopZ(spec, task.course, x));
         if (task.kind === 2) {
-          const endCourse = courseOfString(spec, placement.barreToString);
-          task.barreEnd.set(x, courseY(spec, endCourse, x), frettedStringTopZ(spec, endCourse, x));
-          // The fingertip's end lies just past the string the barre starts on.
-          task.contact.y += BARRE_OVERSHOOT - hand.fingers[f].tipRadius * this.unit;
+          task.endCourse = courseOfString(spec, placement.barreToString);
+          task.barreEnd.set(x, courseY(spec, task.endCourse, x), frettedStringTopZ(spec, task.endCourse, x));
         }
       }
     }
@@ -905,22 +912,28 @@ export class FrettingHand {
       this.toHand(task.goal, this.localGoal);
 
       if (task.kind === 2) {
-        // A barre: the straight finger must span exactly from its knuckle to the tip's goal, and
-        // lie on the strings at its other end too.
-        this.aimStraight(f, this.localGoal);
-        const length = finger.chain.lengths[0] + finger.chain.lengths[1] + finger.tipCentre.x;
-        const distance = scratchA.copy(this.localGoal).sub(finger.base).length();
-        this.pushRequirement(((distance - length) * unit) / UNIT_REACH);
-        this.pushRequirement((excess(this.angles[o], SPREAD_MIN[f], SPREAD_MAX[f]) * distance * unit) / UNIT_REACH);
-        this.pushRequirement((excess(this.angles[o + 1], KNUCKLE_MIN, KNUCKLE_MAX) * distance * unit) / UNIT_REACH);
+        // A barre: the straight finger lies on the first and on the last string it covers, crossing
+        // both inside the fret space, with its end a little past the first.
+        const miss = this.aimStraight(f, this.toHand(task.contact, this.localGoal));
+        const travel = scratchA.copy(this.localGoal).sub(finger.base).length();
+        const length = finger.chain.lengths[0] + finger.chain.lengths[1] + finger.tipLength;
+        this.pushRequirement(excess((length - travel) * unit, BARRE_OVERSHOOT_MIN, BARRE_OVERSHOOT_MAX) / UNIT_REACH);
+        this.pushRequirement((miss.spread * travel * unit) / UNIT_REACH);
+        this.pushRequirement((miss.knuckle * travel * unit) / UNIT_REACH);
         this.computeDigit(finger, o);
-        // Where the straight finger passes over the last string it covers: its underside must lie
-        // on that string too, inside the same fret space.
+        // Where the finger passes over the last string it covers.
         const knuckle = this.joints[f * 4];
-        const travel = (task.barreEnd.y - knuckle.y) / (Math.abs(this.digitAlong.y) > 0.05 ? this.digitAlong.y : 0.05);
-        const padDepth = padDepthAt(finger, travel / unit) * unit;
-        this.pushRequirement((knuckle.z + travel * this.digitAlong.z + padDepth * this.digitAcross.z - task.barreEnd.z) / UNIT_REACH);
-        this.pushRequirement((knuckle.x + travel * this.digitAlong.x - task.barreEnd.x) / UNIT_BARRE_SLANT);
+        const travelEnd = (task.barreEnd.y - knuckle.y) / (Math.abs(this.digitAlong.y) > 0.05 ? this.digitAlong.y : 0.05);
+        const padDepth = padDepthAt(finger, travelEnd / unit) * unit;
+        this.pushRequirement((knuckle.z + travelEnd * this.digitAlong.z + padDepth * this.digitAcross.z - task.barreEnd.z) / UNIT_REACH);
+        const crossingX = knuckle.x + travelEnd * this.digitAlong.x + padDepth * this.digitAcross.x;
+        const wire = fretWireX(spec, task.fret);
+        const space = fretWireX(spec, task.fret - 1) - wire;
+        this.pushRequirement(excess(crossingX, wire + space * BARRE_NEAREST, wire + space * BARRE_FURTHEST) / UNIT_REACH);
+        this.pushPreference((crossingX - task.barreEnd.x) / UNIT_BARRE_SLANT);
+        // Its pad, not its side, faces the strings.
+        const roll = Math.asin(clamp(Math.abs(this.digitHinge.z), 0, 1));
+        this.pushPreference(Math.max(0, roll - FREE_BARRE_ROLL) / UNIT_BARRE_ROLL);
         continue;
       }
 
@@ -1092,19 +1105,30 @@ export class FrettingHand {
     return miss;
   }
 
-  /** Aims a straight finger from its knuckle at `goal` (hand space). */
-  private aimStraight(f: number, goal: THREE.Vector3): void {
+  /**
+   * Aims a straight finger so that its pad passes through `contact` (hand space), writing its
+   * angles. Returns how far that lies outside what the knuckle allows, as angles.
+   */
+  private aimStraight(f: number, contact: THREE.Vector3): { reach: number; spread: number; knuckle: number } {
     const finger = this.hand!.fingers[f];
     const o = f * DIGIT_ANGLE_COUNT;
-    const rel = scratchD.copy(goal).sub(finger.base);
-    const spread = clamp(Math.atan2(rel.dot(finger.side), Math.max(rel.dot(finger.forward), 1e-5)), SPREAD_MIN[f], SPREAD_MAX[f]);
+    const rel = scratchD.copy(contact).sub(finger.base);
+    const rawSpread = Math.atan2(rel.dot(finger.side), Math.max(rel.dot(finger.forward), 1e-5));
+    const spread = clamp(rawSpread, SPREAD_MIN[f], SPREAD_MAX[f]);
     this.digitFrame(finger, spread);
-    // The tip sphere's centre lies palmward of the bone, so the bones aim a little above the goal.
-    const sag = Math.atan2(finger.tipCentre.y, finger.chain.lengths[0] + finger.chain.lengths[1] + finger.tipCentre.x);
+    // The pad lies palmward of the bone, so the bone passes a little to the back of the contact.
+    const distance = Math.max(rel.length(), 1e-6);
+    const sag = Math.asin(clamp(padDepthAt(finger, distance) / distance, 0, 1));
+    const rawKnuckle = Math.atan2(rel.dot(finger.palmward), rel.dot(this.digitForward)) - sag;
+    const miss = this.miss;
+    miss.reach = 0;
+    miss.spread = Math.abs(rawSpread - spread);
+    miss.knuckle = excess(rawKnuckle, KNUCKLE_MIN, KNUCKLE_MAX);
     this.angles[o] = spread;
-    this.angles[o + 1] = clamp(Math.atan2(rel.dot(finger.palmward), rel.dot(this.digitForward)) - sag, KNUCKLE_MIN, KNUCKLE_MAX);
+    this.angles[o + 1] = clamp(rawKnuckle, KNUCKLE_MIN, KNUCKLE_MAX);
     this.angles[o + 2] = 0;
     this.angles[o + 3] = 0;
+    return miss;
   }
 
   /** Hand-space frame of a digit at the given spread: `digitForward` and `digitHinge`. */
@@ -1272,7 +1296,7 @@ export class FrettingHand {
    */
   private solveBarre(spec: GuitarGeometrySpec, f: number): void {
     const o = f * DIGIT_ANGLE_COUNT;
-    this.aimStraight(f, this.toHand(this.tasks[f].goal, this.localGoal));
+    this.aimStraight(f, this.toHand(this.tasks[f].contact, this.localGoal));
     let miss = this.barreMiss(spec, f);
     let step = BARRE_FIT_STEP;
     for (let halving = 0; halving < BARRE_FIT_HALVINGS; halving++) {
@@ -1305,11 +1329,10 @@ export class FrettingHand {
     this.digitFrame(finger, this.angles[o]);
     this.digitForward.applyQuaternion(this.rotation);
     this.digitPalmward.copy(finger.palmward).applyQuaternion(this.rotation);
-    const lastCourse = Math.round((courseCount(spec) - 1) * (0.5 - (task.barreEnd.y - spec.neckCenterY) / (courseY(spec, 0, task.barreEnd.x) - courseY(spec, courseCount(spec) - 1, task.barreEnd.x))));
 
     let miss = (this.angles[o + 2] + this.angles[o + 3]) * BARRE_BEND_COST;
     miss *= miss;
-    for (let course = task.course; course <= lastCourse; course++) {
+    for (let course = task.course; course <= task.endCourse; course++) {
       let stoppedElsewhere = false;
       for (let other = 0; other < FINGER_COUNT; other++) {
         stoppedElsewhere ||= other !== f && this.tasks[other].kind !== 0 && this.tasks[other].course === course && this.tasks[other].fret > task.fret;
