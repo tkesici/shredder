@@ -92,9 +92,14 @@ const BARRE_FURTHEST = 0.7;
 const FREE_BARRE_ROLL = 12 * DEG;
 /** A barring finger may bend this much at its two outer joints to lie on all of its strings. */
 const BARRE_BEND_MAX = 18 * DEG;
-/** Steps of the search that lays a barring finger on its strings: first step size, and how often it is halved. */
+/** Steps of the search that lays a barring finger on its strings: first step sizes, and how often they are halved. */
 const BARRE_FIT_STEP = 4 * DEG;
+const BARRE_FIT_SHIFT = 0.001;
 const BARRE_FIT_HALVINGS = 7;
+/** Furthest the hand is moved toward or away from the fretboard to lay a barre down. */
+const BARRE_FIT_SHIFT_MAX = 0.004;
+/** A string a barre leaves untouched counts this many times a string pressed as deep into the finger. */
+const BARRE_FLOAT_WEIGHT = 3;
 /** Weight of the outer joints' bend against the gaps to the strings (per radian, in metres of gap). */
 const BARRE_BEND_COST = 0.002;
 /** Height of an unused fingertip above the strings, and how high it may rise to stay out of a busy finger's way. */
@@ -198,7 +203,7 @@ const MAX_RESIDUALS = 96;
 const PAD_SETTLE_ROUNDS = 6;
 const PAD_SETTLE_GAIN = 0.7;
 /** Furthest the settling may move a fingertip's goal away from where the stand-in sphere put it. */
-const MAX_PAD_CORRECTION = 0.012;
+const MAX_PAD_CORRECTION = 0.008;
 /** Skin within this height of the fingertip's lowest point counts as the pad in contact. */
 const CONTACT_BAND = 0.0006;
 /** Points per triangle edge at which a fingertip's skin is sampled when its pad is finally settled. */
@@ -588,12 +593,14 @@ export class FrettingHand {
     this.planTasks(spec, fingering, restFret);
     this.findGrip(spec);
 
-    // With the hand in place: settle the pads, hover the idle fingers, rest the thumb.
+    // With the hand in place: lay down a barre, which may still move the hand a little, then
+    // settle the pads, hover the idle fingers and rest the thumb.
     this.inverse.copy(this.rotation).invert();
     for (let f = 0; f < FINGER_COUNT; f++) {
-      const task = this.tasks[f];
-      if (task.kind === 2) this.solveBarre(spec, f);
-      else if (task.kind === 1) this.settlePad(f);
+      if (this.tasks[f].kind === 2) this.solveBarre(spec, f);
+    }
+    for (let f = 0; f < FINGER_COUNT; f++) {
+      if (this.tasks[f].kind === 1) this.settlePad(f);
     }
     for (let f = 0; f < FINGER_COUNT; f++) {
       if (this.tasks[f].kind === 0) this.hoverFinger(spec, f);
@@ -798,8 +805,10 @@ export class FrettingHand {
   }
 
   /**
-   * Moves each pressing fingertip's goal by the distance its real skin is off its contact in the
-   * pose last evaluated, within MAX_PAD_CORRECTION of where it started.
+   * Moves each pressing fingertip's goal part of the way by which its real pad is off its contact
+   * in the pose last evaluated, within MAX_PAD_CORRECTION of where it started. A finger that has
+   * come to lie along its string has no pad to speak of: its goal is left alone, so that the
+   * search stands it up again before anything is corrected.
    */
   private refineGoals(): void {
     for (let f = 0; f < FINGER_COUNT; f++) {
@@ -808,8 +817,9 @@ export class FrettingHand {
       const finger = this.hand!.fingers[f];
       const o = f * DIGIT_ANGLE_COUNT;
       this.computeDigit(finger, o);
-      this.findContact(finger, o, this.pressDirection);
-      task.goal.add(task.contact).sub(this.contactPoint);
+      if (-this.digitAlong.z < Math.cos(TIP_LEAN_LIMIT)) continue;
+      this.findPadContact(finger, o, this.pressDirection);
+      task.goal.addScaledVector(scratchA.copy(task.contact).sub(this.contactPoint), PAD_SETTLE_GAIN);
       const start = scratchA.copy(task.contact);
       start.z += finger.tipRadius * this.unit;
       if (task.goal.distanceTo(start) > MAX_PAD_CORRECTION) task.goal.sub(start).setLength(MAX_PAD_CORRECTION).add(start);
@@ -1429,44 +1439,52 @@ export class FrettingHand {
   }
 
   /**
-   * Final angles of a barring finger: from the straight finger the search aimed, its knuckle and a
-   * slight bend of its outer joints are adjusted until its pad lies on every string it has to stop.
+   * Lays a barring finger on its strings: from the straight finger the search aimed, its knuckle,
+   * a slight bend of its outer joints and the hand's distance from the fretboard are adjusted
+   * until its real skin lies on every string it has to stop.
    */
   private solveBarre(spec: GuitarGeometrySpec, f: number): void {
     const o = f * DIGIT_ANGLE_COUNT;
     this.aimStraight(f, this.toHand(this.tasks[f].contact, this.localGoal));
+    const startZ = this.wrist.z;
     let miss = this.barreMiss(spec, f);
-    let step = BARRE_FIT_STEP;
+    let turn = BARRE_FIT_STEP;
+    let shift = BARRE_FIT_SHIFT;
     for (let halving = 0; halving < BARRE_FIT_HALVINGS; halving++) {
-      for (let joint = 1; joint <= 3; joint++) {
-        const min = joint === 1 ? KNUCKLE_MIN : 0;
-        const max = joint === 1 ? KNUCKLE_MAX : BARRE_BEND_MAX;
+      for (let parameter = 0; parameter <= 3; parameter++) {
+        const min = parameter === 0 ? startZ - BARRE_FIT_SHIFT_MAX : parameter === 1 ? KNUCKLE_MIN : 0;
+        const max = parameter === 0 ? startZ + BARRE_FIT_SHIFT_MAX : parameter === 1 ? KNUCKLE_MAX : BARRE_BEND_MAX;
         for (let direction = -1; direction <= 1; direction += 2) {
-          const before = this.angles[o + joint];
-          this.angles[o + joint] = clamp(before + direction * step, min, max);
-          const tried = this.barreMiss(spec, f);
-          if (tried < miss) miss = tried;
-          else this.angles[o + joint] = before;
+          const before = parameter === 0 ? this.wrist.z : this.angles[o + parameter];
+          const tried = clamp(before + direction * (parameter === 0 ? shift : turn), min, max);
+          if (parameter === 0) this.wrist.z = tried;
+          else this.angles[o + parameter] = tried;
+          const triedMiss = this.barreMiss(spec, f);
+          if (triedMiss < miss) miss = triedMiss;
+          else if (parameter === 0) this.wrist.z = before;
+          else this.angles[o + parameter] = before;
         }
       }
-      step /= 2;
+      turn /= 2;
+      shift /= 2;
     }
+    this.frameHand();
     this.computeDigit(this.hand!.fingers[f], o);
   }
 
   /**
    * How badly a barring finger with its current angles misses the strings it has to stop: the sum
-   * of the squared gaps between its pad and each of them, plus a little for bending. Strings another
-   * finger stops further up the neck do not need the barre.
+   * of the squared gaps between its skin and each of them, plus a little for bending. A string
+   * left untouched counts several times over one pressed into the flesh, which gives way. Strings
+   * another finger stops further up the neck do not need the barre.
    */
   private barreMiss(spec: GuitarGeometrySpec, f: number): number {
     const finger = this.hand!.fingers[f];
-    const unit = this.unit;
     const task = this.tasks[f];
     const o = f * DIGIT_ANGLE_COUNT;
-    this.digitFrame(finger, this.angles[o]);
-    this.digitForward.applyQuaternion(this.rotation);
-    this.digitPalmward.copy(finger.palmward).applyQuaternion(this.rotation);
+    this.frameHand();
+    this.computeDigit(finger, o);
+    this.poseSkin(finger.skinVertices);
 
     let miss = (this.angles[o + 2] + this.angles[o + 3]) * BARRE_BEND_COST;
     miss *= miss;
@@ -1476,26 +1494,66 @@ export class FrettingHand {
         stoppedElsewhere ||= other !== f && this.tasks[other].kind !== 0 && this.tasks[other].course === course && this.tasks[other].fret > task.fret;
       }
       if (stoppedElsewhere) continue;
-      const stringY = courseY(spec, course, task.contact.x);
-      // Walk the three phalanges to the one that passes over this string.
-      const start = scratchA.copy(finger.base).multiplyScalar(unit).applyQuaternion(this.rotation).add(this.wrist);
-      let inclination = 0;
-      for (let j = 0; j < 3; j++) {
-        inclination += this.angles[o + 1 + j];
-        const along = scratchB.copy(this.digitForward).multiplyScalar(Math.cos(inclination)).addScaledVector(this.digitPalmward, Math.sin(inclination));
-        const length = (j < 2 ? finger.chain.lengths[j] : finger.tipLength) * unit;
-        const travel = Math.abs(along.y) > 1e-4 ? (stringY - start.y) / along.y : -1;
-        if (travel >= 0 && (travel <= length || j === 2)) {
-          const acrossZ = -this.digitForward.z * Math.sin(inclination) + this.digitPalmward.z * Math.cos(inclination);
-          const depth = finger.padProfile[j * PAD_PROFILE_SAMPLES + Math.min(PAD_PROFILE_SAMPLES - 1, Math.floor((travel / length) * PAD_PROFILE_SAMPLES))] * unit;
-          const gap = start.z + along.z * Math.min(travel, length) + acrossZ * depth - frettedStringTopZ(spec, course, task.contact.x);
-          miss += gap * gap;
-          break;
-        }
-        start.addScaledVector(along, length);
-      }
+      const gap = Math.min(this.skinOverString(spec, f, course, task.fret), BARRE_FIT_SHIFT_MAX);
+      miss += gap > 0 ? (gap * BARRE_FLOAT_WEIGHT) ** 2 : gap * gap;
     }
     return miss;
+  }
+
+  /**
+   * How far the lowest skin of finger `f` over a course's string, inside one fret space, is above
+   * the top of the string as it is held down there (negative: the string is that deep in the
+   * flesh; Infinity: no skin is over it). Found on the skin's triangles, which poseSkin must have
+   * posed for the finger.
+   */
+  private skinOverString(spec: GuitarGeometrySpec, f: number, course: number, fret: number): number {
+    const triangles = this.hand!.fingers[f].skinTriangles;
+    const points = this.skinPositions;
+    const wire = fretWireX(spec, fret);
+    const previousWire = fretWireX(spec, fret - 1);
+    const middle = (wire + previousWire) / 2;
+    const stringY = courseY(spec, course, middle);
+    let lowest = Infinity;
+    for (let t = 0; t < triangles.length; t += 3) {
+      // Where the vertical plane through the string cuts the triangle: a segment between two of its edges.
+      let cuts = 0;
+      let x0 = 0;
+      let z0 = 0;
+      let x1 = 0;
+      let z1 = 0;
+      for (let edge = 0; edge < 3; edge++) {
+        const a = triangles[t + edge] * 3;
+        const b = triangles[t + ((edge + 1) % 3)] * 3;
+        const sideA = points[a + 1] - stringY;
+        const sideB = points[b + 1] - stringY;
+        if (sideA >= 0 === sideB >= 0) continue;
+        const along = sideA / (sideA - sideB);
+        const x = points[a] + (points[b] - points[a]) * along;
+        const z = points[a + 2] + (points[b + 2] - points[a + 2]) * along;
+        if (cuts === 0) {
+          x0 = x;
+          z0 = z;
+        } else {
+          x1 = x;
+          z1 = z;
+        }
+        cuts++;
+      }
+      if (cuts < 2) continue;
+      if (x0 > x1) {
+        const x = x0;
+        const z = z0;
+        x0 = x1;
+        z0 = z1;
+        x1 = x;
+        z1 = z;
+      }
+      if (x1 < wire || x0 > previousWire) continue;
+      // Only the part of the cut inside the fret space counts.
+      const slope = x1 > x0 ? (z1 - z0) / (x1 - x0) : 0;
+      lowest = Math.min(lowest, z0 + slope * Math.max(0, wire - x0), z1 - slope * Math.max(0, x1 - previousWire));
+    }
+    return lowest - frettedStringTopZ(spec, course, middle);
   }
 
   /**
