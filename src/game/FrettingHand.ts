@@ -37,10 +37,10 @@ import {
  * neck, and moves between fingerings the way a hand does.
  *
  * A fingering is solved once per guitar, in guitar space. A search over the hand's position and
- * turn (and the elbow's swing) starts from a sweep of plausible grips and looks for the one from
- * which every finger reaches with its joints in range, nothing of the hand's skin is inside the
- * neck, sounding strings are left alone and the wrist suits the arm; among such grips it prefers
- * relaxed ones. Fingers are stand-in spheres and rods while the search runs and the hand's real
+ * turn (and the elbow's swing), among the places the arm can bring the hand to, starts from a
+ * sweep of plausible grips and looks for the one from which every finger reaches with its joints
+ * in range, nothing of the hand's skin is inside the neck, sounding strings are left alone and
+ * the wrist suits the arm; among such grips it prefers relaxed ones. Fingers are stand-in spheres and rods while the search runs and the hand's real
  * skin, posed without the renderer, where it matters: where a pad touches, what is inside the
  * neck, how a barre lies. With the hand in place the pads, a barre, the idle fingers and the
  * thumb are each settled on that skin. Every frame then only brings the arm to the stored pose
@@ -205,10 +205,11 @@ const STRING_CLEARANCE_MIN = 0.0003;
 /** Share of the thumb tip's stand-in sphere that has to stay out of the neck; the pad gives way by the rest. */
 const THUMB_TIP_FIRMNESS = 0.85;
 /**
- * Share of the stretched arm's length the wrist may be from the shoulder where a fingering is
- * worked out, and the share up to which the arm then follows the hand exactly. The gap between
- * them is what a walking or running body takes its shoulder away from the neck by; a fingertip has
- * to stay on its string through that, so the arm may straighten further than limbs usually do.
+ * Share of the stretched arm's length the wrist is at most from the shoulder where a fingering is
+ * worked out (no hand further out is ever considered, see keepInReach), and the share up to which
+ * the arm then follows the hand exactly. The gap between them is what a walking or running body
+ * takes its shoulder away from the neck by; a fingertip has to stay on its string through that,
+ * so the arm may straighten further than limbs usually do.
  */
 const ARM_REACH_SHARE = 0.9;
 const ARM_FOLLOW_SHARE = 0.99;
