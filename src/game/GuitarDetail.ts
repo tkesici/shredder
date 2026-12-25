@@ -62,6 +62,11 @@ interface MaterialTuning {
   normalScale: number;
   /** Lower bound on scalar roughness for materials that have no roughness map. */
   minRoughness: number;
+  /**
+   * Multiplier on a baked roughness map. Generated meshes bake lacquer, plastic and plated metal
+   * alike as a dull satin; below 1 the finish takes the hard highlights of a polished instrument.
+   */
+  mapRoughnessScale: number;
 }
 
 const ROSEWOOD = 0x4d2f22;
@@ -87,7 +92,7 @@ const sixPerSide = (x0: number, x1: number, yTop: number, yBottom: number): Arra
 const inLine = (x0: number, y0: number, x1: number, y1: number, n: number): Array<[number, number]> =>
   Array.from({ length: n }, (_, i) => [THREE.MathUtils.lerp(x0, x1, i / (n - 1)), THREE.MathUtils.lerp(y0, y1, i / (n - 1))]);
 
-const GENERATED_MESH: MaterialTuning = { envMapIntensity: 0.9, normalScale: 0.55, minRoughness: 0.3 };
+const GENERATED_MESH: MaterialTuning = { envMapIntensity: 1.0, normalScale: 0.55, minRoughness: 0.3, mapRoughnessScale: 0.6 };
 
 const PROFILES: Record<GuitarId, GuitarProfile> = {
   strat: {
@@ -122,7 +127,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
     upperPin: { x: -0.058, y: 0.06, nx: 0.6, ny: 0.8 },
     tailPin: { x: -0.5, y: 0, nx: -1, ny: 0 },
     scanStrings: { fretboardZNut: 0.0111, fretboardZ12: 0.031, stringZNut: 0.0129, stringZBridge: 0.0525, spanNut: 0.036, spanBridge: 0.051 },
-    material: { envMapIntensity: 1.0, normalScale: 1, minRoughness: 0.22 },
+    material: { envMapIntensity: 1.0, normalScale: 1, minRoughness: 0.22, mapRoughnessScale: 1 },
   },
   ibanez: {
     nutX: 0.293,
@@ -135,7 +140,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
     upperPin: { x: -0.04, y: 0.1, nx: 0.8, ny: 0.6 },
     tailPin: { x: -0.5, y: -0.005, nx: -1, ny: 0 },
     scanStrings: { fretboardZNut: 0.0223, fretboardZ12: 0.0223, stringZNut: 0.0255, stringZBridge: 0.0265, spanNut: 0.036, spanBridge: 0.053 },
-    material: { envMapIntensity: 0.9, normalScale: 0.6, minRoughness: 0.38 },
+    material: { envMapIntensity: 0.9, normalScale: 0.6, minRoughness: 0.38, mapRoughnessScale: 1 },
   },
   acoustic: {
     nutX: 0.336,
@@ -598,7 +603,8 @@ function tuneScanMaterials(root: THREE.Object3D, tuning: MaterialTuning): void {
       if (!std.isMeshStandardMaterial) continue;
       std.envMapIntensity = tuning.envMapIntensity;
       std.normalScale.setScalar(tuning.normalScale);
-      if (!std.roughnessMap) std.roughness = Math.max(tuning.minRoughness, std.roughness);
+      if (std.roughnessMap) std.roughness *= tuning.mapRoughnessScale;
+      else std.roughness = Math.max(tuning.minRoughness, std.roughness);
       if (std.map) std.map.anisotropy = 8;
       if (std.normalMap) std.normalMap.anisotropy = 4;
     }

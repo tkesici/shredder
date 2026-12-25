@@ -1,14 +1,19 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AMP_PRESETS, type PresetKey } from '../audio/AmpPresets';
+import type { FilmLook } from '../engine/PostEffects';
 import type { StageAssets, VenueId } from './AssetLoader';
+import { DRUM_RISER, DRUM_RUG } from './DrumKitBuilder';
 import { getTrussClearance, STAGE_RIG } from './StageLighting';
 import {
   getBrickWallTextures,
+  getContactShadowTexture,
   getNightSkyTexture,
   getSpeakerGrilleTextures,
   getStageCurtainTextures,
+  getStageWearTexture,
   getTourBannerTexture,
+  STAGE_WEAR_EXTENT,
 } from './StageTextures';
 
 export interface ArenaPedalPad {
@@ -24,15 +29,33 @@ export interface ArenaBuildResult {
   fogDensity: number;
   /** HDRI contribution that suits this venue's mood (dark rooms want less ambient fill). */
   environmentIntensity: number;
+  /** Exposure, glow and grade the venue is filmed with. */
+  film: FilmLook;
   /** Animates venue dressing (LED wall, far-crowd bounce). Allocation-free; call once per frame. */
   update(elapsed: number, beatPulse: number, hype: number): void;
   /** Frees every GPU resource this build created. Call before clearing the venue root. */
   dispose(): void;
 }
 
-const STAGE_HALF_W = 8.8;
-const STAGE_HALF_D = 5.2;
+const STAGE_HALF_W = STAGE_WEAR_EXTENT.width / 2;
+const STAGE_HALF_D = STAGE_WEAR_EXTENT.depth / 2;
 const BARRIER_Z = 5.95;
+/** Stage positions (x, z, yaw) of the backline amps, the work-light tripods and the floor wedges. */
+const AMP_PLACEMENTS: ReadonlyArray<readonly [number, number, number]> = [
+  [-6.2, -2.5, 0.32],
+  [-4.8, -2.85, 0.24],
+  [4.8, -2.85, -0.24],
+  [6.2, -2.5, -0.32],
+];
+const FLOODLIGHT_PLACEMENTS: ReadonlyArray<readonly [number, number, number]> = [
+  [-7.3, -3.2, 0.9],
+  [7.3, -3.2, -0.9],
+];
+const WEDGE_XS: readonly number[] = [-5.2, -2.0, 2.0, 5.2];
+const WEDGE_Z = 4.82;
+/** Where the vocal mic stand and the bassist stand; the stage scene places both there. */
+export const MIC_STAND = { x: -1.35, z: 3.45 } as const;
+export const BASSIST_SPOT = { x: -4.6, z: -1.6 } as const;
 /** First row of the far (silhouette) crowd; the detailed crowd occupies everything closer. */
 const FAR_CROWD_START_Z = 9.7;
 
@@ -41,6 +64,7 @@ const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_CYLINDER = new THREE.CylinderGeometry(1, 1, 1, 12);
 const UNIT_TUBE = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
 const UNIT_SPHERE = new THREE.SphereGeometry(1, 10, 8);
+const UNIT_DECAL = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 const WEDGE_MONITOR = createWedgeMonitorGeometry();
 const FAR_CROWD_FIGURE = createFarCrowdFigureGeometry();
 
@@ -123,10 +147,51 @@ interface InstanceBatch {
   geometry: THREE.BufferGeometry;
   material: THREE.Material;
   castShadow: boolean;
+  renderOrder: number;
   matrices: number[];
   colors: number[];
   tinted: boolean;
 }
+
+/** How the three venues are filmed: a neutral concert hall, a warm contrasty club, a cool open-air night. */
+const VENUE_FILM: Record<VenueId, FilmLook> = {
+  hall: {
+    exposure: 1.0,
+    bloom: 0.55,
+    ambientOcclusion: 0.85,
+    vignette: 0.32,
+    grain: 0.014,
+    saturation: 1.04,
+    contrast: 1.05,
+    shadowTint: 0xf3f5ff,
+    highlightTint: 0xfffaf3,
+  },
+  club: {
+    exposure: 0.96,
+    bloom: 0.6,
+    ambientOcclusion: 0.9,
+    vignette: 0.4,
+    grain: 0.018,
+    saturation: 1.0,
+    contrast: 1.07,
+    shadowTint: 0xfff5ee,
+    highlightTint: 0xfff8ee,
+  },
+  festival: {
+    exposure: 1.05,
+    bloom: 0.65,
+    ambientOcclusion: 0.85,
+    vignette: 0.28,
+    grain: 0.014,
+    saturation: 1.05,
+    contrast: 1.05,
+    shadowTint: 0xeef3ff,
+    highlightTint: 0xffffff,
+  },
+};
+
+/** Brightness of emissive accents relative to a lit white surface: enough for the fixtures to glow, not to flare. */
+const LAMP_GAIN = 4;
 
 /**
  * Collects props as instances of a few shared unit primitives (one draw call per
@@ -175,7 +240,9 @@ class ArenaKit {
     geometry: THREE.BufferGeometry,
     material: THREE.Material,
     parent: THREE.Matrix4 | undefined,
-    tintHex: number | undefined
+    tintHex: number | undefined,
+    tintGain = 1,
+    renderOrder = 0
   ): void {
     const key = `${geometry.uuid}:${material.uuid}`;
     let batch = this.batches.get(key);
@@ -184,6 +251,7 @@ class ArenaKit {
         geometry,
         material,
         castShadow: this.shadowCasters.has(material),
+        renderOrder,
         matrices: [],
         colors: [],
         tinted: false,
@@ -193,7 +261,7 @@ class ArenaKit {
     this.matrix.compose(this.pos, this.quat, this.scale);
     if (parent) this.matrix.premultiply(parent);
     for (let i = 0; i < 16; i++) batch.matrices.push(this.matrix.elements[i]);
-    this.color.setHex(tintHex ?? 0xffffff);
+    this.color.setHex(tintHex ?? 0xffffff).multiplyScalar(tintGain);
     batch.colors.push(this.color.r, this.color.g, this.color.b);
     if (tintHex !== undefined) batch.tinted = true;
   }
@@ -208,13 +276,14 @@ class ArenaKit {
     z: number,
     rotation?: readonly [number, number, number],
     parent?: THREE.Matrix4,
-    tintHex?: number
+    tintHex?: number,
+    tintGain = 1
   ): void {
     this.pos.set(x, y, z);
     this.scale.set(w, h, d);
     if (rotation) this.quat.setFromEuler(this.euler.set(rotation[0], rotation[1], rotation[2]));
     else this.quat.identity();
-    this.push(UNIT_BOX, material, parent, tintHex);
+    this.push(UNIT_BOX, material, parent, tintHex, tintGain);
   }
 
   /** Upright (or rotated) solid cylinder centred on the given point. */
@@ -254,11 +323,23 @@ class ArenaKit {
     this.push(UNIT_TUBE, material, undefined, undefined);
   }
 
-  public sphere(material: THREE.Material, radius: number, x: number, y: number, z: number, tintHex?: number): void {
+  public sphere(material: THREE.Material, radius: number, x: number, y: number, z: number, tintHex?: number, tintGain = 1): void {
     this.pos.set(x, y, z);
     this.scale.setScalar(radius);
     this.quat.identity();
-    this.push(UNIT_SPHERE, material, undefined, tintHex);
+    this.push(UNIT_SPHERE, material, undefined, tintHex, tintGain);
+  }
+
+  /**
+   * Flat patch lying on a horizontal surface at height `y`, `width` x `depth` metres, turned by
+   * `yaw`. `strength` (0..1) reaches the material as a grey instance colour. Drawn after the
+   * opaque scene and before the light pools.
+   */
+  public decal(material: THREE.Material, x: number, y: number, z: number, width: number, depth: number, yaw: number, strength: number): void {
+    this.pos.set(x, y, z);
+    this.scale.set(width, 1, depth);
+    this.quat.setFromAxisAngle(Y_AXIS, yaw);
+    this.push(UNIT_DECAL, material, undefined, 0xffffff, strength, 1);
   }
 
   /** Instance of an arbitrary shared geometry with yaw + uniform scale (wedges, crowd figures). */
@@ -335,6 +416,7 @@ class ArenaKit {
       }
       mesh.castShadow = batch.castShadow;
       mesh.receiveShadow = true;
+      mesh.renderOrder = batch.renderOrder;
       mesh.computeBoundingSphere();
       this.instancedMeshes.push(mesh);
       this.root.add(mesh);
@@ -425,14 +507,16 @@ export function buildConcertArena(
       metalness: 0.02,
     })
   );
+  // Dark-stained planks. Roughness comes from the stage-wide wear map instead of the scan's own,
+  // nearly uniform one: that variation is what breaks a light's reflection into streaks.
   const deckMat = kit.material(
     new THREE.MeshStandardMaterial({
       map: withUnitRepeat(wood.map),
       normalMap: withUnitRepeat(wood.normalMap),
-      normalScale: new THREE.Vector2(0.7, 0.7),
-      roughnessMap: withUnitRepeat(wood.roughnessMap),
-      color: isClub ? 0x8a705a : 0x9c8a78,
-      roughness: 0.72,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: getStageWearTexture(),
+      color: isFestival ? 0x56504c : isClub ? 0x80674f : 0x685a4e,
+      roughness: 1,
       metalness: 0.03,
     })
   );
@@ -550,7 +634,7 @@ export function buildConcertArena(
     kit.box(steelMat, 36, 0.5, 1.2, 0, 6.9, 23.2);
     for (let px = -14; px <= 14; px += 7) {
       kit.box(steelMat, 0.6, 12.5, 0.7, px, 6.2, 23.4);
-      kit.box(glowMat, 0.18, 0.36, 0.06, px, 5.4, 23.02, undefined, undefined, 0xffb35c);
+      kit.box(glowMat, 0.18, 0.36, 0.06, px, 5.4, 23.02, undefined, undefined, 0xffb35c, LAMP_GAIN);
     }
 
     for (const side of [-1, 1]) {
@@ -608,7 +692,7 @@ export function buildConcertArena(
       kit.box(timberMat, ROOM_HALF_W * 2, 0.28, 0.28, 0, CEILING_Y - 0.14, z);
       for (let bx = -6; bx <= 6; bx += 4) {
         kit.tube(rubberMat, 0.008, bx, CEILING_Y - 0.28, z, bx, CEILING_Y - 1.1, z);
-        kit.sphere(glowMat, 0.06, bx, CEILING_Y - 1.14, z, 0xffb060);
+        kit.sphere(glowMat, 0.06, bx, CEILING_Y - 1.14, z, 0xffb060, LAMP_GAIN);
       }
     }
 
@@ -680,7 +764,7 @@ export function buildConcertArena(
           // Lamps sit on the bank's stage-facing side (local +Z after the yaw)
           const lampX = tx + Math.cos(yaw) * lx * 0.85 + Math.sin(yaw) * 0.16;
           const lampZ = tz - Math.sin(yaw) * lx * 0.85 + Math.cos(yaw) * 0.16;
-          kit.sphere(glowMat, 0.16, lampX, 17.4 + ly, lampZ, 0xdfe9ff);
+          kit.sphere(glowMat, 0.16, lampX, 17.4 + ly, lampZ, 0xdfe9ff, LAMP_GAIN);
         }
       }
     }
@@ -752,13 +836,16 @@ export function buildConcertArena(
 
   // --- Stage deck ----------------------------------------------------------------------------
   const DECK_THICKNESS = 0.12;
-  const deck = kit.surface(
-    createWorldUvBox(STAGE_HALF_W * 2, DECK_THICKNESS, STAGE_HALF_D * 2, 2.2),
-    deckMat,
-    0,
-    stageY - DECK_THICKNESS / 2,
-    0
-  );
+  const deckGeometry = createWorldUvBox(STAGE_HALF_W * 2, DECK_THICKNESS, STAGE_HALF_D * 2, 2.2);
+  // Second UV set: the deck's plan, edge to edge, for the wear map
+  const deckPositions = deckGeometry.attributes.position;
+  const deckPlanUv = new Float32Array(deckPositions.count * 2);
+  for (let i = 0; i < deckPositions.count; i++) {
+    deckPlanUv[i * 2] = deckPositions.getX(i) / (STAGE_HALF_W * 2) + 0.5;
+    deckPlanUv[i * 2 + 1] = deckPositions.getZ(i) / (STAGE_HALF_D * 2) + 0.5;
+  }
+  deckGeometry.setAttribute('uv1', new THREE.BufferAttribute(deckPlanUv, 2));
+  const deck = kit.surface(deckGeometry, deckMat, 0, stageY - DECK_THICKNESS / 2, 0);
   deck.receiveShadow = true;
   kit.box(skirtMat, STAGE_HALF_W * 2 - 0.1, stageY - DECK_THICKNESS, STAGE_HALF_D * 2 - 0.1, 0, (stageY - DECK_THICKNESS) / 2, 0);
 
@@ -814,8 +901,7 @@ export function buildConcertArena(
   for (const geo of cableGeometries) geo.dispose();
 
   // --- Floor wedges ----------------------------------------------------------------------------
-  const WEDGE_Z = 4.82;
-  for (const wx of [-5.2, -2.0, 2.0, 5.2]) {
+  for (const wx of WEDGE_XS) {
     kit.instance(WEDGE_MONITOR, cabMat, wx, stageY, WEDGE_Z);
     // Grille lies on the baffle, which rises from (z -0.26, y 0.07) to (z 0.10, y 0.30)
     kit.box(grilleMat, 0.74, 0.36, 0.012, wx, stageY + 0.185 + 0.006, WEDGE_Z - 0.08 - 0.004, [1.003, 0, 0]);
@@ -836,12 +922,7 @@ export function buildConcertArena(
   const ampSize = ampBox.getSize(new THREE.Vector3());
   const ampScale = 0.85 / Math.max(ampSize.x, ampSize.y, ampSize.z, 0.01);
   const placedAmpBox = new THREE.Box3();
-  for (const [ax, az, yaw] of [
-    [-6.2, -2.5, 0.32],
-    [-4.8, -2.85, 0.24],
-    [4.8, -2.85, -0.24],
-    [6.2, -2.5, -0.32],
-  ] as const) {
+  for (const [ax, az, yaw] of AMP_PLACEMENTS) {
     const amp = assets.ampCab.clone();
     amp.scale.setScalar(ampScale);
     amp.rotation.y = yaw;
@@ -895,10 +976,7 @@ export function buildConcertArena(
   const floodSize = floodBox.getSize(new THREE.Vector3());
   const floodCenter = floodBox.getCenter(new THREE.Vector3());
   const floodScale = 1.35 / Math.max(floodSize.y, 0.01);
-  for (const [fx, fz, yaw] of [
-    [-7.3, -3.2, 0.9],
-    [7.3, -3.2, -0.9],
-  ] as const) {
+  for (const [fx, fz, yaw] of FLOODLIGHT_PLACEMENTS) {
     const pivot = new THREE.Group();
     const flood = assets.stageFloodlight.clone();
     flood.position.set(-floodCenter.x, -floodBox.min.y, -floodCenter.z);
@@ -956,6 +1034,35 @@ export function buildConcertArena(
     pedalPads.push({ preset: item.key, x: item.x, z: BOARD_Z, led });
   }
 
+  // --- Contact shadows: every prop darkens the floor it stands on -------------------------------
+  // (floor colour x (1 - patch): the planks stay visible in the shade, as under a real cabinet)
+  const contactMat = kit.material(
+    new THREE.MeshBasicMaterial({
+      map: getContactShadowTexture(),
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.ZeroFactor,
+      blendDst: THREE.OneMinusSrcColorFactor,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  const contactY = stageY + 0.004;
+  for (const [ax, az, yaw] of AMP_PLACEMENTS) kit.decal(contactMat, ax, contactY, az, 1.25, 0.78, yaw, 0.72);
+  for (const wx of WEDGE_XS) kit.decal(contactMat, wx, contactY, WEDGE_Z, 1.15, 0.82, 0, 0.7);
+  kit.decal(contactMat, 0, contactY, DRUM_RISER.z, DRUM_RISER.width + 0.8, DRUM_RISER.depth + 0.8, 0, 0.68);
+  kit.decal(contactMat, DRUM_RUG.x, stageY + DRUM_RISER.height + 0.009, DRUM_RISER.z + DRUM_RUG.z, 2.3, 1.7, 0, 0.5);
+  kit.decal(contactMat, 0, contactY, BOARD_Z, 2.5, 0.85, 0, 0.62);
+  kit.decal(contactMat, MIC_STAND.x, contactY, MIC_STAND.z, 0.8, 0.8, 0, 0.5);
+  kit.decal(contactMat, BASSIST_SPOT.x, contactY, BASSIST_SPOT.z, 0.95, 0.75, 0, 0.42);
+  for (const tx of [-rigW, rigW]) {
+    for (const tz of [STAGE_RIG.backZ, STAGE_RIG.frontZ]) kit.decal(contactMat, tx, contactY, tz, 1.0, 1.0, 0, 0.6);
+  }
+  for (const [fx, fz] of FLOODLIGHT_PLACEMENTS) kit.decal(contactMat, fx, contactY, fz, 1.15, 1.15, 0, 0.45);
+
   kit.flush();
 
   return {
@@ -963,6 +1070,7 @@ export function buildConcertArena(
     backgroundHex: isFestival ? 0x070a14 : isClub ? 0x090605 : 0x07070a,
     fogDensity: isFestival ? 0.0075 : isClub ? 0.02 : 0.014,
     environmentIntensity: isFestival ? 0.34 : isClub ? 0.3 : 0.28,
+    film: VENUE_FILM[venueId],
     update(elapsed: number, beatPulse: number, hype: number): void {
       farCrowdUniforms.uCrowdTime.value = elapsed;
       farCrowdUniforms.uCrowdBounce.value = 0.01 + hype * 0.05 + beatPulse * 0.03;

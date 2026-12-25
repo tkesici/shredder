@@ -3,8 +3,15 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import {
   getCoatedDrumheadTextures,
   getCymbalTextures,
+  getDrumRugTexture,
   getKickFrontHeadTexture,
+  getRiserFasciaTexture,
 } from './StageTextures';
+
+/** The drum riser: its size (metres) and where its centre stands on the deck, upstage of the lead. */
+export const DRUM_RISER = { width: 3.8, height: 0.36, depth: 2.3, z: -3.35 } as const;
+/** Footprint of the rug the kit stands on, and its centre on the riser. */
+export const DRUM_RUG = { width: 2.7, depth: 2.0, x: -0.1, z: -0.1 } as const;
 
 function createCymbalGeometry(radius: number, bellRadius: number): THREE.LatheGeometry {
   // Lathe profile around +Y: central mounting hole -> domed bell -> curved bronze bow -> sharp rim
@@ -141,21 +148,37 @@ export function buildDetailedDrumKit(stageRiserGroup: THREE.Group): DrumKitTarge
   // Parts are assembled in a scratch group, then merged per material into `stageRiserGroup`
   const riserGroup = new THREE.Group();
   const riser = new THREE.Mesh(
-    new THREE.BoxGeometry(3.8, 0.36, 2.3),
+    new THREE.BoxGeometry(DRUM_RISER.width, DRUM_RISER.height, DRUM_RISER.depth),
     new THREE.MeshStandardMaterial({ color: 0x151414, roughness: 0.82, metalness: 0.12 })
   );
-  riser.position.y = 0.18;
+  riser.position.y = DRUM_RISER.height / 2;
   riser.receiveShadow = true;
   riser.castShadow = true;
   riserGroup.add(riser);
 
-  const yBase = 0.36;
+  // Flight-case panels on the four sides, a hair proud of the box so the two never fight for depth
+  const FASCIA_PROUD = 0.002;
+  const fasciaMat = new THREE.MeshStandardMaterial({ map: getRiserFasciaTexture(), roughness: 0.5, metalness: 0.2 });
+  for (const [length, offset, yaw] of [
+    [DRUM_RISER.width, DRUM_RISER.depth / 2, 0],
+    [DRUM_RISER.width, DRUM_RISER.depth / 2, Math.PI],
+    [DRUM_RISER.depth, DRUM_RISER.width / 2, Math.PI / 2],
+    [DRUM_RISER.depth, DRUM_RISER.width / 2, -Math.PI / 2],
+  ] as const) {
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(length, DRUM_RISER.height), fasciaMat);
+    panel.position.set(Math.sin(yaw) * (offset + FASCIA_PROUD), DRUM_RISER.height / 2, Math.cos(yaw) * (offset + FASCIA_PROUD));
+    panel.rotation.y = yaw;
+    panel.receiveShadow = true;
+    riserGroup.add(panel);
+  }
+
+  const yBase = DRUM_RISER.height;
 
   const rug = new THREE.Mesh(
-    new THREE.BoxGeometry(2.7, 0.006, 2.0),
-    new THREE.MeshStandardMaterial({ color: 0x3a1418, roughness: 0.98, metalness: 0.0 })
+    new THREE.BoxGeometry(DRUM_RUG.width, 0.006, DRUM_RUG.depth),
+    new THREE.MeshStandardMaterial({ map: getDrumRugTexture(), roughness: 0.98, metalness: 0.0 })
   );
-  rug.position.set(-0.1, yBase + 0.003, -0.1);
+  rug.position.set(DRUM_RUG.x, yBase + 0.003, DRUM_RUG.z);
   rug.receiveShadow = true;
   riserGroup.add(rug);
 

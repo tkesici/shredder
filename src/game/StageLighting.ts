@@ -41,13 +41,13 @@ const VENUE_MOODS: Record<VenueId, VenueMood> = {
   hall: {
     hemiSky: 0x39415e,
     hemiGround: 0x15110f,
-    hemiIntensity: 0.55,
+    hemiIntensity: 0.42,
     keyColor: 0xffe9cf,
-    keyIntensity: 1.55,
-    followIntensity: 2.8,
+    keyIntensity: 1.25,
+    followIntensity: 3.3,
     rimLeft: 0xff3d9a,
     rimRight: 0x3d7bff,
-    rimIntensity: 0.95,
+    rimIntensity: 1.6,
     washIntensity: 5.0,
     palette: [0xff2d78, 0x3d6bff, 0xffa31a, 0x8a4dff],
     beamGain: 1.0,
@@ -59,13 +59,13 @@ const VENUE_MOODS: Record<VenueId, VenueMood> = {
   club: {
     hemiSky: 0x4a2a22,
     hemiGround: 0x140c0a,
-    hemiIntensity: 0.5,
+    hemiIntensity: 0.4,
     keyColor: 0xffd9b0,
-    keyIntensity: 1.25,
-    followIntensity: 2.6,
+    keyIntensity: 1.05,
+    followIntensity: 3.1,
     rimLeft: 0xff2a2a,
     rimRight: 0xff8a1f,
-    rimIntensity: 0.8,
+    rimIntensity: 1.35,
     washIntensity: 4.6,
     palette: [0xff2424, 0xff7a14, 0xd41f6a, 0xffb020],
     beamGain: 0.8,
@@ -77,13 +77,13 @@ const VENUE_MOODS: Record<VenueId, VenueMood> = {
   festival: {
     hemiSky: 0x2b3f6b,
     hemiGround: 0x0d1210,
-    hemiIntensity: 0.65,
+    hemiIntensity: 0.5,
     keyColor: 0xf2f0ff,
-    keyIntensity: 1.5,
-    followIntensity: 2.9,
+    keyIntensity: 1.2,
+    followIntensity: 3.4,
     rimLeft: 0x19d3ff,
     rimRight: 0xa24dff,
-    rimIntensity: 1.05,
+    rimIntensity: 1.7,
     washIntensity: 5.4,
     palette: [0x19d3ff, 0xa24dff, 0x2cff9a, 0xffffff, 0xff3db8],
     beamGain: 1.2,
@@ -116,6 +116,8 @@ const BEAM_BOUND_TOP_FRACTION = 0.3;
  */
 const BEAM_MOVER_GAIN = 2.2;
 const BEAM_WASH_GAIN = 0.5;
+/** How many times brighter than its surroundings the centre of a moving head's pool on the deck is, per unit beam level. */
+const POOL_GAIN = 7;
 /** Longest stretch of lit haze (metres) one view ray may collect: looking straight down a shaft dazzles, but must not white out. */
 const BEAM_MAX_COLUMN_M = 3;
 /** Haze this close to the eye (metres) is left out, or standing inside a shaft would fog the whole picture. */
@@ -398,10 +400,14 @@ export class StageLightRig {
     });
     this.beams = this.makeInstanced(beamGeo, beamMat, BEAM_COUNT, this.haze);
 
+    // A pool multiplies the light the deck already reflects (deck x (1 + pool)) instead of painting
+    // colour over it, so planks, wear and shadows stay visible inside the pool.
     const glowTexture = getSoftGlowTexture();
     const poolMat = new THREE.MeshBasicMaterial({
       map: glowTexture,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.DstColorFactor,
+      blendDst: THREE.OneFactor,
       transparent: true,
       depthWrite: false,
       fog: false,
@@ -681,7 +687,7 @@ export class StageLightRig {
         this.tmpScale.set(poolRadius, poolRadius * stretch, 1);
         this.tmpMat.compose(this.tmpTarget, this.tmpQuat2, this.tmpScale);
         this.pools.setMatrixAt(i, this.tmpMat);
-        this.pools.setColorAt(i, this.tmpColor.copy(color).multiplyScalar(beamLevel * 0.55));
+        this.pools.setColorAt(i, this.tmpColor.copy(color).multiplyScalar(beamLevel * POOL_GAIN));
       }
     }
 

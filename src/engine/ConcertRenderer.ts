@@ -264,9 +264,9 @@ export class ConcertRenderer {
     return this.tier;
   }
 
-  /** Exposure, glow and grade of the stage picture; change its fields freely. */
-  public get filmLook(): FilmLook {
-    return this.post.look;
+  /** Sets exposure, glow and grade of the stage picture, typically once per venue. */
+  public setFilmLook(look: FilmLook): void {
+    this.post.setLook(look);
   }
 
   /**
@@ -575,7 +575,7 @@ export class ConcertRenderer {
       renderer.setScissor(this.scratchScissor);
       renderer.setScissorTest(scissorTest);
     } else {
-      this.drawInset(scene, camera, this.insetRect.set(0, 0, 1, 1), this.post.look.exposure, this.insetWarmTarget);
+      this.drawInset(scene, camera, this.insetRect.set(0, 0, 1, 1), 1, this.insetWarmTarget);
     }
   }
 
@@ -643,10 +643,10 @@ export class ConcertRenderer {
 
   /**
    * Draws a small lit scene into a rectangle of the canvas, over whatever is there: antialiased,
-   * and developed with the same tone curve as the stage. `rect` is in CSS pixels with the origin
-   * at the canvas' bottom-left corner and may reach past the canvas edge.
+   * and developed with the same tone curve as the stage at the given exposure. `rect` is in CSS
+   * pixels with the origin at the canvas' bottom-left corner and may reach past the canvas edge.
    */
-  public renderInset(scene: THREE.Scene, camera: THREE.Camera, rect: THREE.Vector4, exposure = this.post.look.exposure): void {
+  public renderInset(scene: THREE.Scene, camera: THREE.Camera, rect: THREE.Vector4, exposure: number): void {
     this.drawInset(scene, camera, rect, exposure, this.insetTarget);
   }
 

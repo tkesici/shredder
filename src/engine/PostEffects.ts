@@ -15,10 +15,7 @@ const AO_MAX_RADIUS_TEXELS = 28;
 const AO_FADE_END_M = 45;
 const AO_SAMPLES = 8;
 
-/**
- * Grade applied when the scene is developed for the display. Every field can be changed at any
- * time (a venue change, a beat) at the price of a uniform upload.
- */
+/** How the linear scene is developed for the display. A venue sets it once; nothing here costs a program. */
 export interface FilmLook {
   /** Exposure of the ACES tone curve. */
   exposure: number;
@@ -34,10 +31,22 @@ export interface FilmLook {
   saturation: number;
   /** Contrast around mid grey after the tone curve; 1 leaves it untouched. */
   contrast: number;
-  /** Multipliers for the darkest and the brightest tones (split toning). */
-  shadowTint: THREE.Color;
-  highlightTint: THREE.Color;
+  /** Colour multipliers (hex) for the darkest and the brightest tones: split toning. */
+  shadowTint: number;
+  highlightTint: number;
 }
+
+export const NEUTRAL_FILM_LOOK: FilmLook = {
+  exposure: 0.92,
+  bloom: 0.5,
+  ambientOcclusion: 0.8,
+  vignette: 0.3,
+  grain: 0.014,
+  saturation: 1,
+  contrast: 1,
+  shadowTint: 0xffffff,
+  highlightTint: 0xffffff,
+};
 
 /** Which of the optional effects a frame is rendered with. */
 export interface PostEffectSwitches {
@@ -325,17 +334,9 @@ function createSolidTexture(r: number, g: number, b: number): THREE.DataTexture 
  * develop pass reads a neutral 1x1 texture in its place.
  */
 export class PostEffects {
-  public readonly look: FilmLook = {
-    exposure: 0.92,
-    bloom: 0.5,
-    ambientOcclusion: 0.8,
-    vignette: 0.3,
-    grain: 0.02,
-    saturation: 1,
-    contrast: 1,
-    shadowTint: new THREE.Color(1, 1, 1),
-    highlightTint: new THREE.Color(1, 1, 1),
-  };
+  private look: FilmLook = NEUTRAL_FILM_LOOK;
+  private readonly shadowTint = new THREE.Color(1, 1, 1);
+  private readonly highlightTint = new THREE.Color(1, 1, 1);
 
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly triangle = createFullscreenTriangle();
@@ -411,8 +412,8 @@ export class PostEffects {
       uGrain: { value: 0 },
       uSaturation: { value: 1 },
       uContrast: { value: 1 },
-      uShadowTint: { value: this.look.shadowTint },
-      uHighlightTint: { value: this.look.highlightTint },
+      uShadowTint: { value: this.shadowTint },
+      uHighlightTint: { value: this.highlightTint },
       uSeed: { value: 0 },
     });
     this.insetMaterial = createPassMaterial(INSET_FRAGMENT_SHADER, {
@@ -434,6 +435,12 @@ export class PostEffects {
     this.occlusionBlurPass = pass(this.occlusionBlurMaterial);
     this.outputPass = pass(this.outputMaterial);
     this.insetPass = pass(this.insetMaterial);
+  }
+
+  public setLook(look: FilmLook): void {
+    this.look = look;
+    this.shadowTint.setHex(look.shadowTint);
+    this.highlightTint.setHex(look.highlightTint);
   }
 
   /** The passes with the kind of target each draws into, for creating their programs ahead of use. */

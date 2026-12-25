@@ -3,7 +3,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { PresetKey } from '../audio/AmpPresets';
 import { ConcertRenderer, type QualityTier } from '../engine/ConcertRenderer';
 import { alignBoneBasisYZ, solveTwoBoneArmIK } from '../engine/HumanIK';
-import { buildConcertArena, type ArenaBuildResult } from './ArenaBuilder';
+import { BASSIST_SPOT, buildConcertArena, MIC_STAND, type ArenaBuildResult } from './ArenaBuilder';
 import {
   GUITAR_CATALOG,
   type GuitarGeometrySpec,
@@ -15,7 +15,7 @@ import {
   type VenueId,
 } from './AssetLoader';
 import type { CharacterAppearance } from './CharacterCustomizer';
-import { buildDetailedDrumKit, type DrumKitTargets } from './DrumKitBuilder';
+import { buildDetailedDrumKit, DRUM_RISER, type DrumKitTargets } from './DrumKitBuilder';
 import { StandingGuitarHold, type GuitarHoldState } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
@@ -80,6 +80,8 @@ interface CachedVenue {
 
 /** The thumbnail cards are re-measured at least this often, to follow layout changes no event reports. */
 const THUMB_REMEASURE_INTERVAL_S = 0.5;
+/** Tone-curve exposure of the dock's guitar thumbnails; they keep it whatever venue is on show behind them. */
+const THUMB_EXPOSURE = 0.92;
 
 const STAGE_Y = 1.25;
 /** First-person eye above the stage floor and ahead of the player's vertical axis. */
@@ -251,6 +253,7 @@ export class StageScene {
     this.scene.background = new THREE.Color(arena.backgroundHex);
     this.scene.fog = new THREE.FogExp2(arena.backgroundHex, arena.fogDensity);
     this.scene.environmentIntensity = arena.environmentIntensity;
+    engine.setFilmLook(arena.film);
 
     this.buildDrumKitRiser();
     this.buildMicStand();
@@ -353,7 +356,7 @@ export class StageScene {
   }
 
   private buildDrumKitRiser(): void {
-    this.bandRiserGroup.position.set(0, STAGE_Y, -3.35);
+    this.bandRiserGroup.position.set(0, STAGE_Y, DRUM_RISER.z);
     this.drumTargets = buildDetailedDrumKit(this.bandRiserGroup);
     this.scene.add(this.bandRiserGroup);
   }
@@ -364,7 +367,7 @@ export class StageScene {
     const meshGrilleMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.85, roughness: 0.45 });
     const group = new THREE.Group();
     // Offset slightly stage-right so front & launch cameras have an unobstructed hero view of the lead guitarist
-    group.position.set(-1.35, STAGE_Y, 3.45);
+    group.position.set(MIC_STAND.x, STAGE_Y, MIC_STAND.z);
     group.rotation.y = 0.22;
 
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.08, 12), darkRubber);
@@ -453,7 +456,7 @@ export class StageScene {
     this.bandRiserGroup.add(drummer);
 
     const bassist = SkeletonUtils.clone(secondary.bassistTemplate) as THREE.Group;
-    bassist.position.set(-4.6, STAGE_Y, -1.6);
+    bassist.position.set(BASSIST_SPOT.x, STAGE_Y, BASSIST_SPOT.z);
     bassist.rotation.y = 0.26;
     this.bassistMixer = new THREE.AnimationMixer(bassist);
     this.bassistMixer.clipAction(secondary.bassistClip).play();
@@ -603,6 +606,7 @@ export class StageScene {
     fog.color.setHex(venue.arena.backgroundHex);
     fog.density = venue.arena.fogDensity;
     this.engine.setEnvironmentTexture(envTexture, venue.arena.environmentIntensity);
+    this.engine.setFilmLook(venue.arena.film);
     this.thumbScene.environment = this.engine.getEnvironmentMap(envTexture);
   }
 
@@ -821,7 +825,7 @@ export class StageScene {
       slot.pivot.visible = true;
       slot.pivot.rotation.y = t + slot.phase;
       slot.pivot.rotation.x = -0.45 + Math.sin(t * 1.4 + slot.phase) * 0.12;
-      this.engine.renderInset(this.thumbScene, this.thumbCamera, slot.viewport);
+      this.engine.renderInset(this.thumbScene, this.thumbCamera, slot.viewport, THUMB_EXPOSURE);
       slot.pivot.visible = false;
     }
   }
