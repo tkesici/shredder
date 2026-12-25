@@ -88,7 +88,11 @@ const THUMB_EXPOSURE = 0.92;
 
 const STAGE_Y = 1.25;
 
-/** Vertical field of view (degrees) and near plane (metres) of the launch screen and of the stage's outside views. */
+/**
+ * Vertical field of view (degrees) of the launch screen as it opens and once one of its preview
+ * tabs has been chosen, and of the stage's outside views; and their near plane (metres).
+ */
+const LAUNCH_FOV = 48;
 const PREVIEW_FOV = 45;
 const STAGE_FOV = 60;
 const STAGE_NEAR = 0.06;
@@ -273,7 +277,7 @@ export class StageScene {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(PREVIEW_FOV, width / height, STAGE_NEAR, 100);
+    this.camera = new THREE.PerspectiveCamera(LAUNCH_FOV, width / height, STAGE_NEAR, 100);
     this.camera.position.set(0.22, STAGE_Y + 1.28, this.playerZ + 2.95);
     this.camera.lookAt(this.camLookCurrent);
     this.scene.add(this.camera);
@@ -582,6 +586,7 @@ export class StageScene {
   public setPreviewMode(mode: PreviewMode): void {
     this.previewMode = mode;
     this.applyCameraModeVisibility();
+    this.applyLens();
   }
 
   public getPreviewMode(): PreviewMode {
@@ -732,7 +737,7 @@ export class StageScene {
     );
   }
 
-  /** Shows what the preview or camera mode in force shows, through the lens that goes with it. */
+  /** Shows what the preview or camera mode in force shows. */
   private applyCameraModeVisibility(): void {
     const inPreview = this.previewMode !== 'off';
     const closeUp = this.previewMode === 'guitar';
@@ -745,14 +750,23 @@ export class StageScene {
     else if (!firstPerson && this.inFirstPerson) this.lookPitch = STAGE_PITCH_AT_ENTRY;
     this.inFirstPerson = firstPerson;
     this.guitarist.setFirstPerson(firstPerson);
+  }
 
-    const fov = inPreview ? PREVIEW_FOV : firstPerson ? POV_FOV : STAGE_FOV;
-    const near = firstPerson ? POV_NEAR : STAGE_NEAR;
+  /** Sets the lens that goes with the preview or camera mode in force. */
+  private applyLens(): void {
+    const fov = this.previewMode !== 'off' ? PREVIEW_FOV : this.inFirstPerson ? POV_FOV : STAGE_FOV;
+    const near = this.inFirstPerson ? POV_NEAR : STAGE_NEAR;
     if (this.camera.fov !== fov || this.camera.near !== near) {
       this.camera.fov = fov;
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  /** What a change of camera mode on the stage brings with it. */
+  private applyCameraMode(): void {
+    this.applyCameraModeVisibility();
+    if (this.previewMode === 'off') this.applyLens();
   }
 
   /** Radians the head is turned toward the fretting hand for the pitch the player looks at in first person. */
@@ -767,20 +781,20 @@ export class StageScene {
 
   public togglePovTps(): CameraMode {
     this.cameraMode = this.cameraMode === 1 ? 0 : 1;
-    this.applyCameraModeVisibility();
+    this.applyCameraMode();
     return this.cameraMode;
   }
 
   public setCameraMode(mode: CameraMode): void {
     this.cameraMode = mode;
     this.zoomOffset = 0;
-    this.applyCameraModeVisibility();
+    this.applyCameraMode();
   }
 
   public cycleCameraMode(): CameraMode {
     this.cameraMode = ((this.cameraMode + 1) % 4) as CameraMode;
     this.zoomOffset = 0;
-    this.applyCameraModeVisibility();
+    this.applyCameraMode();
     return this.cameraMode;
   }
 
