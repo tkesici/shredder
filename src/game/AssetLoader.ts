@@ -136,6 +136,12 @@ export interface GuitarGeometrySpec {
    * the half width, centreline first and edge last, relative to the depth on the centreline.
    */
   neckBackProfile: Float32Array;
+  /**
+   * Z of the back of the neck on its centreline at evenly spaced stations from the nut (first) to
+   * the body-side end of the fretboard (last): straight at first, then the heel and whatever lies
+   * under the fretboard beyond it.
+   */
+  neckBackLine: Float32Array;
   /** Z of the back of the neck on its centreline just below the nut. */
   neckBackZNut: number;
   /** Z of the back surface on the centreline under the 12th fret (the heel on some models). */

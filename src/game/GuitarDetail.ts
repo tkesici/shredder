@@ -490,6 +490,10 @@ function neckEnvelope(s: Survey, data: Float32Array, x0: number, x1: number, sig
 
 /** Number of samples of the neck's back from its centreline (first) to its edge (last). */
 export const NECK_PROFILE_SAMPLES = 11;
+/** Number of stations from the nut to the end of the fretboard at which the depth of the neck's back is tabulated. */
+const NECK_BACK_STATIONS = 64;
+/** No neck starts to swell into its heel before this fret; up to it the back is the straight line fitted to it. */
+const HEEL_FREE_FRETS = 7;
 /** Where along the scale the cross-section is read: between the 3rd and 4th fret, clear of nut and heel. */
 const NECK_PROFILE_STATION = 1 - 2 ** (-3.5 / 12);
 /** The section is averaged over three slices this far apart, which evens out stray polygons. */
@@ -687,6 +691,15 @@ export function analyzeGuitar(id: GuitarId, root: THREE.Object3D, box: THREE.Box
   const bodyX1 = Math.min(p.fretboardEndX, p.pickupX + 0.1);
   const pinNormal = (seed: PinSeed): THREE.Vector3 => new THREE.Vector3(seed.nx, seed.ny, 0).normalize();
 
+  // Back of the neck along its whole length: the fitted line while the neck is straight, then
+  // whatever is deepest under the fretboard (heel, neck block, body).
+  const heelFreeX = p.nutX - scaleLength * (1 - 2 ** (-HEEL_FREE_FRETS / 12));
+  const neckBackLine = new Float32Array(NECK_BACK_STATIONS);
+  for (let i = 0; i < NECK_BACK_STATIONS; i++) {
+    const x = THREE.MathUtils.lerp(p.nutX, p.fretboardEndX, i / (NECK_BACK_STATIONS - 1));
+    neckBackLine[i] = x > heelFreeX ? neckBackAt(x) : Math.min(neckBackAt(x), minOver(s, s.zBackCentre, x - REACH, x + REACH));
+  }
+
   const spec: GuitarGeometrySpec = {
     length: box.max.x - box.min.x,
     nutX: p.nutX,
@@ -718,6 +731,7 @@ export function analyzeGuitar(id: GuitarId, root: THREE.Object3D, box: THREE.Box
     fretHeight: p.detail ? FRET_HEIGHT : p.scanStrings!.fretHeight,
     fretboardCrown: p.detail ? p.detail.crown : p.scanStrings!.crown,
     neckBackProfile: sampleNeckBackProfile(root, p.nutX - scaleLength * NECK_PROFILE_STATION, neckCenterY, halfWidthAt, boardZAt),
+    neckBackLine,
     neckBackZNut: neckBackAt(p.nutX),
     neckBackZ12: Math.min(neckBackAt(fret12X), minOver(s, s.zBackCentre, fret12X - REACH, fret12X + REACH)),
     bodyBackZ: minOver(s, s.zMin, p.pickupX - REACH, p.pickupX + REACH),

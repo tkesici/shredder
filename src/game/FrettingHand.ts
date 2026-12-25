@@ -124,6 +124,10 @@ const HEIGHT_REFINEMENTS = 6;
 const THUMB_ACROSS_NECK: readonly number[] = [0.25, 0.55, -0.1];
 const THUMB_BEHIND_INDEX: readonly number[] = [0.35, 0.95];
 const THUMB_PLACES = THUMB_ACROSS_NECK.length * THUMB_BEHIND_INDEX.length;
+/** A thumb inside the neck is this many times worse than one the same distance off it. */
+const THUMB_INSIDE_WEIGHT = 4;
+/** Another place has to rest the thumb this much better than the easiest one to be taken instead. */
+const THUMB_PLACE_ADVANTAGE = 0.0004;
 
 // --- Search weights: the size of an error that counts as one unit of cost -------------------
 
@@ -152,7 +156,7 @@ const PREFERRED_MIDDLE_JOINT = 70 * DEG;
  * leans further than the limit: a finger lying along its string stops it with the wrong part.
  */
 const FREE_TIP_LEAN = 35 * DEG;
-const TIP_LEAN_LIMIT = 55 * DEG;
+const TIP_LEAN_LIMIT = 50 * DEG;
 const UNIT_TIP_LEAN_LIMIT = 1.5 * DEG;
 const PREFERRED_WRIST_FLEX = 30 * DEG;
 const FREE_WRIST_DEVIATION = 6 * DEG;
@@ -190,8 +194,9 @@ const SEARCH_POSITION_STEP = 0.0002;
 const SEARCH_ANGLE_STEP = 0.002;
 const SEARCH_PARAMETERS = 7;
 const MAX_RESIDUALS = 96;
-/** Rounds of settling a pad on the fingertip's real skin. */
-const PAD_SETTLE_ROUNDS = 4;
+/** Rounds of settling a pad on the fingertip's real skin, and the share of what is still missing that each makes up. */
+const PAD_SETTLE_ROUNDS = 6;
+const PAD_SETTLE_GAIN = 0.7;
 /** Furthest the settling may move a fingertip's goal away from where the stand-in sphere put it. */
 const MAX_PAD_CORRECTION = 0.012;
 /** Skin within this height of the fingertip's lowest point counts as the pad in contact. */
@@ -442,6 +447,7 @@ export class FrettingHand {
   private readonly deepest = new Float64Array(NECK_CONTACT_GROUPS);
   private readonly localGoal = new THREE.Vector3();
   private readonly padStart = new THREE.Vector3();
+  private readonly padGoal = new THREE.Vector3();
   private readonly contactPoint = new THREE.Vector3();
   private readonly pressDirection = new THREE.Vector3(0, 0, -1);
 
@@ -717,9 +723,10 @@ export class FrettingHand {
    * to start, and the best few are each refined.
    */
   private findGrip(spec: GuitarGeometrySpec): void {
-    // Starts are ranked, and first refined, by the requirements alone: preferences pull a far-off
-    // start into poses that look comfortable but do not reach.
-    this.requirementsOnly = true;
+    // Starts are ranked by how well they meet the requirements first and by comfort second. Each is
+    // then refined on the requirements alone before anything else counts: preferences pull a
+    // far-off start into poses that look comfortable but do not reach.
+    this.requirementsOnly = false;
     const costs = this.finalistCosts.fill(Infinity);
     for (const palmAngle of SEED_PALM_ANGLES) {
       for (const yaw of SEED_YAWS) {
@@ -727,7 +734,7 @@ export class FrettingHand {
           for (const drop of SEED_KNUCKLE_DROPS) {
             for (const depth of SEED_KNUCKLE_DEPTHS) {
               this.placeSeed(spec, palmAngle, yaw, roll, drop, depth);
-              const cost = this.evaluate(spec);
+              const cost = this.evaluate(spec) + this.unmet * UNMET_PENALTY;
               // Insertion into the short list of best starts, best first.
               let slot = SEED_FINALISTS;
               while (slot > 0 && cost < costs[slot - 1]) slot--;
@@ -1391,20 +1398,31 @@ export class FrettingHand {
     return clearance;
   }
 
-  /** Moves a fretting finger until its pad, as found on its real skin and not on the stand-in sphere, is on the string. */
+  /**
+   * Moves a fretting finger until its pad, as found on its real skin and not on the stand-in
+   * sphere, is on the string. A pad's place on a fingertip shifts as the finger's angle changes, so
+   * each round only makes up part of what is missing, and the closest pose met on the way is kept.
+   */
   private settlePad(f: number): void {
     const finger = this.hand!.fingers[f];
     const task = this.tasks[f];
     const o = f * DIGIT_ANGLE_COUNT;
     const start = this.padStart.copy(task.contact);
     start.z += finger.tipRadius * this.unit;
+    const goal = this.padGoal.copy(task.goal);
+    let closest = Infinity;
     for (let round = 0; round < PAD_SETTLE_ROUNDS; round++) {
-      this.reachFor(f, this.toHand(task.goal, this.localGoal));
+      this.reachFor(f, this.toHand(goal, this.localGoal));
       this.computeDigit(finger, o);
       this.findPadContact(finger, o, this.pressDirection);
-      task.goal.add(task.contact).sub(this.contactPoint);
+      const miss = this.contactPoint.distanceTo(task.contact);
+      if (miss < closest) {
+        closest = miss;
+        task.goal.copy(goal);
+      }
+      goal.addScaledVector(scratchA.copy(task.contact).sub(this.contactPoint), PAD_SETTLE_GAIN);
       // A finger held back by a joint limit cannot follow its goal; do not let the goal run away from it.
-      if (task.goal.distanceTo(start) > MAX_PAD_CORRECTION) task.goal.sub(start).setLength(MAX_PAD_CORRECTION).add(start);
+      if (goal.distanceTo(start) > MAX_PAD_CORRECTION) goal.sub(start).setLength(MAX_PAD_CORRECTION).add(start);
     }
     this.reachFor(f, this.toHand(task.goal, this.localGoal));
     this.computeDigit(finger, o);
@@ -1693,30 +1711,54 @@ export class FrettingHand {
     return miss;
   }
 
-  /** Rests the thumb on the back of the neck: its skin touches the surface and none of it is inside. */
+  /**
+   * Rests the thumb on the back of the neck, at whichever of its places leaves the least of it
+   * inside the neck or, failing that, floating off it; the place the search found easiest to reach
+   * wins unless another is clearly better.
+   */
   private placeThumb(spec: GuitarGeometrySpec): void {
+    const easiest = this.thumbPlace;
+    let best = this.settleThumb(spec, easiest) - THUMB_PLACE_ADVANTAGE;
+    for (let place = 0; place < THUMB_PLACES && best > -THUMB_PLACE_ADVANTAGE; place++) {
+      if (place === easiest) continue;
+      const miss = this.settleThumb(spec, place);
+      if (miss < best) {
+        best = miss;
+        this.thumbPlace = place;
+      }
+    }
+    this.settleThumb(spec, this.thumbPlace);
+  }
+
+  /**
+   * Brings the thumb's pad to one of its places on the neck and backs it off until none of its
+   * skin is inside. Returns how badly that ends: the depth still inside, counted several times
+   * over, or the gap left between thumb and neck.
+   */
+  private settleThumb(spec: GuitarGeometrySpec, place: number): number {
     const thumb = this.hand!.thumb;
     const o = THUMB * DIGIT_ANGLE_COUNT;
-    const start = this.thumbGoals[this.thumbPlace];
-    const press = this.thumbPresses[this.thumbPlace];
+    const start = this.thumbGoals[place];
+    const press = this.thumbPresses[place];
     const goal = scratchC.copy(start);
     const vertices = thumb.skinVertices;
     const positions = this.skinPositions;
-    for (let round = 0; round < PAD_SETTLE_ROUNDS; round++) {
+    let nearest = 0;
+    for (let round = 0; round <= PAD_SETTLE_ROUNDS; round++) {
       this.aimThumb(goal);
       this.computeDigit(thumb, o);
       this.poseSkin(vertices);
-      let nearest = Infinity;
+      nearest = Infinity;
       for (let i = 0; i < vertices.length; i++) {
         const v = vertices[i] * 3;
         nearest = Math.min(nearest, neckDistance(spec, positions[v], positions[v + 1], positions[v + 2]));
       }
+      if (round === PAD_SETTLE_ROUNDS) break;
       // Positive: the thumb is still short of the neck; negative: its deepest point is that far inside.
       goal.addScaledVector(press, nearest);
       if (goal.distanceTo(start) > MAX_PAD_CORRECTION) goal.sub(start).setLength(MAX_PAD_CORRECTION).add(start);
     }
-    this.aimThumb(goal);
-    this.computeDigit(thumb, o);
+    return nearest < 0 ? -nearest * THUMB_INSIDE_WEIGHT : nearest;
   }
 }
 

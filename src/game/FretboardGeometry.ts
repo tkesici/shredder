@@ -9,8 +9,6 @@ import type { GuitarGeometrySpec } from './AssetLoader';
  */
 
 const SIX_STRINGS = 6;
-/** Multiple of the nut-to-5th-fret distance up to which the back of the neck runs straight; the heel starts beyond. */
-const STRAIGHT_BACK_LIMIT = 1.6;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -81,12 +79,13 @@ export function frettedStringTopZ(spec: GuitarGeometrySpec, course: number, x: n
   return Math.min(onFrets, openStringTopZ(spec, course, x));
 }
 
-/** Z of the back of the neck on its centreline at X. Only meaningful up to the heel. */
+/** Z of the back of the neck on its centreline at X: the neck itself, then its heel. */
 export function neckBackCentreZ(spec: GuitarGeometrySpec, x: number): number {
-  // Measured just below the nut and at the 5th fret; the back is straight between and a little beyond.
-  const fret5Distance = spec.scaleLength * (1 - 2 ** (-5 / 12));
-  const toFret5 = Math.min((spec.nutX - x) / fret5Distance, STRAIGHT_BACK_LIMIT);
-  return lerp(spec.neckBackZNut, spec.neckBackZ, toFret5);
+  const line = spec.neckBackLine;
+  const last = line.length - 1;
+  const station = Math.min(Math.max((spec.nutX - x) / (spec.nutX - spec.fretboardEndX), 0), 1) * last;
+  const i = Math.min(Math.floor(station), last - 1);
+  return lerp(line[i], line[i + 1], station - i);
 }
 
 /** Z of the back of the neck at (X, Y), from its measured cross-section. Y is clamped to the neck's width. */
