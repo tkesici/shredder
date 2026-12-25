@@ -6,6 +6,10 @@ import { yieldToMain } from './yieldToMain';
 /** Longest stretch of incremental GPU preparation work before the thread is handed back. */
 const SLICE_BUDGET_MS = 7;
 const LINK_POLL_INTERVAL_MS = 16;
+/** Longest stretch of texture uploads, as the GPU takes for them, before the next slice is sized anew. */
+const UPLOAD_SLICE_BUDGET_MS = 16;
+/** Most textures handed over in one slice. */
+const UPLOAD_BATCH_LIMIT = 16;
 /** How often the GPU is asked whether it has caught up with a slice of preparation work. */
 const GPU_POLL_INTERVAL_MS = 4;
 /** Pixel ratio the game starts at; the governor may raise it up to MAX_PIXEL_RATIO on fast devices. */
@@ -21,11 +25,6 @@ const SCENE_SAMPLES = 4;
 const HAZE_SCALE = 0.5;
 /** Side of the stand-in buffers that warm-up draws go to: the real formats, next to no pixels. */
 const WARM_TARGET_SIZE = 4;
-/**
- * Slice budget of warm-up draws for late arrivals. Each such batch also redraws the shadow maps
- * at their real size, a fixed cost that tiny batches would multiply.
- */
-const LATE_SLICE_BUDGET_MS = 24;
 /** Most objects a warm-up batch draws at once. */
 const WARM_BATCH_LIMIT = 32;
 /**
@@ -564,18 +563,21 @@ export class ConcertRenderer {
     for (const root of roots) gather(root);
     if (this.scene !== null && roots.includes(this.scene)) gather(this.hazeScene);
 
+    // The call that hands a texture over returns at once; decoding, copying and building its mip
+    // chain are the GPU's work. Slices are therefore sized by how long the GPU took for the last one.
+    const textures = [...pending];
+    let batchSize = 1;
     let done = 0;
-    let sliceStart = performance.now();
-    for (const tex of pending) {
-      this.renderer.initTexture(tex);
-      done++;
-      if (performance.now() - sliceStart > SLICE_BUDGET_MS) {
-        onProgress?.(done, pending.size);
-        await this.whenGpuCaughtUp();
-        sliceStart = performance.now();
-      }
+    while (done < textures.length) {
+      const start = performance.now();
+      const end = Math.min(textures.length, done + batchSize);
+      for (; done < end; done++) this.renderer.initTexture(textures[done]);
+      await this.whenGpuCaughtUp();
+      const took = performance.now() - start;
+      if (took < UPLOAD_SLICE_BUDGET_MS * 0.5) batchSize = Math.min(UPLOAD_BATCH_LIMIT, batchSize + 1);
+      else if (took > UPLOAD_SLICE_BUDGET_MS) batchSize = Math.max(1, batchSize >> 1);
+      onProgress?.(done, textures.length);
     }
-    await this.whenGpuCaughtUp();
     onProgress?.(pending.size, pending.size);
   }
 
@@ -660,17 +662,14 @@ export class ConcertRenderer {
       let done = 0;
       while (done < savedDrawState.length) {
         const start = performance.now();
-        const end = this.endOfWarmBatch(savedDrawState, done, batchSize);
-        for (let i = done; i < end; i++) savedDrawState[i].obj.layers.mask = savedDrawState[i].layerMask;
+        const batch = this.nextWarmBatch(savedDrawState, done, batchSize);
+        for (let i = done; i < batch.end; i++) savedDrawState[i].obj.layers.mask = savedDrawState[i].layerMask;
         drawBatch();
-        for (let i = done; i < end; i++) savedDrawState[i].obj.layers.mask = 0;
-        done = end;
+        for (let i = done; i < batch.end; i++) savedDrawState[i].obj.layers.mask = 0;
+        done = batch.end;
         await this.whenGpuCaughtUp();
 
-        const took = performance.now() - start;
-        // Grow gently: a batch of objects that each need first-use driver work must not land in one slice
-        if (took < sliceBudget * 0.5) batchSize = Math.min(WARM_BATCH_LIMIT, batchSize + 1);
-        else if (took > sliceBudget) batchSize = Math.max(1, batchSize >> 1);
+        batchSize = this.adaptWarmBatchSize(batchSize, batch.hasFirstUse, performance.now() - start, sliceBudget);
         onProgress?.(done, savedDrawState.length);
       }
     } finally {
@@ -780,38 +779,55 @@ export class ConcertRenderer {
       for (const root of attached) scene.remove(root);
     };
 
+    // As in warmDraw, an empty pass measures what every batch costs whatever it holds (here also two
+    // shadow maps cleared at their real size), and the slice budget keeps that a minor share
+    const emptyPassStart = performance.now();
+    drawBatch(0, 0);
+    await this.whenGpuCaughtUp();
+    const sliceBudget = Math.max(SLICE_BUDGET_MS, (performance.now() - emptyPassStart) * 4);
+
     let batchSize = 1;
     let done = 0;
     while (done < pending.length) {
       const start = performance.now();
-      const end = this.endOfWarmBatch(pending, done, batchSize);
-      drawBatch(done, end);
-      done = end;
+      const batch = this.nextWarmBatch(pending, done, batchSize);
+      drawBatch(done, batch.end);
+      done = batch.end;
       await this.whenGpuCaughtUp();
-      const took = performance.now() - start;
-      if (took < LATE_SLICE_BUDGET_MS * 0.5) batchSize = Math.min(WARM_BATCH_LIMIT, batchSize + 1);
-      else if (took > LATE_SLICE_BUDGET_MS) batchSize = Math.max(1, batchSize >> 1);
+      batchSize = this.adaptWarmBatchSize(batchSize, batch.hasFirstUse, performance.now() - start, sliceBudget);
     }
   }
 
   /**
-   * Where a warm-up batch that starts at `from` ends: after `limit` objects, or just before the
+   * The warm-up batch that starts at `from`: it ends after `limit` objects, or just before the
    * object that would bring a second first use into it.
    */
-  private endOfWarmBatch(objects: ReadonlyArray<{ obj: Renderable }>, from: number, limit: number): number {
+  private nextWarmBatch(objects: ReadonlyArray<{ obj: Renderable }>, from: number, limit: number): { end: number; hasFirstUse: boolean } {
     let end = from;
-    let batchHasFirstUse = false;
+    let hasFirstUse = false;
     const last = Math.min(objects.length, from + limit);
     while (end < last) {
       const uses = this.firstUses(objects[end].obj);
       if (uses.length > 0) {
-        if (batchHasFirstUse) break;
-        batchHasFirstUse = true;
+        if (hasFirstUse) break;
+        hasFirstUse = true;
         for (const use of uses) this.drawnOnce.add(use);
       }
       end++;
     }
-    return end;
+    return { end, hasFirstUse };
+  }
+
+  /**
+   * The size of the next warm-up batch after one that took `tookMs`. A batch with a first use says
+   * nothing about what its objects cost to draw, so it leaves the size alone; the others grow it
+   * gently while they stay well inside the budget and halve it when they exceed it.
+   */
+  private adaptWarmBatchSize(size: number, hadFirstUse: boolean, tookMs: number, budgetMs: number): number {
+    if (hadFirstUse) return size;
+    if (tookMs < budgetMs * 0.5) return Math.min(WARM_BATCH_LIMIT, size + 1);
+    if (tookMs > budgetMs) return Math.max(1, size >> 1);
+    return size;
   }
 
   /**

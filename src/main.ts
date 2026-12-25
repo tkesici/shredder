@@ -72,6 +72,8 @@ const PREPARE_AHEAD_ORDER: readonly DeferredAsset[] = [
  */
 const SPINNER_SLOW_FRAME_MS = 33;
 const SPINNER_FRAME_SPACING = 3;
+/** No interval counts as longer than this (milliseconds): one stall must not stop the spinner for seconds. */
+const SPINNER_FRAME_COST_LIMIT_MS = 250;
 /** Longest step of the spin (seconds), so that a stall does not show as a jump of half a turn. */
 const SPINNER_MAX_STEP_S = 0.25;
 
@@ -201,7 +203,7 @@ class BootSpinner {
     this.rafId = requestAnimationFrame(this.tick);
     if (this.measuringFrameCost) {
       this.measuringFrameCost = false;
-      this.frameCostMs = now - this.lastDrawnMs;
+      this.frameCostMs = Math.min(SPINNER_FRAME_COST_LIMIT_MS, now - this.lastDrawnMs);
     }
     if (this.frameCostMs > SPINNER_SLOW_FRAME_MS && now - this.lastDrawnMs < this.frameCostMs * SPINNER_FRAME_SPACING) return;
     this.lastDrawnMs = now;
@@ -307,6 +309,9 @@ async function bootstrap(): Promise<void> {
 
   setBootProgress(ASSETS_DONE_PCT, 'Building the stage...');
   await delay(0);
+  // The venue's reflections are filtered here, in a task of their own: with the stage's construction they would make one long one
+  engine.getEnvironmentMap(assets.envTexture);
+  await delay(0);
 
   const audioEngine = new AudioEngine();
   const bandAndCrowdAudio = new BandAndCrowdAudio(audioEngine);
@@ -357,6 +362,7 @@ async function bootstrap(): Promise<void> {
     // Dev-only inspection handle used by the visual regression harness (stripped from production builds)
     (window as unknown as Record<string, unknown>).__shredder = { stageScene, assets, THREE };
   }
+  await delay(0);
 
   await stageScene.warmupFullPipeline((fraction) =>
     setBootProgress(STAGE_BUILT_PCT + fraction * (100 - STAGE_BUILT_PCT), 'Preparing shaders & textures...')
@@ -375,8 +381,9 @@ async function bootstrap(): Promise<void> {
   // What the first screen does not show is prepared behind it: the audience first, because the
   // stage cannot be entered without it, then the other guitars, venues and characters. Whatever
   // the player picks before its turn jumps the queue and shows a busy state until it is ready.
+  let entering = false;
   const preparation = new StagePreparation((busy) => {
-    stageScene.setBackgroundWork(busy);
+    stageScene.setBackgroundWork(busy, entering);
     if (!busy && preparation.idle) bootReport.mark('background-idle');
   });
   const assetKey = (asset: DeferredAsset): string => (asset.kind === 'crowd' ? 'crowd' : `${asset.kind}:${asset.id}`);
@@ -625,7 +632,6 @@ async function bootstrap(): Promise<void> {
   };
 
   const enterLabel = btnEnterStage.textContent ?? '';
-  let entering = false;
   /** Set once the player heads for the stage: from then on nothing is downloaded that was not asked for. */
   let stopPrefetching = false;
   btnEnterStage.addEventListener('click', () => {
@@ -634,6 +640,7 @@ async function bootstrap(): Promise<void> {
     audioEngine.prewarmCommonNotes();
     if (entering) return;
     entering = true;
+    stageScene.setBackgroundWork(!preparation.idle, true);
     const showProgress = setTimeout(() => {
       btnEnterStage.textContent = 'Setting the stage...';
       setBusy('#btnEnterStage', true);

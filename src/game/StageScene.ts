@@ -79,8 +79,12 @@ interface CachedVenue {
  * anyway, and what a frame costs is what the preparation waits for.
  */
 const PACED_FRAME_COST_MS = 100;
+/** No frame counts as dearer than this (milliseconds): one stall must not leave the picture standing for many seconds. */
+const PACED_FRAME_COST_LIMIT_MS = 1000;
 /** Such a device then starts a frame once per this many frame costs, leaving the rest to the preparation. */
 const PACED_FRAME_SPACING = 4;
+/** While the player waits for the preparation (Enter was clicked), one frame per this many frame costs. */
+const AWAITED_FRAME_SPACING = 16;
 /**
  * Padding of the audience's bounds (metres, sideways and upwards) for how far a fan leaves the
  * baked pose: a lean and a turn of the raised arms sideways, a jump upwards. It is kept tight
@@ -164,6 +168,8 @@ export class StageScene {
 
   /** Assets are being prepared behind the launch screen; see {@link PACED_FRAME_COST_MS}. */
   private backgroundWork = false;
+  /** The player waits for that preparation to end and looks at nothing else; see {@link setBackgroundWork}. */
+  private awaitedWork = false;
   private lastDrawnFrameMs = 0;
   /**
    * What the last drawn frame cost: the time until the browser was ready for the next one. Zeroed
@@ -499,10 +505,13 @@ export class StageScene {
 
   /**
    * Tells the stage that assets are being prepared in the background. A slow device then spends
-   * most of its time on that instead of on frames of the launch screen.
+   * most of its time on that instead of on frames of the launch screen, and nearly all of it once
+   * the player is `waiting` for the preparation to end (Enter was clicked): the picture then only
+   * has to show that the page is alive.
    */
-  public setBackgroundWork(busy: boolean): void {
+  public setBackgroundWork(busy: boolean, waiting = false): void {
     this.backgroundWork = busy;
+    this.awaitedWork = busy && waiting;
   }
 
   private setCloseUpGuitarMesh(guitar: NormalizedGuitarAsset): void {
@@ -769,11 +778,12 @@ export class StageScene {
   private leavesFrameToPreparation(now: number): boolean {
     if (this.measuringFrameCost) {
       this.measuringFrameCost = false;
-      this.drawnFrameCostMs = now - this.lastDrawnFrameMs;
+      this.drawnFrameCostMs = Math.min(PACED_FRAME_COST_LIMIT_MS, now - this.lastDrawnFrameMs);
     }
     const pacing = this.backgroundWork && this.previewMode !== 'off' && !this.isDraggingCam;
     if (pacing && this.drawnFrameCostMs > PACED_FRAME_COST_MS) {
-      if (now - this.lastDrawnFrameMs < this.drawnFrameCostMs * PACED_FRAME_SPACING) return true;
+      const spacing = this.awaitedWork ? AWAITED_FRAME_SPACING : PACED_FRAME_SPACING;
+      if (now - this.lastDrawnFrameMs < this.drawnFrameCostMs * spacing) return true;
       // The frames left out are not slow frames: the governor must not answer them by lowering quality
       this.engine.resetFrameTiming();
     }
@@ -827,6 +837,9 @@ export class StageScene {
     cancelAnimationFrame(this.animFrameId);
     if (document.hidden) return;
     this.lastTimeMs = performance.now();
+    // The time spent hidden is not what a frame costs
+    this.measuringFrameCost = false;
+    this.drawnFrameCostMs = 0;
     this.engine.resetFrameTiming();
     this.animFrameId = requestAnimationFrame(this.renderFrame);
   };

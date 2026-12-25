@@ -56,7 +56,7 @@ class BootReport {
 
   constructor() {
     if (!this.enabled || typeof PerformanceObserver === 'undefined') return;
-    if (!PerformanceObserver.supportedEntryTypes.includes('longtask')) return;
+    if (!PerformanceObserver.supportedEntryTypes?.includes('longtask')) return;
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) this.longestTaskMs = Math.max(this.longestTaskMs, entry.duration);
     }).observe({ type: 'longtask', buffered: true });
