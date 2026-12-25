@@ -37,7 +37,7 @@ function createCymbalGeometry(radius: number, bellRadius: number): THREE.LatheGe
  * Collapses a static prop hierarchy into one mesh per material (the kit is ~200 tiny parts
  * but only 8 materials), baking every part's transform into the merged geometry.
  */
-function mergeStaticMeshesByMaterial(source: THREE.Object3D, target: THREE.Group): void {
+export function mergeStaticMeshesByMaterial(source: THREE.Object3D, target: THREE.Group): void {
   source.updateMatrixWorld(true);
   const buckets = new Map<THREE.Material, { geometries: THREE.BufferGeometry[]; castShadow: boolean }>();
   source.traverse((obj) => {
