@@ -531,12 +531,14 @@ export interface DigitModel {
   readonly tipRadius: number;
   /**
    * The digit's part of the hand's skin (see HandSkin), as vertex indices and as index triples of
-   * triangles: everything the digit's bones move most, with the triangles that join it to the
-   * palm, and separately the fingertip, whose triangles lie wholly on the last phalanx. Contact
-   * with strings and neck is found on these.
+   * triangles: every vertex the digit's bones move most, the triangles with a corner among them
+   * (which include those that join the digit to the palm), and every vertex of those triangles,
+   * which is what has to be posed before they are used. Separately the fingertip, whose triangles
+   * lie wholly on the last phalanx. Contact with strings and neck is found on these.
    */
   readonly skinVertices: Uint16Array;
   readonly skinTriangles: Uint16Array;
+  readonly skinTriangleVertices: Uint16Array;
   readonly tipVertices: Uint16Array;
   readonly tipTriangles: Uint16Array;
   /**
@@ -616,6 +618,7 @@ interface PhalanxSkin {
 interface DigitSkinLists {
   readonly skinVertices: Uint16Array;
   readonly skinTriangles: Uint16Array;
+  readonly skinTriangleVertices: Uint16Array;
   readonly tipVertices: Uint16Array;
   readonly tipTriangles: Uint16Array;
 }
@@ -955,6 +958,7 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
     return {
       skinVertices: Uint16Array.from(vertices),
       skinTriangles: Uint16Array.from(triangles),
+      skinTriangleVertices: Uint16Array.from(new Set(triangles)),
       tipVertices: Uint16Array.from(tipVertices),
       tipTriangles: Uint16Array.from(tipTriangles),
     };

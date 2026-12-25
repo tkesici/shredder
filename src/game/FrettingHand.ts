@@ -276,10 +276,55 @@ const REACH_TABLE_STEPS = 56;
 const CHANGE_SECONDS_MIN = 0.09;
 const CHANGE_SECONDS_MAX = 0.14;
 const CHANGE_SECONDS_PER_METRE = 0.25;
-/** Knuckle extension that lifts a moving fingertip a few millimetres clear of the strings mid-change. */
-const CHANGE_LIFT = 4.5 * DEG;
-/** Change of a finger's joint angles from which it counts as moving to another place. */
-const MOVING_FINGER_ANGLE = 6 * DEG;
+/**
+ * Ways a finger may leave its straight path between two fingerings, best first: what is added to
+ * its knuckle's and to its middle joint's flexion at the middle of the change. The first lift the
+ * tip off the strings by opening the knuckle while the middle joint closes a little, which draws
+ * the tip up rather than out, and are all most changes need. The rest are for a finger that would
+ * otherwise cut through the edge of the neck on its way between the fretboard and a place beside
+ * it: it straightens out past the edge, or curls up tight.
+ */
+const FINGER_DETOURS: ReadonlyArray<readonly [number, number]> = [
+  [-4.5 * DEG, 2.7 * DEG],
+  [-9 * DEG, 5.4 * DEG],
+  [-15 * DEG, 9 * DEG],
+  [-22 * DEG, 13 * DEG],
+  [-30 * DEG, 18 * DEG],
+  [-25 * DEG, -25 * DEG],
+  [-40 * DEG, -45 * DEG],
+  [10 * DEG, 35 * DEG],
+  [25 * DEG, 55 * DEG],
+  [-10 * DEG, 70 * DEG],
+];
+/**
+ * The same for the thumb, whose pad slides along the neck from one resting place to the next: what
+ * is added to the flexion of its base and of its two outer joints. Opening the base takes the pad
+ * off the neck; folding the outer joints draws the tip in toward the palm, for a thumb that has to
+ * come round the edge of the neck.
+ */
+const THUMB_DETOURS: ReadonlyArray<readonly [number, number, number]> = [
+  [0, 0, 0],
+  [-6 * DEG, 0, 0],
+  [-12 * DEG, 0, 0],
+  [-20 * DEG, 0, 0],
+  [-30 * DEG, 0, 0],
+  [0, 30 * DEG, 30 * DEG],
+  [-15 * DEG, 45 * DEG, 45 * DEG],
+  [-30 * DEG, 55 * DEG, 60 * DEG],
+];
+/** Distances the hand may ease off the neck, toward the treble side, in the middle of a change, least first. */
+const CHANGE_HAND_DROPS: readonly number[] = [0, 0.004, 0.008, 0.014];
+/** Depth inside the neck, mid-change, that still counts as the hand passing clear of it. */
+const CHANGE_HAND_DEPTH = 0.0005;
+/** By the bone that moves the skin most: whether it goes where the hand goes whatever the fingers' outer joints do (palm, first phalanges, base of the thumb). */
+const MOVES_WITH_HAND: readonly boolean[] = [true, false, false, true, false, false, true, false, false, true, false, false, true, true, false, true];
+/** Points of a change, as shares of its duration, at which hand and digits are checked for clearing the strings and the neck. */
+const CHANGE_CHECKPOINTS: readonly number[] = [0.15, 0.3, 0.5, 0.7, 0.85];
+/** Least height above the strings of a finger passing over them during a change. */
+const CHANGE_CLEARANCE = 0.001;
+/** Change of a digit's joint angles, or distance the hand travels, from which the digit counts as moving to another place. */
+const MOVING_DIGIT_ANGLE = 6 * DEG;
+const MOVING_HAND_DISTANCE = 0.004;
 
 /** How a hand holds one fingering: the hand bone in guitar space and the angles of all five digits. */
 class HandPlacement {
@@ -452,8 +497,10 @@ export class FrettingHand {
   private readonly current = new HandPlacement();
   private changeProgress = 1;
   private changeSeconds = CHANGE_SECONDS_MIN;
-  /** Per finger, whether it travels during the change in progress (and so lifts off the strings). */
-  private readonly lifting = new Float32Array(FINGER_COUNT);
+  /** How far the hand eases off the neck's treble edge at the middle of the change in progress. */
+  private handDrop = 0;
+  /** Per digit, which of its detours (see detourDigit) it takes during the change in progress (-1: none, it stays put). */
+  private readonly detours = new Int8Array(DIGIT_COUNT).fill(-1);
 
   // Search state: the candidate hand pose, in guitar space.
   private readonly wrist = new THREE.Vector3();
@@ -588,14 +635,8 @@ export class FrettingHand {
           CHANGE_SECONDS_MIN,
           CHANGE_SECONDS_MAX
         );
-        for (let f = 0; f < FINGER_COUNT; f++) {
-          let change = 0;
-          for (let k = 0; k < DIGIT_ANGLE_COUNT; k++) {
-            const o = f * DIGIT_ANGLE_COUNT + k;
-            change = Math.max(change, Math.abs(placement.angles[o] - this.from.angles[o]));
-          }
-          this.lifting[f] = clamp(change / MOVING_FINGER_ANGLE, 0, 1);
-        }
+        this.handDrop = this.handDropFor(spec, placement);
+        for (let d = 0; d < DIGIT_COUNT; d++) this.detours[d] = this.detourFor(spec, d, placement);
       }
       this.target = placement;
     }
@@ -610,12 +651,10 @@ export class FrettingHand {
       for (let o = 0; o < current.angles.length; o++) {
         current.angles[o] = this.from.angles[o] + (placement.angles[o] - this.from.angles[o]) * eased;
       }
-      // Fingers that change place leave the strings on the way: their knuckles open a little mid-move.
-      const lift = Math.sin(Math.PI * this.changeProgress) * CHANGE_LIFT;
-      for (let f = 0; f < FINGER_COUNT; f++) {
-        const o = f * DIGIT_ANGLE_COUNT + 1;
-        current.angles[o] = Math.max(KNUCKLE_MIN, current.angles[o] - lift * this.lifting[f]);
-      }
+      // Mid-move the hand eases off the neck and the moving fingers leave the strings.
+      const swell = Math.sin(Math.PI * this.changeProgress);
+      current.wrist.y -= this.handDrop * swell;
+      for (let d = 0; d < DIGIT_COUNT; d++) detourDigit(current.angles, d, this.detours[d], swell);
     }
 
     // Bring the arm to the hand's place on the guitar, then pose the hand and digits.
@@ -645,6 +684,88 @@ export class FrettingHand {
   public prepare(fingerings: readonly Fingering[]): void {
     this.announced.length = 0;
     for (let i = fingerings.length - 1; i >= 0; i--) this.announced.push(fingerings[i]);
+  }
+
+  /**
+   * How far the hand has to ease off the neck, toward the treble side, at the middle of the move
+   * from where it is now to `to`: the least of CHANGE_HAND_DROPS that keeps the palm, the roots of
+   * the fingers and the thumb's base out of the neck on the way, or the one that comes closest.
+   * Two grips can differ so much that the straight way between them leads through the neck's edge.
+   */
+  private handDropFor(spec: GuitarGeometrySpec, to: HandPlacement): number {
+    const hand = this.hand!;
+    const from = this.from;
+    const tested = hand.skin.palmSide;
+    const positions = this.skinPositions;
+    let best = 0;
+    let least = Infinity;
+    for (const drop of CHANGE_HAND_DROPS) {
+      let depth = 0;
+      for (const progress of CHANGE_CHECKPOINTS) {
+        const eased = smoothstep(progress);
+        this.wrist.lerpVectors(from.wrist, to.wrist, eased);
+        this.wrist.y -= drop * Math.sin(Math.PI * progress);
+        this.rotation.slerpQuaternions(from.rotation, to.rotation, eased);
+        for (let o = 0; o < this.angles.length; o++) this.angles[o] = from.angles[o] + (to.angles[o] - from.angles[o]) * eased;
+        this.frameHand();
+        for (let d = 0; d < DIGIT_COUNT; d++) this.computeDigit(d < FINGER_COUNT ? hand.fingers[d] : hand.thumb, d * DIGIT_ANGLE_COUNT);
+        this.poseSkin(tested);
+        for (let i = 0; i < tested.length; i++) {
+          const v = tested[i];
+          if (!MOVES_WITH_HAND[hand.skin.parts[v]]) continue;
+          depth = Math.max(depth, depthInNeck(spec, positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]));
+        }
+      }
+      if (depth <= CHANGE_HAND_DEPTH) return drop;
+      if (depth < least) {
+        least = depth;
+        best = drop;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Which of its detours (see detourDigit) digit `d` takes in the move from where the hand is now
+   * to `to`, to pass clear of the strings and the neck on its way: the first that does, or the one
+   * that comes closest. A digit that stays where it is takes none (-1).
+   */
+  private detourFor(spec: GuitarGeometrySpec, d: number, to: HandPlacement): number {
+    const from = this.from;
+    const o = d * DIGIT_ANGLE_COUNT;
+    let change = 0;
+    for (let k = 0; k < DIGIT_ANGLE_COUNT; k++) change = Math.max(change, Math.abs(to.angles[o + k] - from.angles[o + k]));
+    if (change < MOVING_DIGIT_ANGLE && from.wrist.distanceTo(to.wrist) < MOVING_HAND_DISTANCE) return -1;
+
+    const digit = d < FINGER_COUNT ? this.hand!.fingers[d] : this.hand!.thumb;
+    const count = d < FINGER_COUNT ? FINGER_DETOURS.length : THUMB_DETOURS.length;
+    let best = 0;
+    let bestRoom = -Infinity;
+    for (let detour = 0; detour < count; detour++) {
+      let room = Infinity;
+      for (const progress of CHANGE_CHECKPOINTS) {
+        // The hand and the digit as the blend will have them at this point of the move.
+        const eased = smoothstep(progress);
+        const swell = Math.sin(Math.PI * progress);
+        this.wrist.lerpVectors(from.wrist, to.wrist, eased);
+        this.wrist.y -= this.handDrop * swell;
+        this.rotation.slerpQuaternions(from.rotation, to.rotation, eased);
+        for (let k = 0; k < DIGIT_ANGLE_COUNT; k++) this.angles[o + k] = from.angles[o + k] + (to.angles[o + k] - from.angles[o + k]) * eased;
+        detourDigit(this.angles, d, detour, swell);
+        this.frameHand();
+        this.computeDigit(digit, o);
+        // A finger also has to pass over the strings; the thumb is behind the neck.
+        const overStrings = d < FINGER_COUNT ? this.skinClearance(spec, d) - CHANGE_CLEARANCE : Infinity;
+        if (d === THUMB) this.poseSkin(digit.skinVertices);
+        room = Math.min(room, overStrings, -this.skinDepthInNeck(spec, digit));
+      }
+      if (room >= 0) return detour;
+      if (room > bestRoom) {
+        bestRoom = room;
+        best = detour;
+      }
+    }
+    return best;
   }
 
   /** How the hand holds a fingering (null or empty: how it idles), worked out on first use and kept for the guitar. */
@@ -1700,7 +1821,7 @@ export class FrettingHand {
     const o = f * DIGIT_ANGLE_COUNT;
     this.frameHand();
     this.computeDigit(finger, o);
-    this.poseSkin(finger.skinVertices);
+    this.poseSkin(finger.skinTriangleVertices);
 
     let miss = (this.angles[o + 2] + this.angles[o + 3]) * BARRE_BEND_COST;
     miss *= miss;
@@ -1831,9 +1952,9 @@ export class FrettingHand {
     return clearance;
   }
 
-  /** How far the deepest point of finger `f`'s skin is inside the neck (0 if none is). Needs skinClearance to have posed it. */
-  private skinDepthInNeck(spec: GuitarGeometrySpec, f: number): number {
-    const vertices = this.hand!.fingers[f].skinVertices;
+  /** How far the deepest point of a digit's skin is inside the neck (0 if none is). Needs its skin posed, as skinClearance leaves a finger's. */
+  private skinDepthInNeck(spec: GuitarGeometrySpec, digit: DigitModel): number {
+    const vertices = digit.skinVertices;
     const positions = this.skinPositions;
     let depth = 0;
     for (let i = 0; i < vertices.length; i++) {
@@ -1928,7 +2049,7 @@ export class FrettingHand {
 
           // What it must keep out of: the strings, the neck, and its neighbours that are busy, or
           // idle and placed already (lower fingers come first).
-          const blocked = Math.max(0, HOVER_HEIGHT_MIN - this.skinClearance(spec, f), this.skinDepthInNeck(spec, f));
+          const blocked = Math.max(0, HOVER_HEIGHT_MIN - this.skinClearance(spec, f), this.skinDepthInNeck(spec, finger));
           let overlap = 0;
           if (f > 0) overlap = Math.max(overlap, this.fingerOverlap(f, f - 1) - FINGER_SQUEEZE);
           if (f + 1 < FINGER_COUNT && this.tasks[f + 1].kind !== 0) overlap = Math.max(overlap, this.fingerOverlap(f, f + 1) - FINGER_SQUEEZE);
@@ -1953,7 +2074,7 @@ export class FrettingHand {
       // Kept only if it leaves the finger no worse off against strings and neck than it was.
       this.angles[o + 1] = this.knuckleForHeight(spec, f, bestHeight, true);
       this.computeDigit(finger, o);
-      if (Math.max(HOVER_HEIGHT_MIN - this.skinClearance(spec, f), this.skinDepthInNeck(spec, f)) > bestBlocked) this.angles[o + 1] = bestKnuckle;
+      if (Math.max(HOVER_HEIGHT_MIN - this.skinClearance(spec, f), this.skinDepthInNeck(spec, finger)) > bestBlocked) this.angles[o + 1] = bestKnuckle;
     }
     this.computeDigit(finger, o);
   }
@@ -2051,6 +2172,23 @@ export class FrettingHand {
     }
     return nearest < 0 ? -nearest * THUMB_INSIDE_WEIGHT : nearest;
   }
+}
+
+/**
+ * Takes digit `d` (the thumb last) of a set of digit angles the share `amount` of the way along
+ * one of its detours, FINGER_DETOURS or THUMB_DETOURS (none for -1), within its joints' ranges.
+ */
+function detourDigit(angles: Float32Array, d: number, detour: number, amount: number): void {
+  if (detour < 0) return;
+  const o = d * DIGIT_ANGLE_COUNT;
+  if (d === THUMB) {
+    angles[o + 1] = clamp(angles[o + 1] + THUMB_DETOURS[detour][0] * amount, THUMB_BASE_MIN, THUMB_BASE_MAX);
+    angles[o + 2] = Math.min(angles[o + 2] + THUMB_DETOURS[detour][1] * amount, THUMB_MIDDLE_MAX);
+    angles[o + 3] = Math.min(angles[o + 3] + THUMB_DETOURS[detour][2] * amount, THUMB_END_MAX);
+    return;
+  }
+  angles[o + 1] = clamp(angles[o + 1] + FINGER_DETOURS[detour][0] * amount, KNUCKLE_MIN, KNUCKLE_MAX);
+  angles[o + 2] = clamp(angles[o + 2] + FINGER_DETOURS[detour][1] * amount, 0, MIDDLE_JOINT_MAX);
 }
 
 /** How much harder than it is a thumb place counts as being to reach: nothing on the back of the neck, more beside it. */

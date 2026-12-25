@@ -9,6 +9,10 @@ import type { GuitarGeometrySpec } from './AssetLoader';
  */
 
 const SIX_STRINGS = 6;
+/** Share of the scale length from the nut to the 5th fret. */
+const FRET_5_SHARE = 1 - 2 ** (-5 / 12);
+/** Share of the neck's half width within which a heel has its full depth; from there it thins out to nothing at the edge. */
+const HEEL_FULL_DEPTH_SHARE = 0.4;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -88,13 +92,23 @@ export function neckBackCentreZ(spec: GuitarGeometrySpec, x: number): number {
   return lerp(line[i], line[i + 1], station - i);
 }
 
-/** Z of the back of the neck at (X, Y), from its measured cross-section. Y is clamped to the neck's width. */
+/**
+ * Z of the back of the neck at (X, Y), from its measured cross-section. Y is clamped to the neck's
+ * width. Where the neck swells into its heel, the swelling is taken to narrow toward the edges of
+ * the neck: a heel is a ridge under the middle of the fretboard, not a block as wide as it.
+ */
 export function neckBackZ(spec: GuitarGeometrySpec, x: number, y: number): number {
   const profile = spec.neckBackProfile;
   const last = profile.length - 1;
-  const across = Math.min(Math.abs(y - spec.neckCenterY) / neckHalfWidth(spec, x), 1) * last;
+  const fromCentre = Math.min(Math.abs(y - spec.neckCenterY) / neckHalfWidth(spec, x), 1);
+  const across = fromCentre * last;
   const i = Math.min(Math.floor(across), last - 1);
   const depthShare = lerp(profile[i], profile[i + 1], across - i);
   const boardZ = lerp(spec.fretboardZNut, spec.fretboardZ12, towardFret12(spec, x));
-  return boardZ - (boardZ - neckBackCentreZ(spec, x)) * depthShare;
+  // The straight neck runs on the line through its back at the nut and at the 5th fret.
+  const fret5Distance = spec.scaleLength * FRET_5_SHARE;
+  const straightZ = lerp(spec.neckBackZNut, spec.neckBackZ, (spec.nutX - x) / fret5Distance);
+  const heel = Math.max(0, straightZ - neckBackCentreZ(spec, x));
+  const heelShare = Math.min(1, (1 - fromCentre) / (1 - HEEL_FULL_DEPTH_SHARE));
+  return boardZ - (boardZ - straightZ) * depthShare - heel * heelShare;
 }
