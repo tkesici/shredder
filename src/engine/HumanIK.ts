@@ -155,7 +155,7 @@ export function aimBoneAxis(bone: THREE.Object3D, localAxis: THREE.Vector3, worl
 }
 
 /** Fraction of the fully stretched limb length beyond which the reach is eased out instead of followed. */
-export const SOFT_REACH_START = 0.94;
+const SOFT_REACH_START = 0.94;
 /** A limb is never driven fully straight, which would make the bend direction flip from frame to frame. */
 const MAX_REACH = 0.998;
 

@@ -36,13 +36,19 @@ import {
  * barre across the strings it stops, lets unused fingers hover, rests the thumb on the back of the
  * neck, and moves between fingerings the way a hand does.
  *
- * A fingering is solved once per guitar: a search finds where the hand must be and how it must be
- * turned for all fingers to reach with comfortable joints, then each pad is settled on the real
- * skin of the fingertip. The result is a hand pose in guitar space, so every frame only has to
- * bring the arm to it and blend toward the next one.
+ * A fingering is solved once per guitar, in guitar space. A search over the hand's position and
+ * turn (and the elbow's swing) starts from a sweep of plausible grips and looks for the one from
+ * which every finger reaches with its joints in range, nothing of the hand's skin is inside the
+ * neck, sounding strings are left alone and the wrist suits the arm; among such grips it prefers
+ * relaxed ones. Fingers are stand-in spheres and rods while the search runs and the hand's real
+ * skin, posed without the renderer, where it matters: where a pad touches, what is inside the
+ * neck, how a barre lies. With the hand in place the pads, a barre, the idle fingers and the
+ * thumb are each settled on that skin. Every frame then only brings the arm to the stored pose
+ * and blends toward the next one.
  */
 
 const DEG = Math.PI / 180;
+const MILLIMETRE = 0.001;
 const FINGER_COUNT = 4;
 const THUMB = 4;
 const DIGIT_COUNT = 5;
@@ -147,6 +153,8 @@ const THUMB_OVER_EDGE_HANDICAP = 0.008;
 const THUMB_BESIDE_NECK_HANDICAP = 0.016;
 /** Where a thumb resting beside the neck has its tip: this share of the way from the back of the neck to the fretboard. */
 const THUMB_BESIDE_NECK_HEIGHT = 0.5;
+/** Distance either side of a point over which the slope of the neck's back is read there. */
+const SLOPE_PROBE = 0.002;
 /** The thumb stays this many fret spaces clear of the nut, where the neck turns into the headstock. */
 const THUMB_NEAREST_NUT = 0.6;
 /** Rounds of backing the thumb off the neck; more than a fingertip gets, as it is often not the tip that is inside. */
@@ -294,11 +302,11 @@ class HandPlacement {
 interface FingerTask {
   /** 0 idle (hovers), 1 presses with its tip, 2 lies across several strings. */
   kind: 0 | 1 | 2;
-  /** Where the pad meets the string (for a barre: under the fingertip's far end). */
+  /** Where the pad meets the string (for a barre: where the finger meets the first, bass-most string it covers). */
   readonly contact: THREE.Vector3;
   /** Barre only: where the finger meets the last string it covers. */
   readonly barreEnd: THREE.Vector3;
-  /** Goal of the fingertip sphere's centre; starts above `contact` and is corrected while the pad settles. */
+  /** Goal of the fingertip sphere's centre; starts above `contact` and is corrected toward where the real pad is. Unused by a barre. */
   readonly goal: THREE.Vector3;
   fret: number;
   course: number;
@@ -413,6 +421,14 @@ export function fingeringOn(spec: GuitarGeometrySpec, frets: FretShape): Fingeri
   return courseCount(spec) < SIX_STRING_COURSES ? bassFingeringFor(frets) : fingeringFor(frets);
 }
 
+/**
+ * Least time between two fingerings being worked out ahead of need, by any hand: a search takes a
+ * good part of a frame, and several players prepare at once when the stage is entered.
+ */
+const PREPARE_SPACING_MS = 30;
+/** When a fingering was last worked out by any hand (performance.now()). */
+let lastSolvedAt = -Infinity;
+
 /** Fingerings of every chord the player's keys can call up, on this instrument. */
 export function chordBankFingerings(spec: GuitarGeometrySpec): Fingering[] {
   return Object.values(CHORD_BANKS).flatMap((bank) => bank.map((chord) => fingeringOn(spec, chord.frets)));
@@ -430,7 +446,6 @@ export class FrettingHand {
 
   /** Fingerings announced by prepare and not worked out yet, the next one last. */
   private readonly announced: Fingering[] = [];
-  private solvedThisFrame = false;
 
   private target: HandPlacement | null = null;
   private readonly from = new HandPlacement();
@@ -554,10 +569,10 @@ export class FrettingHand {
     }
 
     const restKey = Math.round(restFret);
-    this.solvedThisFrame = false;
     const placement = this.placementFor(guitarMatrixWorld, spec, fingering, restKey, elbowPole);
-    // A frame that had nothing to work out works out one of the fingerings announced by prepare.
-    while (!this.solvedThisFrame && this.announced.length > 0) {
+    // Fingerings announced by prepare are worked out when nothing else has been for a moment, by
+    // this hand or any other.
+    while (this.announced.length > 0 && performance.now() - lastSolvedAt >= PREPARE_SPACING_MS) {
       this.placementFor(guitarMatrixWorld, spec, this.announced.pop()!, restKey, elbowPole);
     }
 
@@ -624,8 +639,8 @@ export class FrettingHand {
 
   /**
    * Announces fingerings that are likely to be asked for on the current guitar. They are worked
-   * out one per frame while nothing else is, so that the first chord of each kind does not cost a
-   * frame its time; anything still waiting from an earlier call is dropped.
+   * out one at a time over the following frames, so that the first chord of each kind does not
+   * cost its frame the search; anything still waiting from an earlier call is dropped.
    */
   public prepare(fingerings: readonly Fingering[]): void {
     this.announced.length = 0;
@@ -644,7 +659,7 @@ export class FrettingHand {
     let placement = held ? this.placements.get(held) : this.restPlacements.get(restFret);
     if (placement) return placement;
     placement = this.solve(guitarMatrixWorld, spec, held, restFret, elbowPole);
-    this.solvedThisFrame = true;
+    lastSolvedAt = performance.now();
     // A fingering this hand cannot manage here gives way to the simpler one it names, if any.
     if (held?.simpler && this.unmet > UNMET_LIMIT) placement = this.placementFor(guitarMatrixWorld, spec, held.simpler, restFret, elbowPole);
     if (held) this.placements.set(held, placement);
@@ -812,7 +827,7 @@ export class FrettingHand {
       const thumbX = Math.min(tasks[0].contact.x - behind * indexSpace, fretWireX(spec, THUMB_NEAREST_NUT));
       for (const across of THUMB_ACROSS_NECK) {
         const thumbY = spec.neckCenterY + across * neckHalfWidth(spec, thumbX);
-        const slope = (neckBackZ(spec, thumbX, thumbY + 0.002) - neckBackZ(spec, thumbX, thumbY - 0.002)) / 0.004;
+        const slope = (neckBackZ(spec, thumbX, thumbY + SLOPE_PROBE) - neckBackZ(spec, thumbX, thumbY - SLOPE_PROBE)) / (2 * SLOPE_PROBE);
         const press = this.thumbPresses[place].set(0, -slope, 1).normalize();
         this.thumbGoals[place++].set(thumbX, thumbY, neckBackZ(spec, thumbX, thumbY)).addScaledVector(press, -thumbRadius);
       }
@@ -1917,7 +1932,7 @@ export class FrettingHand {
           let overlap = 0;
           if (f > 0) overlap = Math.max(overlap, this.fingerOverlap(f, f - 1) - FINGER_SQUEEZE);
           if (f + 1 < FINGER_COUNT && this.tasks[f + 1].kind !== 0) overlap = Math.max(overlap, this.fingerOverlap(f, f + 1) - FINGER_SQUEEZE);
-          cost += (blocked / 0.001) * IDLE_BLOCKED_WEIGHT + (overlap / 0.001) * IDLE_OVERLAP_WEIGHT;
+          cost += (blocked / MILLIMETRE) * IDLE_BLOCKED_WEIGHT + (overlap / MILLIMETRE) * IDLE_OVERLAP_WEIGHT;
           if (cost < best) {
             best = cost;
             bestSpread = spread;
