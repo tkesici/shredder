@@ -4,7 +4,7 @@ import { AMP_PRESETS, type PresetKey } from '../audio/AmpPresets';
 import type { FilmLook } from '../engine/PostEffects';
 import type { StageAssets, VenueId } from './AssetLoader';
 import { DRUM_RISER, DRUM_RUG } from './DrumKitBuilder';
-import { getTrussClearance, STAGE_RIG } from './StageLighting';
+import { getTrussClearance, STAGE_MARKS, STAGE_RIG, type StageLightRig } from './StageLighting';
 import {
   getBrickWallTextures,
   getContactShadowTexture,
@@ -26,7 +26,9 @@ export interface ArenaPedalPad {
 
 export interface ArenaBuildResult {
   pedalPads: ArenaPedalPad[];
+  /** Colour of the venue's unlit haze: the backdrop of the scene and what distance fades into. */
   backgroundHex: number;
+  /** How quickly it does: little in the open air, most in a small packed room. */
   fogDensity: number;
   /** HDRI contribution that suits this venue's mood (dark rooms want less ambient fill). */
   environmentIntensity: number;
@@ -54,9 +56,6 @@ const FLOODLIGHT_PLACEMENTS: ReadonlyArray<readonly [number, number, number]> = 
 ];
 const WEDGE_XS: readonly number[] = [-5.2, -2.0, 2.0, 5.2];
 const WEDGE_Z = 4.82;
-/** Where the vocal mic stand and the bassist stand; the stage scene places both there. */
-export const MIC_STAND = { x: -1.35, z: 3.45 } as const;
-export const BASSIST_SPOT = { x: -4.6, z: -1.6 } as const;
 /** First row of the far (silhouette) crowd; the detailed crowd occupies everything closer. */
 const FAR_CROWD_START_Z = 9.7;
 
@@ -479,13 +478,14 @@ const LED_WALL_FRAGMENT_SHADER = /* glsl */ `
  *
  * Dressing is instanced from a handful of unit primitives, large surfaces use world-scaled UVs
  * so the scanned wood / concrete never stretches, and nothing here adds a real-time light --
- * all illumination comes from the persistent StageLightRig plus emissive fixtures.
+ * all illumination comes from the persistent `lightRig` plus emissive fixtures.
  */
 export function buildConcertArena(
   venueRoot: THREE.Group,
   stageY: number,
   assets: StageAssets,
-  venueId: VenueId
+  venueId: VenueId,
+  lightRig: StageLightRig
 ): ArenaBuildResult {
   const kit = new ArenaKit(venueRoot);
   const isClub = venueId === 'club';
@@ -521,6 +521,7 @@ export function buildConcertArena(
       metalness: 0.03,
     })
   );
+  lightRig.illuminateFloor(deckMat);
   const wallMat = kit.material(
     new THREE.MeshStandardMaterial({
       color: 0x101014,
@@ -1046,22 +1047,22 @@ export function buildConcertArena(
   const contactY = stageY + 0.004;
   for (const [ax, az, yaw] of AMP_PLACEMENTS) kit.decal(contactMat, ax, contactY, az, 1.25, 0.78, yaw, 0.72);
   for (const wx of WEDGE_XS) kit.decal(contactMat, wx, contactY, WEDGE_Z, 1.15, 0.82, 0, 0.7);
-  kit.decal(contactMat, 0, contactY, DRUM_RISER.z, DRUM_RISER.width + 0.8, DRUM_RISER.depth + 0.8, 0, 0.68);
-  kit.decal(contactMat, DRUM_RUG.x, stageY + DRUM_RISER.height + 0.009, DRUM_RISER.z + DRUM_RUG.z, 2.3, 1.7, 0, 0.5);
+  kit.decal(contactMat, 0, contactY, STAGE_MARKS.drumRiserZ, DRUM_RISER.width + 0.8, DRUM_RISER.depth + 0.8, 0, 0.68);
+  kit.decal(contactMat, DRUM_RUG.x, stageY + DRUM_RISER.height + 0.009, STAGE_MARKS.drumRiserZ + DRUM_RUG.z, 2.3, 1.7, 0, 0.5);
   kit.decal(contactMat, 0, contactY, BOARD_Z, 2.5, 0.85, 0, 0.62);
-  kit.decal(contactMat, MIC_STAND.x, contactY, MIC_STAND.z, 0.8, 0.8, 0, 0.5);
-  kit.decal(contactMat, BASSIST_SPOT.x, contactY, BASSIST_SPOT.z, 0.95, 0.75, 0, 0.42);
+  kit.decal(contactMat, STAGE_MARKS.micStand.x, contactY, STAGE_MARKS.micStand.z, 0.55, 0.55, 0, 0.3);
+  kit.decal(contactMat, STAGE_MARKS.bassist.x, contactY, STAGE_MARKS.bassist.z, 0.95, 0.75, 0, 0.42);
   for (const tx of [-rigW, rigW]) {
-    for (const tz of [STAGE_RIG.backZ, STAGE_RIG.frontZ]) kit.decal(contactMat, tx, contactY, tz, 1.0, 1.0, 0, 0.6);
+    for (const tz of [STAGE_RIG.backZ, STAGE_RIG.frontZ]) kit.decal(contactMat, tx, contactY, tz, 0.95, 0.95, 0, 0.5);
   }
-  for (const [fx, fz] of FLOODLIGHT_PLACEMENTS) kit.decal(contactMat, fx, contactY, fz, 1.15, 1.15, 0, 0.45);
+  for (const [fx, fz] of FLOODLIGHT_PLACEMENTS) kit.decal(contactMat, fx, contactY, fz, 0.9, 0.9, 0, 0.3);
 
   kit.flush();
 
   return {
     pedalPads,
-    backgroundHex: isFestival ? 0x070a14 : isClub ? 0x090605 : 0x07070a,
-    fogDensity: isFestival ? 0.0075 : isClub ? 0.02 : 0.014,
+    backgroundHex: isFestival ? 0x070a14 : isClub ? 0x1a100b : 0x11131e,
+    fogDensity: isFestival ? 0.0075 : isClub ? 0.03 : 0.024,
     environmentIntensity: isFestival ? 0.34 : isClub ? 0.3 : 0.28,
     film: VENUE_FILM[venueId],
     update(elapsed: number, beatPulse: number, hype: number): void {

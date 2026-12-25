@@ -788,12 +788,12 @@ export function getStageWearTexture(): THREE.DataTexture {
     const z = (random() - 0.5) * 10;
     const heading = random() * Math.PI;
     const length = 0.25 + random() * 1.1;
-    stroke(x, z, x + Math.cos(heading) * length, z + Math.sin(heading) * length * 0.6, 1, 0.1 + random() * 0.2);
+    stroke(x, z, x + Math.cos(heading) * length, z + Math.sin(heading) * length * 0.6, 1, 0.04 + random() * 0.1);
   }
   // Spike marks: crosses of matte gaffer tape at the players' positions
   for (const [x, z] of [[0, 1.85], [-1.35, 3.3], [-4.6, -1.6], [2.6, 2.4], [-2.6, 2.4]] as const) {
-    stroke(x - 0.16, z, x + 0.16, z, 2, 0.34);
-    stroke(x, z - 0.16, x, z + 0.16, 2, 0.34);
+    stroke(x - 0.16, z, x + 0.16, z, 2, 0.2);
+    stroke(x, z - 0.16, x, z + 0.16, 2, 0.2);
   }
 
   const data = new Uint8Array(W * H * 4);

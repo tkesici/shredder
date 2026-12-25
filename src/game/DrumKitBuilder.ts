@@ -8,8 +8,8 @@ import {
   getRiserFasciaTexture,
 } from './StageTextures';
 
-/** The drum riser: its size (metres) and where its centre stands on the deck, upstage of the lead. */
-export const DRUM_RISER = { width: 3.8, height: 0.36, depth: 2.3, z: -3.35 } as const;
+/** Size of the drum riser (metres). */
+export const DRUM_RISER = { width: 3.8, height: 0.36, depth: 2.3 } as const;
 /** Footprint of the rug the kit stands on, and its centre on the riser. */
 export const DRUM_RUG = { width: 2.7, depth: 2.0, x: -0.1, z: -0.1 } as const;
 

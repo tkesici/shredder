@@ -11,6 +11,14 @@ export const STAGE_RIG = {
   backZ: -4.4,
 } as const;
 
+/** Where the fixed things on the deck stand (metres, stage coordinates), for everything that has to agree on them. */
+export const STAGE_MARKS = {
+  micStand: { x: -1.35, z: 3.45 },
+  bassist: { x: -4.6, z: -1.6 },
+  /** Centre of the drum riser, upstage of the lead. */
+  drumRiserZ: -3.35,
+} as const;
+
 /** Height of the overhead truss above the stage deck for each venue. */
 export function getTrussClearance(venueId: VenueId): number {
   return venueId === 'club' ? 5.2 : 7.0;
@@ -29,10 +37,13 @@ interface VenueMood {
   washIntensity: number;
   /** Colours the moving heads, washes and audience blinders cycle through on every downbeat. */
   palette: readonly number[];
+  /** Output of the moving heads and washes. */
   beamGain: number;
+  /** How much haze hangs in the air for their shafts to show up in. */
+  hazeDensity: number;
   houseColor: number;
   houseIntensity: number;
-  /** Follow-spot position (front of house), kept inside the venue shell. */
+  /** Follow-spot position (front of house): inside the venue shell and behind the arena-wide camera, which must not look at the lamp's back. */
   followY: number;
   followZ: number;
 }
@@ -51,6 +62,7 @@ const VENUE_MOODS: Record<VenueId, VenueMood> = {
     washIntensity: 5.0,
     palette: [0xff2d78, 0x3d6bff, 0xffa31a, 0x8a4dff],
     beamGain: 1.0,
+    hazeDensity: 1.0,
     houseColor: 0x8fa6ff,
     houseIntensity: 9,
     followY: 8.4,
@@ -68,11 +80,12 @@ const VENUE_MOODS: Record<VenueId, VenueMood> = {
     rimIntensity: 1.35,
     washIntensity: 4.6,
     palette: [0xff2424, 0xff7a14, 0xd41f6a, 0xffb020],
-    beamGain: 0.8,
+    beamGain: 0.85,
+    hazeDensity: 1.15,
     houseColor: 0xff7a3c,
     houseIntensity: 7,
-    followY: 6.2,
-    followZ: 11.0,
+    followY: 6.4,
+    followZ: 12.8,
   },
   festival: {
     hemiSky: 0x2b3f6b,
@@ -86,7 +99,8 @@ const VENUE_MOODS: Record<VenueId, VenueMood> = {
     rimIntensity: 1.7,
     washIntensity: 5.4,
     palette: [0x19d3ff, 0xa24dff, 0x2cff9a, 0xffffff, 0xff3db8],
-    beamGain: 1.2,
+    beamGain: 1.15,
+    hazeDensity: 0.8,
     houseColor: 0x7fd0ff,
     houseIntensity: 11,
     followY: 9.0,
@@ -96,40 +110,74 @@ const VENUE_MOODS: Record<VenueId, VenueMood> = {
 
 const MOVER_COUNT = 6;
 const WASH_COUNT = 2;
-const BEAM_COUNT = MOVER_COUNT + WASH_COUNT;
+/** Shafts and fixtures are numbered moving heads first, then the washes, then the follow spot. */
+const FOLLOW_BEAM = MOVER_COUNT + WASH_COUNT;
+const BEAM_COUNT = FOLLOW_BEAM + 1;
 const BLINDER_COUNT = 4;
 const LENS_COUNT = BEAM_COUNT + BLINDER_COUNT;
 const DOWN = new THREE.Vector3(0, -1, 0);
-const UP = new THREE.Vector3(0, 1, 0);
 /** Drop tube from the truss bottom chord to each fixture's pivot. */
 const HANGER_LENGTH = 0.36;
 const TRUSS_HALF_HEIGHT = 0.15;
 const LENS_RADIUS = 0.105;
 
+/** Radius a shaft gains per metre of throw: the narrow moving heads and the wide washes. */
+const MOVER_SPREAD = 0.07;
+const WASH_SPREAD = 0.3;
 /** The bounding cone of a shaft is drawn this much wider than the shaft, so its soft rim never meets the geometry's edge. */
 const BEAM_BOUND_MARGIN = 1.04;
 /** Top radius of the unit bounding cone as a fraction of its base; wide enough for the lens end of any fixture. */
 const BEAM_BOUND_TOP_FRACTION = 0.3;
 /**
- * Brightness of a shaft per metre of lit haze at the lens, for the narrow moving heads and the wide
- * washes. A wash spreads its light over some fifteen times the area, so its haze only reads as a veil.
+ * Brightness of a shaft per metre of lit haze right at the lens. From there it thins with the
+ * square of the shaft's radius, so a wash, which opens four times as fast, only glows near its fixture.
  */
-const BEAM_MOVER_GAIN = 2.2;
-const BEAM_WASH_GAIN = 0.5;
-/** How many times brighter than its surroundings the centre of a moving head's pool on the deck is, per unit beam level. */
-const POOL_GAIN = 7;
-/** Longest stretch of lit haze (metres) one view ray may collect: looking straight down a shaft dazzles, but must not white out. */
-const BEAM_MAX_COLUMN_M = 3;
+const BEAM_MOVER_GAIN = 7;
+const BEAM_WASH_GAIN = 3;
+/** Longest stretch of lit haze (metres) one view ray may collect: looking along a shaft must veil the picture, not white it out. */
+const BEAM_MAX_COLUMN_M = 1.5;
 /** Haze this close to the eye (metres) is left out, or standing inside a shaft would fog the whole picture. */
 const BEAM_EYE_CLEARANCE_M = 1.2;
 /**
  * Haze scatters light forward far more than back. Brightness of a shaft seen from the side is 1;
  * looking toward its lamp adds this much, looking along it with the lamp behind removes as much.
  */
-const BEAM_FORWARD_SCATTER = 0.72;
+const BEAM_FORWARD_SCATTER = 0.8;
+/**
+ * Haze hangs under the roof and thins out toward the deck: this share of it is left at floor
+ * level, and all of it from HAZE_LAYER_TOP_M up. It keeps the shafts overhead and off the performers.
+ */
+const HAZE_AT_FLOOR = 0.25;
+const HAZE_LAYER_BOTTOM_M = 0.8;
+const HAZE_LAYER_TOP_M = 4;
+
+/** Share of the moving heads' averaged light that the room's haze glows with, far from any shaft. */
+const HAZE_GLOW_GAIN = 0.04;
+
+/**
+ * The pool a moving head throws on the deck: fully lit within FLOOR_POOL_CORE of the shaft's
+ * radius, dark beyond FLOOR_POOL_EDGE of it.
+ */
+const FLOOR_POOL_CORE = 0.55;
+const FLOOR_POOL_EDGE = 1.6;
+/** Light a moving head puts into the centre of its pool per unit of output, on the scale of the rig's real lights. */
+const FLOOR_POOL_GAIN = 11;
+/** Darkening of the deck right under the lead's feet (0..1) and the radius it fades out over (metres). */
+const LEAD_CONTACT_STRENGTH = 0.4;
+const LEAD_CONTACT_RADIUS_M = 0.5;
+/** Height of that patch above the deck: clear of depth fighting, below the fixed patches' edge of sight. */
+const LEAD_CONTACT_LIFT_M = 0.004;
 
 /** Half-angle of the follow spot's cone (radians). */
 const FOLLOW_SPOT_ANGLE = 0.13;
+const FOLLOW_SPREAD = Math.tan(FOLLOW_SPOT_ANGLE);
+/**
+ * Brightness of the follow spot's shaft at its lens. Its cone holds the lead and, seen from the
+ * stage, the camera: it has to stay a glow hanging in the house, not a veil over the audience.
+ */
+const BEAM_FOLLOW_GAIN = 1.2;
+/** Brightness of the follow spot's lens, on the scale of the moving heads' lenses. */
+const FOLLOW_LENS_LEVEL = 2.2;
 /** Share of the follow spot's cone its shadow map covers; the rim of the cone is too dim to show a shadow. */
 const HERO_SHADOW_FOCUS = 0.85;
 /** How far in front of and behind the lead the follow spot's shadow reaches along its beam (metres). */
@@ -218,6 +266,7 @@ const BEAM_FRAGMENT_SHADER = /* glsl */ `
   uniform vec2 uHazeTexel;
   uniform sampler2D uNoise;
   uniform float uTime;
+  uniform float uDeckY;
   varying vec3 vWorld;
   varying vec3 vApex;
   varying vec3 vAxis;
@@ -256,22 +305,49 @@ const BEAM_FRAGMENT_SHADER = /* glsl */ `
     float along = clamp((axisClosest + (nearest - rayClosest) * cosAngle) / vShape.x, 0.0, 1.0);
     float radius = mix(LENS_RADIUS, vShape.y, along);
     float halfChord = sqrt(max(radius * radius - gapSq, 0.0) / sinSq);
-    float column = min(to, rayClosest + halfChord) - max(from, rayClosest - halfChord);
-    if (column <= 0.0) discard;
+    float litFrom = max(from, rayClosest - halfChord);
+    float litTo = min(to, rayClosest + halfChord);
+    if (litTo <= litFrom) discard;
+
+    // The same light spread over a wider cone is thinner, so a shaft is brightest where it leaves
+    // the lens. For a ray that runs along the shaft the middle of its lit stretch stands for the rest.
+    float middle = 0.5 * (litFrom + litTo);
+    float alongMiddle = clamp((axisClosest + (middle - rayClosest) * cosAngle) / vShape.x, 0.0, 1.0);
+    float thinning = LENS_RADIUS / mix(LENS_RADIUS, vShape.y, alongMiddle);
 
     // Slowly drifting haze, anchored in the room so that a moving shaft sweeps through it
-    vec3 anchor = cameraPosition + ray * nearest;
+    vec3 anchor = cameraPosition + ray * middle;
     vec2 drift = uTime * vec2(0.021, 0.013);
     float haze = texture2D(uNoise, anchor.xz * 0.16 + anchor.y * vec2(0.09, 0.05) + drift).r;
     haze += texture2D(uNoise, anchor.xz * 0.41 - anchor.y * vec2(0.13, 0.21) - drift * 1.7).r * 0.5;
+    float layer = mix(${HAZE_AT_FLOOR.toFixed(2)}, 1.0, smoothstep(${HAZE_LAYER_BOTTOM_M.toFixed(1)}, ${HAZE_LAYER_TOP_M.toFixed(1)}, anchor.y - uDeckY));
 
-    // The same light spread over a wider cone is thinner: a shaft is brightest where it leaves the lens
-    float dilution = pow(LENS_RADIUS / radius, 1.35);
-    float rim = 1.0 - smoothstep(0.6, 1.0, sqrt(gapSq) / radius);
+    float rim = 1.0 - smoothstep(0.55, 1.0, sqrt(gapSq) / radius);
     // cosAngle is +1 when the view ray runs with the light, i.e. the lamp is behind the viewer
     float phase = 1.0 - ${BEAM_FORWARD_SCATTER.toFixed(2)} * cosAngle;
-    float lit = min(column, ${BEAM_MAX_COLUMN_M.toFixed(1)}) * dilution * phase * (0.35 + 0.65 * rim) * (0.4 + haze * 0.6);
-    gl_FragColor = vec4(vColor * lit, 1.0);
+    float lit = min(litTo - litFrom, ${BEAM_MAX_COLUMN_M.toFixed(1)}) * thinning * thinning * phase * (0.3 + 0.7 * rim);
+    gl_FragColor = vec4(vColor * lit * layer * (0.3 + haze * 0.7), 1.0);
+  }
+`;
+
+// A floor material lit by the moving heads evaluates them after the scene's real lights, as spot
+// lights without shadows: the pool takes the surface's own colour, gloss and relief.
+const FLOOR_SPOT_PARS_GLSL = /* glsl */ `
+  uniform vec3 uFloorSpotPosition[${MOVER_COUNT}];
+  uniform vec3 uFloorSpotAxis[${MOVER_COUNT}];
+  uniform vec3 uFloorSpotColor[${MOVER_COUNT}];
+  varying vec3 vFloorWorld;
+`;
+const FLOOR_SPOT_LIGHTS_GLSL = /* glsl */ `
+  for (int i = 0; i < ${MOVER_COUNT}; i++) {
+    vec3 toLamp = normalize(uFloorSpotPosition[i] - vFloorWorld);
+    float pool = smoothstep(${Math.cos(Math.atan(MOVER_SPREAD * FLOOR_POOL_EDGE)).toFixed(6)}, ${Math.cos(Math.atan(MOVER_SPREAD * FLOOR_POOL_CORE)).toFixed(6)}, dot(-toLamp, uFloorSpotAxis[i]));
+    if (pool > 0.0) {
+      directLight.color = uFloorSpotColor[i] * pool;
+      directLight.direction = normalize((viewMatrix * vec4(toLamp, 0.0)).xyz);
+      directLight.visible = true;
+      RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+    }
   }
 `;
 
@@ -281,14 +357,17 @@ const BEAM_FRAGMENT_SHADER = /* glsl */ `
  * Real-time cost is fixed: 8 lights (hemisphere, 3 directional, 3 spot, 1 point) and two shadow
  * maps. The follow spot throws a tight, sharp shadow map around the lead guitarist; the key light
  * covers the whole deck at a coarser grain and a lower refresh rate for the band and the backline.
- * Everything else that sells the show -- moving-head shafts, floor pools, lenses, lens glow and
- * audience blinders -- is unlit additive instancing. Light counts never change between venues or
- * quality tiers, so neither ever recompiles a shader.
+ * The moving heads are no lights of the scene: their shafts, lenses, lens glow and the audience
+ * blinders are unlit additive instancing, and only the deck's own material is lit by them (see
+ * {@link illuminateFloor}). Light counts never change between venues or quality tiers, so neither
+ * ever recompiles a shader.
  */
 export class StageLightRig {
   public readonly root = new THREE.Group();
   /** The light shafts. They are not part of `root`: the renderer draws them in its light-shaft pass. */
   public readonly haze = new THREE.Group();
+  /** What the show's light adds to the colour of the room's haze this frame, for whoever draws distance fog. */
+  public readonly hazeGlow = new THREE.Color(0x000000);
 
   private readonly stageY: number;
   private readonly hemi = new THREE.HemisphereLight(0xffffff, 0x000000, 0.5);
@@ -301,7 +380,13 @@ export class StageLightRig {
 
   private readonly beams: THREE.InstancedMesh;
   private readonly beamUniforms: { uTime: THREE.IUniform<number> };
-  private readonly pools: THREE.InstancedMesh;
+  /** The moving heads as a floor material sees them: lamp position, aim and colour times output of each. */
+  private readonly floorSpots = {
+    uFloorSpotPosition: { value: [] as THREE.Vector3[] },
+    uFloorSpotAxis: { value: [] as THREE.Vector3[] },
+    uFloorSpotColor: { value: [] as THREE.Color[] },
+  };
+  private readonly leadContact: THREE.InstancedMesh;
   private readonly heads: THREE.InstancedMesh;
   private readonly hangers: THREE.InstancedMesh;
   private readonly lenses: THREE.InstancedMesh;
@@ -325,13 +410,11 @@ export class StageLightRig {
   private readonly tmpEye = new THREE.Vector3();
   private readonly tmpToEye = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
-  private readonly tmpQuat2 = new THREE.Quaternion();
   private readonly tmpEyeQuat = new THREE.Quaternion();
   private readonly tmpScale = new THREE.Vector3();
   private readonly tmpMat = new THREE.Matrix4();
   private readonly tmpColor = new THREE.Color();
   private readonly tmpSideColor = new THREE.Color();
-  private readonly flatQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 
   constructor(stageY: number, hazeUniforms: HazeUniforms) {
     this.stageY = stageY;
@@ -377,6 +460,12 @@ export class StageLightRig {
       this.beamOrigins.push(new THREE.Vector3());
       this.beamColors.push(new THREE.Color(0x000000));
     }
+    // A moving head's lamp never leaves its pivot, so the floor material reads the pivots themselves
+    this.floorSpots.uFloorSpotPosition.value = this.beamOrigins.slice(0, MOVER_COUNT);
+    for (let i = 0; i < MOVER_COUNT; i++) {
+      this.floorSpots.uFloorSpotAxis.value.push(new THREE.Vector3(0, -1, 0));
+      this.floorSpots.uFloorSpotColor.value.push(new THREE.Color(0x000000));
+    }
     for (let i = 0; i < BLINDER_COUNT; i++) this.blinderOrigins.push(new THREE.Vector3());
 
     // Unit bounding cone of a shaft: lens end at the origin, opening down -Y to radius 1 at y = -1.
@@ -389,6 +478,7 @@ export class StageLightRig {
         uHazeTexel: hazeUniforms.uHazeTexel,
         uNoise: { value: getHazeNoiseTexture() },
         uTime: this.beamUniforms.uTime,
+        uDeckY: { value: stageY },
       },
       vertexShader: BEAM_VERTEX_SHADER,
       fragmentShader: BEAM_FRAGMENT_SHADER,
@@ -400,23 +490,25 @@ export class StageLightRig {
     });
     this.beams = this.makeInstanced(beamGeo, beamMat, BEAM_COUNT, this.haze);
 
-    // A pool multiplies the light the deck already reflects (deck x (1 + pool)) instead of painting
-    // colour over it, so planks, wear and shadows stay visible inside the pool.
     const glowTexture = getSoftGlowTexture();
-    const poolMat = new THREE.MeshBasicMaterial({
+
+    // The lead moves, so the patch of deck their body keeps the room's light off moves with them:
+    // deck colour x (1 - patch), like the fixed patches the venue lays under its props.
+    const contactMat = new THREE.MeshBasicMaterial({
       map: glowTexture,
       blending: THREE.CustomBlending,
-      blendSrc: THREE.DstColorFactor,
-      blendDst: THREE.OneFactor,
+      blendSrc: THREE.ZeroFactor,
+      blendDst: THREE.OneMinusSrcColorFactor,
       transparent: true,
       depthWrite: false,
       fog: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
-    this.pools = this.makeInstanced(new THREE.PlaneGeometry(2, 2), poolMat, MOVER_COUNT, this.root);
-    this.pools.renderOrder = 2;
+    this.leadContact = this.makeInstanced(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), contactMat, 1, this.root);
+    this.leadContact.setColorAt(0, this.tmpColor.setScalar(LEAD_CONTACT_STRENGTH));
+    this.leadContact.renderOrder = 1;
 
     const headMat = new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.55, metalness: 0.4 });
     this.heads = this.makeInstanced(new THREE.CylinderGeometry(0.15, 0.12, 0.36, 12), headMat, LENS_COUNT, this.root);
@@ -507,6 +599,7 @@ export class StageLightRig {
     this.house.color.setHex(mood.houseColor);
     this.house.position.set(0, this.stageY + 3.4, 6.6);
 
+    this.beamOrigins[FOLLOW_BEAM].copy(this.followSpot.position);
     for (let i = 0; i < MOVER_COUNT; i++) {
       this.beamOrigins[i].set(-6.25 + i * 2.5, hangY, STAGE_RIG.backZ + 0.05);
     }
@@ -549,6 +642,26 @@ export class StageLightRig {
       shadow.map = null;
       shadow.needsUpdate = true;
     }
+  }
+
+  /**
+   * Lets a floor material be lit by the moving heads. The rig's eight real lights are all that
+   * performers and props get: six more would be paid for by every lit pixel on stage. The deck is
+   * where a moving head visibly lands, so its material alone evaluates them, as spot lights without
+   * shadows, and their pools show the planks' colour, wear and gloss where an overlay could only
+   * tint them.
+   */
+  public illuminateFloor(material: THREE.MeshStandardMaterial): void {
+    material.customProgramCacheKey = () => 'floor-spots';
+    material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this.floorSpots);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vFloorWorld;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvFloorWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\n${FLOOR_SPOT_PARS_GLSL}`)
+        .replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>\n${FLOOR_SPOT_LIGHTS_GLSL}`);
+    };
   }
 
   private writeHanger(index: number, pivot: THREE.Vector3): void {
@@ -622,17 +735,37 @@ export class StageLightRig {
 
     const colorLerp = Math.min(1, dt * 7);
     const beamLevel = (0.5 + hype * 0.25 + beatPulse * 0.55) * mood.beamGain;
-    const deckY = this.stageY + 0.012;
+    const shaftLevel = beamLevel * mood.hazeDensity;
+    const deckY = this.stageY;
     this.beamUniforms.uTime.value = elapsed;
 
-    for (let i = 0; i < BEAM_COUNT; i++) {
+    this.tmpScale.set(LEAD_CONTACT_RADIUS_M, 1, LEAD_CONTACT_RADIUS_M);
+    this.tmpMat.compose(this.tmpPos.set(playerX, deckY + LEAD_CONTACT_LIFT_M, playerZ), this.tmpQuat.identity(), this.tmpScale);
+    this.leadContact.setMatrixAt(0, this.tmpMat);
+    this.leadContact.instanceMatrix.needsUpdate = true;
+
+    // The follow spot's shaft runs on past the lead to the deck; from the stage it is the lamp at the back of the house
+    const followOrigin = this.beamOrigins[FOLLOW_BEAM];
+    this.tmpDir.copy(followTarget).sub(followOrigin).multiplyScalar(1 / followDistance);
+    this.tmpQuat.setFromUnitVectors(DOWN, this.tmpDir);
+    const followLength = (deckY - followOrigin.y) / this.tmpDir.y;
+    const followRadius = followLength * FOLLOW_SPREAD * BEAM_BOUND_MARGIN;
+    this.tmpScale.set(followRadius, followLength, followRadius);
+    this.tmpMat.compose(followOrigin, this.tmpQuat, this.tmpScale);
+    this.beams.setMatrixAt(FOLLOW_BEAM, this.tmpMat);
+    this.beams.setColorAt(FOLLOW_BEAM, this.tmpColor.copy(this.followSpot.color).multiplyScalar(mood.hazeDensity * BEAM_FOLLOW_GAIN));
+    this.writeFixture(FOLLOW_BEAM, followOrigin, this.tmpQuat, this.tmpDir);
+    this.lenses.setColorAt(FOLLOW_BEAM, this.tmpColor.copy(this.followSpot.color).multiplyScalar(FOLLOW_LENS_LEVEL));
+    this.writeGlow(FOLLOW_BEAM, followOrigin, this.tmpDir, this.followSpot.color, FOLLOW_LENS_LEVEL);
+
+    this.hazeGlow.setRGB(0, 0, 0);
+    for (let i = 0; i < FOLLOW_BEAM; i++) {
       const origin = this.beamOrigins[i];
       const isMover = i < MOVER_COUNT;
       const color = this.beamColors[i];
       color.lerp(this.tmpColor.setHex(palette[(this.paletteStep + (i >> 1)) % palette.length]), colorLerp);
+      if (isMover) this.hazeGlow.add(color);
 
-      let spread: number;
-      let hitsDeck = true;
       if (isMover) {
         const phase = i * 1.3;
         this.tmpTarget.set(
@@ -644,9 +777,7 @@ export class StageLightRig {
         if ((i & 1) === 1 && this.fanToCrowd > 0.001) {
           this.tmpPos.set(origin.x * 1.5 + Math.sin(elapsed * 0.8 + phase) * 3.0, 2.2, 11.5);
           this.tmpTarget.lerp(this.tmpPos, this.fanToCrowd);
-          hitsDeck = this.fanToCrowd < 0.05;
         }
-        spread = 0.07;
       } else {
         const side = i === MOVER_COUNT ? -1 : 1;
         this.tmpTarget.set(
@@ -658,7 +789,6 @@ export class StageLightRig {
         wash.target.position.copy(this.tmpTarget);
         wash.color.copy(color);
         wash.intensity = mood.washIntensity * (0.7 + beatPulse * 0.5);
-        spread = 0.3;
       }
 
       this.tmpDir.copy(this.tmpTarget).sub(origin);
@@ -666,12 +796,11 @@ export class StageLightRig {
       this.tmpDir.multiplyScalar(1 / length);
       this.tmpQuat.setFromUnitVectors(DOWN, this.tmpDir);
 
-      const endRadius = length * spread;
-      const boundRadius = endRadius * BEAM_BOUND_MARGIN;
+      const boundRadius = length * (isMover ? MOVER_SPREAD : WASH_SPREAD) * BEAM_BOUND_MARGIN;
       this.tmpScale.set(boundRadius, length, boundRadius);
       this.tmpMat.compose(origin, this.tmpQuat, this.tmpScale);
       this.beams.setMatrixAt(i, this.tmpMat);
-      this.beams.setColorAt(i, this.tmpColor.copy(color).multiplyScalar(beamLevel * (isMover ? BEAM_MOVER_GAIN : BEAM_WASH_GAIN)));
+      this.beams.setColorAt(i, this.tmpColor.copy(color).multiplyScalar(shaftLevel * (isMover ? BEAM_MOVER_GAIN : BEAM_WASH_GAIN)));
 
       this.writeFixture(i, origin, this.tmpQuat, this.tmpDir);
       const lensLevel = 1.6 + beatPulse * 2.4;
@@ -679,17 +808,12 @@ export class StageLightRig {
       this.writeGlow(i, origin, this.tmpDir, color, lensLevel);
 
       if (isMover) {
-        // Floor pool where the shaft lands: the cone cut by the deck is an ellipse stretched along
-        // the shaft's heading. Collapsed while the head points at the crowd.
-        const poolRadius = hitsDeck ? endRadius * 1.9 : 0;
-        const stretch = 1 / Math.max(0.35, -this.tmpDir.y);
-        this.tmpQuat2.setFromAxisAngle(UP, Math.atan2(this.tmpDir.x, this.tmpDir.z)).multiply(this.flatQuat);
-        this.tmpScale.set(poolRadius, poolRadius * stretch, 1);
-        this.tmpMat.compose(this.tmpTarget, this.tmpQuat2, this.tmpScale);
-        this.pools.setMatrixAt(i, this.tmpMat);
-        this.pools.setColorAt(i, this.tmpColor.copy(color).multiplyScalar(beamLevel * POOL_GAIN));
+        this.floorSpots.uFloorSpotAxis.value[i].copy(this.tmpDir);
+        this.floorSpots.uFloorSpotColor.value[i].copy(color).multiplyScalar(beamLevel * FLOOR_POOL_GAIN);
       }
     }
+
+    this.hazeGlow.multiplyScalar((shaftLevel * HAZE_GLOW_GAIN) / MOVER_COUNT);
 
     // The back-truss heads are what rakes the performers from behind, so each rim light follows
     // the colour of the heads on its side of the stage
@@ -713,8 +837,6 @@ export class StageLightRig {
 
     this.beams.instanceMatrix.needsUpdate = true;
     this.beams.instanceColor!.needsUpdate = true;
-    this.pools.instanceMatrix.needsUpdate = true;
-    this.pools.instanceColor!.needsUpdate = true;
     this.heads.instanceMatrix.needsUpdate = true;
     this.lenses.instanceMatrix.needsUpdate = true;
     this.lenses.instanceColor!.needsUpdate = true;

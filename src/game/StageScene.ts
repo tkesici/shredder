@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { PresetKey } from '../audio/AmpPresets';
-import { ConcertRenderer, type QualityTier } from '../engine/ConcertRenderer';
+import { ConcertRenderer } from '../engine/ConcertRenderer';
 import { alignBoneBasisYZ, solveTwoBoneArmIK } from '../engine/HumanIK';
-import { BASSIST_SPOT, buildConcertArena, MIC_STAND, type ArenaBuildResult } from './ArenaBuilder';
+import { buildConcertArena, type ArenaBuildResult } from './ArenaBuilder';
 import {
   GUITAR_CATALOG,
   type GuitarGeometrySpec,
@@ -15,13 +15,13 @@ import {
   type VenueId,
 } from './AssetLoader';
 import type { CharacterAppearance } from './CharacterCustomizer';
-import { buildDetailedDrumKit, DRUM_RISER, type DrumKitTargets } from './DrumKitBuilder';
+import { buildDetailedDrumKit, type DrumKitTargets } from './DrumKitBuilder';
 import { StandingGuitarHold, type GuitarHoldState } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
 import { createGuitarPickMesh, PovViewmodel } from './PovViewmodel';
 import { RealisticCrowd } from './RealisticCrowd';
-import { StageLightRig } from './StageLighting';
+import { STAGE_MARKS, StageLightRig } from './StageLighting';
 
 export type CameraMode = 0 | 1 | 2 | 3;
 export type PreviewMode = 'off' | 'look' | 'guitar';
@@ -165,7 +165,7 @@ export class StageScene {
 
   private readonly lightRig: StageLightRig;
   /** Quality tier the light rig was last set up for; the renderer may change tier at any frame. */
-  private lightTier: QualityTier | null = null;
+  private lightTier: ConcertRenderer['qualityTier'] | null = null;
   private arena: ArenaBuildResult;
   private pedalPads: PedalPad[] = [];
   private activePadPreset: PresetKey | null = null;
@@ -247,7 +247,7 @@ export class StageScene {
     this.lightRig = new StageLightRig(STAGE_Y, engine.hazeUniforms);
     this.setupLights();
     this.scene.add(this.venueRoot);
-    const arena = buildConcertArena(this.venueRoot, STAGE_Y, assets, assets.initialVenueId);
+    const arena = buildConcertArena(this.venueRoot, STAGE_Y, assets, assets.initialVenueId, this.lightRig);
     this.arena = arena;
     this.pedalPads = arena.pedalPads;
     this.scene.background = new THREE.Color(arena.backgroundHex);
@@ -356,7 +356,7 @@ export class StageScene {
   }
 
   private buildDrumKitRiser(): void {
-    this.bandRiserGroup.position.set(0, STAGE_Y, DRUM_RISER.z);
+    this.bandRiserGroup.position.set(0, STAGE_Y, STAGE_MARKS.drumRiserZ);
     this.drumTargets = buildDetailedDrumKit(this.bandRiserGroup);
     this.scene.add(this.bandRiserGroup);
   }
@@ -367,7 +367,7 @@ export class StageScene {
     const meshGrilleMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.85, roughness: 0.45 });
     const group = new THREE.Group();
     // Offset slightly stage-right so front & launch cameras have an unobstructed hero view of the lead guitarist
-    group.position.set(MIC_STAND.x, STAGE_Y, MIC_STAND.z);
+    group.position.set(STAGE_MARKS.micStand.x, STAGE_Y, STAGE_MARKS.micStand.z);
     group.rotation.y = 0.22;
 
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.08, 12), darkRubber);
@@ -456,7 +456,7 @@ export class StageScene {
     this.bandRiserGroup.add(drummer);
 
     const bassist = SkeletonUtils.clone(secondary.bassistTemplate) as THREE.Group;
-    bassist.position.set(BASSIST_SPOT.x, STAGE_Y, BASSIST_SPOT.z);
+    bassist.position.set(STAGE_MARKS.bassist.x, STAGE_Y, STAGE_MARKS.bassist.z);
     bassist.rotation.y = 0.26;
     this.bassistMixer = new THREE.AnimationMixer(bassist);
     this.bassistMixer.clipAction(secondary.bassistClip).play();
@@ -587,7 +587,7 @@ export class StageScene {
     let venue = this.venueCache.get(venueId);
     if (!venue) {
       const root = new THREE.Group();
-      venue = { root, arena: buildConcertArena(root, STAGE_Y, this.assets, venueId) };
+      venue = { root, arena: buildConcertArena(root, STAGE_Y, this.assets, venueId, this.lightRig) };
       this.venueCache.set(venueId, venue);
     }
     return venue;
@@ -1005,6 +1005,10 @@ export class StageScene {
       this.lightRig.setQuality(tier);
     }
     this.lightRig.update(dt, this.elapsed, this.beatPulse, this.hype, this.playerX, this.playerZ, this.camera);
+    // The haze glows with the show's light, so distance fades into a lit room instead of into black
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.setHex(this.arena.backgroundHex).add(this.lightRig.hazeGlow);
+    (this.scene.background as THREE.Color).copy(fog.color);
     this.arena.update(this.elapsed, this.beatPulse, this.hype);
 
     this.crowd.update(dt, this.elapsed, this.playerX, this.playerZ, this.hype, this.beatPulse);
