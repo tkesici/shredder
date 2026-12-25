@@ -9,6 +9,8 @@ const BLOOM_KNEE = 0.6;
 const BLOOM_MAX_INPUT = 24;
 /** World-space reach of ambient occlusion (metres): the scale of a guitar body or an amp sitting on the deck. */
 const AO_RADIUS_M = 0.42;
+/** The occlusion buffers have 1/AO_DOWNSCALE of the frame's width and height. */
+const AO_DOWNSCALE = 2;
 /** Occlusion is not computed for a disk wider than this many AO texels: it would only thrash the texture cache. */
 const AO_MAX_RADIUS_TEXELS = 28;
 /** Beyond this view distance occlusion fades out: the far arena is haze and silhouettes. */
@@ -124,22 +126,31 @@ const BLOOM_UP_FRAGMENT_SHADER = /* glsl */ `
 // point's depth to GB, which the blur uses to stay on one surface.
 const AO_FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D tDepth;
-  uniform vec2 uTexel;
   // (1 / P[0][0], 1 / P[1][1], P[2][2], P[3][2]) of the camera projection
   uniform vec4 uProjection;
   uniform float uFar;
-  varying vec2 vUv;
 
   const float RADIUS = ${AO_RADIUS_M.toFixed(3)};
   const float TAU = 6.28318530718;
+  // Texels of the depth buffer per pixel of this pass, along each axis
+  const int DOWNSCALE = ${AO_DOWNSCALE};
 
-  vec3 viewPosition(vec2 uv) {
-    float z = -uProjection.w / (texture2D(tDepth, uv).r * 2.0 - 1.0 + uProjection.z);
-    return vec3((uv * 2.0 - 1.0) * uProjection.xy * -z, z);
+  // View-space position of the surface in one texel of the depth buffer. The texel is addressed by
+  // its index and the position rebuilt from its own centre. The centre of a pixel of this pass lies
+  // exactly on the corner between depth texels, where a filtered lookup lets rounding choose the
+  // neighbour; rows that drew from different sides then seem to lie on a step in the floor, which
+  // shows as a dark line across it.
+  vec3 viewPosition(ivec2 texel, ivec2 size) {
+    texel = clamp(texel, ivec2(0), size - 1);
+    float z = -uProjection.w / (texelFetch(tDepth, texel, 0).r * 2.0 - 1.0 + uProjection.z);
+    vec2 ndc = (vec2(texel) + 0.5) / vec2(size) * 2.0 - 1.0;
+    return vec3(ndc * uProjection.xy * -z, z);
   }
 
   void main() {
-    vec3 p = viewPosition(vUv);
+    ivec2 size = textureSize(tDepth, 0);
+    ivec2 centre = ivec2(gl_FragCoord.xy) * DOWNSCALE;
+    vec3 p = viewPosition(centre, size);
     float depth01 = clamp(-p.z / uFar, 0.0, 1.0);
     vec2 packedDepth = fract(vec2(1.0, 255.0) * depth01);
     packedDepth.x -= packedDepth.y / 255.0;
@@ -149,16 +160,16 @@ const AO_FRAGMENT_SHADER = /* glsl */ `
     }
 
     // Across a silhouette the nearer of the two one-sided differences stays on this surface
-    vec3 right = viewPosition(vUv + vec2(uTexel.x, 0.0)) - p;
-    vec3 left = p - viewPosition(vUv - vec2(uTexel.x, 0.0));
-    vec3 up = viewPosition(vUv + vec2(0.0, uTexel.y)) - p;
-    vec3 down = p - viewPosition(vUv - vec2(0.0, uTexel.y));
+    vec3 right = viewPosition(centre + ivec2(DOWNSCALE, 0), size) - p;
+    vec3 left = p - viewPosition(centre - ivec2(DOWNSCALE, 0), size);
+    vec3 up = viewPosition(centre + ivec2(0, DOWNSCALE), size) - p;
+    vec3 down = p - viewPosition(centre - ivec2(0, DOWNSCALE), size);
     vec3 dx = abs(right.z) < abs(left.z) ? right : left;
     vec3 dy = abs(up.z) < abs(down.z) ? up : down;
     vec3 normal = normalize(cross(dx, dy));
 
-    // World radius projected to AO texels at this depth
-    float diskTexels = min(${AO_MAX_RADIUS_TEXELS.toFixed(1)}, RADIUS / (uProjection.y * -p.z * 2.0 * uTexel.y));
+    // World radius projected to depth texels at this depth
+    float diskTexels = min(${(AO_MAX_RADIUS_TEXELS * AO_DOWNSCALE).toFixed(1)}, RADIUS * float(size.y) / (uProjection.y * -p.z * 2.0));
     // Sixteen spiral rotations interleaved over 4x4 texels; the blur's 4x4 footprint averages one full period
     vec2 cell = mod(floor(gl_FragCoord.xy), 4.0);
     float spin = fract((cell.x * 4.0 + cell.y) * 0.4375) * TAU;
@@ -167,7 +178,8 @@ const AO_FRAGMENT_SHADER = /* glsl */ `
     for (int i = 0; i < ${AO_SAMPLES}; i++) {
       float t = (float(i) + 0.5) / ${AO_SAMPLES.toFixed(1)};
       float angle = t * 3.0 * TAU + spin;
-      vec3 v = viewPosition(vUv + vec2(cos(angle), sin(angle)) * t * diskTexels * uTexel) - p;
+      ivec2 tap = centre + ivec2(floor(vec2(cos(angle), sin(angle)) * t * diskTexels + 0.5));
+      vec3 v = viewPosition(tap, size) - p;
       float vv = dot(v, v);
       float f = max(RADIUS * RADIUS - vv, 0.0);
       // The bias grows with distance, where depth precision and the rebuilt normal get coarser
@@ -409,7 +421,6 @@ export class PostEffects {
     });
     this.occlusionMaterial = createPassMaterial(AO_FRAGMENT_SHADER, {
       tDepth: { value: null },
-      uTexel: { value: new THREE.Vector2() },
       uProjection: { value: new THREE.Vector4() },
       uFar: { value: 100 },
     });
@@ -486,10 +497,10 @@ export class PostEffects {
       this.bloomDown[level].setSize(w, h);
       if (level < BLOOM_LEVELS - 1) this.bloomUp[level].setSize(w, h);
     }
-    const halfW = Math.max(1, Math.ceil(width / 2));
-    const halfH = Math.max(1, Math.ceil(height / 2));
-    this.occlusionRaw.setSize(halfW, halfH);
-    this.occlusionBlurred.setSize(halfW, halfH);
+    const occlusionW = Math.max(1, Math.ceil(width / AO_DOWNSCALE));
+    const occlusionH = Math.max(1, Math.ceil(height / AO_DOWNSCALE));
+    this.occlusionRaw.setSize(occlusionW, occlusionH);
+    this.occlusionBlurred.setSize(occlusionW, occlusionH);
   }
 
   private draw(renderer: THREE.WebGLRenderer, pass: THREE.Mesh, target: THREE.WebGLRenderTarget | null): void {
@@ -502,7 +513,6 @@ export class PostEffects {
     const raw = this.occlusionRaw;
     const uniforms = this.occlusionMaterial.uniforms;
     uniforms.tDepth.value = depth;
-    (uniforms.uTexel.value as THREE.Vector2).set(1 / raw.width, 1 / raw.height);
     (uniforms.uProjection.value as THREE.Vector4).set(1 / projection[0], 1 / projection[5], projection[10], projection[14]);
     // Far plane recovered from the projection; only used to scale the depth key of the blur
     uniforms.uFar.value = projection[14] / (projection[10] + 1);
