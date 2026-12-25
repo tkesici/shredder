@@ -4,7 +4,7 @@ import { AMP_PRESETS, type PresetKey } from '../audio/AmpPresets';
 import type { FilmLook } from '../engine/PostEffects';
 import type { StageAssets, VenueId } from './AssetLoader';
 import { DRUM_RISER, DRUM_RUG } from './DrumKitBuilder';
-import { getTrussClearance, STAGE_MARKS, STAGE_RIG, type StageLightRig } from './StageLighting';
+import { getFollowSpotHangPoint, getTrussClearance, STAGE_MARKS, STAGE_RIG, type StageLightRig } from './StageLighting';
 import {
   getBrickWallTextures,
   getContactShadowTexture,
@@ -58,6 +58,16 @@ const WEDGE_XS: readonly number[] = [-5.2, -2.0, 2.0, 5.2];
 const WEDGE_Z = 4.82;
 /** First row of the far (silhouette) crowd; the detailed crowd occupies everything closer. */
 const FAR_CROWD_START_Z = 9.7;
+/**
+ * Scaffold tower that carries the festival's follow spot out in the field: half the side of its
+ * square footprint, the number of braced bays up to its top, and how far below the lamp's hanging
+ * bar the operator's platform lies (metres).
+ */
+const SPOT_TOWER_HALF_M = 0.8;
+const SPOT_TOWER_BAYS = 5;
+const SPOT_TOWER_PLATFORM_DROP_M = 1.9;
+/** The crowd keeps this far (metres) from the tower's legs. */
+const SPOT_TOWER_CLEARANCE_M = 0.45;
 
 // Shared unit primitives: instanced everywhere, created once, never disposed.
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -582,14 +592,20 @@ export function buildConcertArena(
 
   const FAR_CROWD_TINTS = [0x15161a, 0x1d1a22, 0x23201c, 0x1a2230, 0x2a1c1c, 0x1c2620, 0x2e2a26];
   /** Rows of silhouette figures filling the room behind the detailed front-of-house crowd. */
+  /** Ground something stands on among the far crowd, which nobody may be placed in. */
+  const farCrowdKeepOut = new THREE.Box2();
+  const farCrowdSpot = new THREE.Vector2();
   const addFarCrowdRow = (z: number, floorY: number, halfSpan: number, spacing: number, phoneChance: number): void => {
     for (let x = -halfSpan; x <= halfSpan; x += spacing) {
       const px = x + (rand() - 0.5) * spacing * 0.7;
       const pz = z + (rand() - 0.5) * 0.5;
       const scale = 0.94 + rand() * 0.12;
       const tint = FAR_CROWD_TINTS[Math.floor(rand() * FAR_CROWD_TINTS.length)];
+      // Drawn for every figure, placed or not, so a keep-out leaves the rest of the crowd as it was
+      const holdsPhone = rand() < phoneChance;
+      if (farCrowdKeepOut.containsPoint(farCrowdSpot.set(px, pz))) continue;
       kit.instance(FAR_CROWD_FIGURE, farCrowdMat, px, floorY, pz, 0, scale, tint);
-      if (rand() < phoneChance) {
+      if (holdsPhone) {
         kit.sphere(glowMat, 0.028, px + 0.16, floorY + 1.62 * scale + 0.14, pz - 0.2, 0xdfe8ff);
       }
     }
@@ -780,6 +796,39 @@ export function buildConcertArena(
     kit.box(skirtMat, 4.8, 0.12, 3.6, 0, 4.4, FOH_Z);
     kit.box(skirtMat, 4.6, 0.1, 3.4, 0, 2.3, FOH_Z);
     kit.box(glowMat, 3.4, 0.05, 0.05, 0, 3.1, FOH_Z - 1.5, undefined, undefined, 0x3aa0ff);
+
+    // Follow-spot tower between the stage and the mix position: a braced scaffold with the
+    // operator's platform under a black canopy, the lamp slung from the top bar of its stage side
+    const spotHang = getFollowSpotHangPoint(venueId);
+    const towerZ = spotHang.z + SPOT_TOWER_HALF_M;
+    const bayHeight = spotHang.y / SPOT_TOWER_BAYS;
+    const towerCorners = [
+      [-SPOT_TOWER_HALF_M, -SPOT_TOWER_HALF_M],
+      [SPOT_TOWER_HALF_M, -SPOT_TOWER_HALF_M],
+      [SPOT_TOWER_HALF_M, SPOT_TOWER_HALF_M],
+      [-SPOT_TOWER_HALF_M, SPOT_TOWER_HALF_M],
+    ] as const;
+    for (const [cx, cz] of towerCorners) kit.box(trussMat, 0.1, spotHang.y, 0.1, cx, spotHang.y / 2, towerZ + cz);
+    for (let bay = 0; bay < SPOT_TOWER_BAYS; bay++) {
+      const y0 = bay * bayHeight;
+      const y1 = y0 + bayHeight;
+      for (let face = 0; face < 4; face++) {
+        const [ax, az] = towerCorners[face];
+        const [bx, bz] = towerCorners[(face + 1) % 4];
+        kit.tube(trussMat, 0.03, ax, y1, towerZ + az, bx, y1, towerZ + bz);
+        // One diagonal per face and bay, leaning the other way in every second bay
+        const rising = (bay + face) % 2 === 0;
+        kit.tube(trussMat, 0.02, ax, rising ? y0 : y1, towerZ + az, bx, rising ? y1 : y0, towerZ + bz);
+      }
+    }
+    const towerSide = SPOT_TOWER_HALF_M * 2;
+    const platformY = spotHang.y - SPOT_TOWER_PLATFORM_DROP_M;
+    kit.box(skirtMat, towerSide + 0.1, 0.08, towerSide + 0.1, 0, platformY, towerZ);
+    kit.box(skirtMat, towerSide + 0.3, 0.06, towerSide + 0.3, 0, spotHang.y + 0.1, towerZ);
+    kit.box(skirtMat, towerSide, SPOT_TOWER_PLATFORM_DROP_M, 0.04, 0, platformY + SPOT_TOWER_PLATFORM_DROP_M / 2, towerZ + SPOT_TOWER_HALF_M);
+    const towerClear = SPOT_TOWER_HALF_M + SPOT_TOWER_CLEARANCE_M;
+    farCrowdKeepOut.min.set(-towerClear, towerZ - towerClear);
+    farCrowdKeepOut.max.set(towerClear, towerZ + towerClear);
 
     for (let z = FAR_CROWD_START_Z; z <= 19; z += 0.95) addFarCrowdRow(z, 0, 13 + (z - FAR_CROWD_START_Z) * 0.5, 0.8, 0.09);
     for (let z = 24; z <= 30; z += 1.0) addFarCrowdRow(z, 0, 19, 0.85, 0.1);
