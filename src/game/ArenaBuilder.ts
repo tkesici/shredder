@@ -178,8 +178,8 @@ const VENUE_FILM: Record<VenueId, FilmLook> = {
     highlightTint: 0xfff8ee,
   },
   festival: {
-    exposure: 1.05,
-    bloom: 0.65,
+    exposure: 1.0,
+    bloom: 0.58,
     ambientOcclusion: 0.85,
     vignette: 0.28,
     grain: 0.014,
