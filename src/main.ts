@@ -437,6 +437,7 @@ async function bootstrap(): Promise<void> {
     // A later pick has taken over while this one was loading
     if (!ready || selectedGuitarId !== id) return;
     stageScene.setGuitar(assets.getGuitarSync(id));
+    stageScene.drawNextFrame();
     if (controller) {
       controller.setGuitarId(id);
       if (applyTone) {
@@ -453,6 +454,7 @@ async function bootstrap(): Promise<void> {
     btnPreviewLook.classList.toggle('active', mode === 'look');
     btnPreviewGuitar.classList.toggle('active', mode === 'guitar');
     stageScene.setPreviewMode(mode);
+    stageScene.drawNextFrame();
   };
 
   btnPreviewLook.addEventListener('click', () => setPreviewTab('look'));
@@ -489,6 +491,7 @@ async function bootstrap(): Promise<void> {
     const ready = await ensurePicked({ kind: 'venue', id }, `[data-venue="${id}"], [data-stage-venue="${id}"]`, item.name);
     if (!ready || selectedVenueId !== id) return;
     stageScene.setVenue(id, assets.getVenueEnvSync(id));
+    stageScene.drawNextFrame();
     controller?.setVenueId(id);
     if (notify && onStage()) {
       showToast(item.name);
@@ -516,6 +519,7 @@ async function bootstrap(): Promise<void> {
     } else {
       stageScene.setAppearance(appearance);
     }
+    stageScene.drawNextFrame();
   };
 
   for (const btn of charPickButtons) {

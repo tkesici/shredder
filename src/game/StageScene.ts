@@ -4,6 +4,8 @@ import type { PresetKey } from '../audio/AmpPresets';
 import { ConcertRenderer } from '../engine/ConcertRenderer';
 import { BoxViewTest } from '../engine/ViewCulling';
 import { yieldToMain } from '../engine/yieldToMain';
+import { bootReport } from '../ui/bootReport';
+import { joinPropMaterialClasses } from './MaterialClasses';
 import { alignBoneBasisYZ, solveTwoBoneArmIK } from '../engine/HumanIK';
 import { BASS_NOTE_COUNT, bassNoteFingering } from '../theory/fingering';
 import type { FretShape } from '../theory/tunings';
@@ -23,10 +25,8 @@ import { StandingGuitarHold, type GuitarHoldState } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
 import { createGuitarPickMesh, PovViewmodel } from './PovViewmodel';
-import { joinPropMaterialClasses } from './MaterialClasses';
 import { RealisticCrowd } from './RealisticCrowd';
 import { STAGE_MARKS, StageLightRig } from './StageLighting';
-import { bootReport } from '../ui/bootReport';
 import { mergeStaticMeshesByMaterial } from './DrumKitBuilder';
 
 export type CameraMode = 0 | 1 | 2 | 3;
@@ -173,7 +173,7 @@ export class StageScene {
   private lastDrawnFrameMs = 0;
   /**
    * What the last drawn frame cost: the time until the browser was ready for the next one. Zeroed
-   * by whatever changes the picture, so that the change is drawn at once even while frames are paced.
+   * by {@link drawNextFrame}, so that a change is drawn at once even while frames are paced.
    */
   private drawnFrameCostMs = 0;
   private measuringFrameCost = false;
@@ -452,19 +452,6 @@ export class StageScene {
   }
 
   /**
-   * Bakes the audience from its character templates and readies it on the GPU, in slices, while
-   * the scene may be on show. The fans stay out of the picture until {@link cullCrowd} lets them in.
-   */
-  public async attachCrowd(templates: readonly THREE.Group[]): Promise<void> {
-    if (this.crowdReady) return;
-    await this.crowd.populate(templates, yieldToMain);
-    this.crowd.root.updateWorldMatrix(true, true);
-    this.crowdBounds.setFromObject(this.crowd.root).expandByVector(CROWD_BOUNDS_PADDING_M);
-    await this.prewarmAsset(this.crowd.root);
-    this.crowdReady = true;
-  }
-
-  /**
    * Prepares the GPU for everything the stage shows at first, without ever blocking the main
    * thread: shader programs are created up front and linked by the driver in parallel while
    * textures are uploaded in slices, then every object (including the hidden POV rig and close-up
@@ -504,6 +491,19 @@ export class StageScene {
   }
 
   /**
+   * Bakes the audience from its character templates and readies it on the GPU, in slices, while
+   * the scene may be on show. The fans stay out of the picture until {@link cullCrowd} lets them in.
+   */
+  public async attachCrowd(templates: readonly THREE.Group[]): Promise<void> {
+    if (this.crowdReady) return;
+    await this.crowd.populate(templates, yieldToMain);
+    this.crowd.root.updateWorldMatrix(true, true);
+    this.crowdBounds.setFromObject(this.crowd.root).expandByVector(CROWD_BOUNDS_PADDING_M);
+    await this.prewarmAsset(this.crowd.root);
+    this.crowdReady = true;
+  }
+
+  /**
    * Tells the stage that assets are being prepared in the background. A slow device then spends
    * most of its time on that instead of on frames of the launch screen, and nearly all of it once
    * the player is `waiting` for the preparation to end (Enter was clicked): the picture then only
@@ -512,6 +512,11 @@ export class StageScene {
   public setBackgroundWork(busy: boolean, waiting = false): void {
     this.backgroundWork = busy;
     this.awaitedWork = busy && waiting;
+  }
+
+  /** Has the next animation frame drawn even while frames are left out: call it after changing what the picture shows. */
+  public drawNextFrame(): void {
+    this.drawnFrameCostMs = 0;
   }
 
   private setCloseUpGuitarMesh(guitar: NormalizedGuitarAsset): void {
@@ -523,7 +528,6 @@ export class StageScene {
 
   public setPreviewMode(mode: PreviewMode): void {
     this.previewMode = mode;
-    this.drawnFrameCostMs = 0;
     const targetFov = mode === 'off' ? 60 : 45;
     if (this.camera.fov !== targetFov) {
       this.camera.fov = targetFov;
@@ -537,21 +541,18 @@ export class StageScene {
   }
 
   public setGuitar(guitar: NormalizedGuitarAsset): void {
-    this.drawnFrameCostMs = 0;
     this.povViewmodel.setGuitar(guitar);
     this.guitarist.setGuitar(guitar);
     this.setCloseUpGuitarMesh(guitar);
   }
 
   public setCharacter(charAsset: LoadedCharacterAsset, appearance: CharacterAppearance): void {
-    this.drawnFrameCostMs = 0;
     this.guitarist.setCharacter(charAsset, appearance);
     this.povViewmodel.setCharacter(charAsset, appearance);
     this.applyCameraModeVisibility();
   }
 
   public setAppearance(appearance: CharacterAppearance): void {
-    this.drawnFrameCostMs = 0;
     this.guitarist.setAppearance(appearance);
     this.povViewmodel.setAppearance(appearance);
   }
@@ -580,7 +581,6 @@ export class StageScene {
 
   public setVenue(venueId: VenueId, envTexture: THREE.Texture): void {
     const venue = this.getOrBuildVenue(venueId);
-    this.drawnFrameCostMs = 0;
     this.activeVenueId = venueId;
     this.venueRoot.clear();
     this.venueRoot.add(venue.root);
