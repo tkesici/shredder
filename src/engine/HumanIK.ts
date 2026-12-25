@@ -527,12 +527,15 @@ export interface DigitModel {
   readonly tipCentre: THREE.Vector3;
   readonly tipRadius: number;
   /**
-   * Skin vertices of the fingertip, TIP_SKIN_STRIDE numbers each: the vertex in the last phalanx's
-   * frame, the same vertex in the middle phalanx's frame (about the middle joint), and its skin
-   * weight on the last phalanx. Skin near the last joint follows both bones, so both are needed to
-   * tell where it is once the joint bends. Contact is found on these.
+   * The digit's part of the hand's skin (see HandSkin), as vertex indices and as index triples of
+   * triangles: everything the digit's bones move most, with the triangles that join it to the
+   * palm, and separately the fingertip, whose triangles lie wholly on the last phalanx. Contact
+   * with strings and neck is found on these.
    */
-  readonly tipSkin: Float32Array;
+  readonly skinVertices: Uint16Array;
+  readonly skinTriangles: Uint16Array;
+  readonly tipVertices: Uint16Array;
+  readonly tipTriangles: Uint16Array;
   /**
    * How far the skin on the pad side lies from the bone, at PAD_PROFILE_SAMPLES evenly spaced
    * stations along each of the three phalanges in turn (the last one measured to the fingertip's
@@ -541,14 +544,41 @@ export interface DigitModel {
   readonly padProfile: Float32Array;
 }
 
-export const TIP_SKIN_STRIDE = 7;
 export const PAD_PROFILE_SAMPLES = 6;
+
+/** Bones that move a hand's skin: three per digit (digit * 3 + phalanx; thumb last), then the hand bone. */
+export const HAND_SKIN_BONES = 16;
+export const HAND_BONE_SLOT = 15;
+/** Bones that can share one skin vertex. */
+export const SKIN_INFLUENCES = 4;
+
+/**
+ * The skin of one hand in a form that can be posed without the renderer: every vertex the hand
+ * bone or a digit bone moves most, as it sits in the frame of each bone that moves it. A digit
+ * bone's frame is (along the bone, palmward, hinge axis) at its joint; the hand bone's is its own
+ * local space. Lengths are in model units.
+ */
+export interface HandSkin {
+  readonly count: number;
+  /** SKIN_INFLUENCES bone slots per vertex, and the share each has in it (0 for unused entries). */
+  readonly slots: Uint8Array;
+  readonly weights: Float32Array;
+  /** Per vertex and influence, the bind-pose vertex in that bone's frame (xyz). */
+  readonly locals: Float32Array;
+  /** Per vertex, the slot of the bone that moves it most. */
+  readonly parts: Uint8Array;
+  /** Vertex index triples. */
+  readonly triangles: Uint16Array;
+  /** An even selection of the vertices on the palm's side of the hand, which is the side that meets what the hand holds. */
+  readonly palmSide: Uint16Array;
+}
 
 /** The digits of one hand, ready to be posed by angles. */
 export interface HandModel {
   /** Index, middle, ring, little. */
   readonly fingers: readonly DigitModel[];
   readonly thumb: DigitModel;
+  readonly skin: HandSkin;
   /** Half the thickness of the palm and how far its mid-plane lies palmward of the hand bone's knuckle plane. */
   readonly palmHalfThickness: number;
   readonly palmOffset: number;
@@ -567,14 +597,24 @@ const PALM_BAND_START = 0.35;
 const PALM_BAND_END = 0.85;
 /** Skin weight above which a vertex is taken to move rigidly with a bone. */
 const RIGID_SKIN_WEIGHT = 0.5;
+/** Number of palm-side vertices kept for quick contact tests. */
+const PALM_SIDE_SAMPLES = 64;
+/** How far to the back of a digit's or the palm's mid-plane, in half thicknesses, skin still counts as palm side. */
+const PALM_SIDE_REACH = 0.35;
 
 interface PhalanxSkin {
   /** (along, palmward, hinge) triples of the vertices bound to the phalanx. */
   readonly points: number[];
   /** Greatest palmward reach of the skin's triangles at each station along the phalanx (-Infinity where none crosses). */
   readonly profile: Float32Array;
-  /** Last phalanx only, per vertex: the same triple in the middle phalanx's frame, then the weight on the last phalanx. */
-  readonly blend: number[];
+}
+
+/** What createDigitModel needs to know about the digit's share of the hand's skin. */
+interface DigitSkinLists {
+  readonly skinVertices: Uint16Array;
+  readonly skinTriangles: Uint16Array;
+  readonly tipVertices: Uint16Array;
+  readonly tipTriangles: Uint16Array;
 }
 
 const digitForward = new THREE.Vector3();
@@ -595,7 +635,8 @@ function createDigitModel(
   palmward: THREE.Vector3,
   side: THREE.Vector3,
   handInverse: THREE.Quaternion,
-  skin: readonly PhalanxSkin[]
+  skin: readonly PhalanxSkin[],
+  lists: DigitSkinLists
 ): DigitModel {
   const hinge = new THREE.Vector3().crossVectors(forward, palmward);
   const localFrames: THREE.Quaternion[] = [];
@@ -676,11 +717,6 @@ function createDigitModel(
     }
   }
 
-  const tipSkin = new Float32Array((tipPoints.length / 3) * TIP_SKIN_STRIDE);
-  for (let v = 0; v < tipPoints.length / 3; v++) {
-    tipSkin.set(tipPoints.slice(v * 3, v * 3 + 3), v * TIP_SKIN_STRIDE);
-    tipSkin.set(skin[2].blend.slice(v * 4, v * 4 + 4), v * TIP_SKIN_STRIDE + 3);
-  }
   const hasPad = Number.isFinite(padDepth) && padDepth + backDepth > 0;
   const tipRadius = hasPad ? Math.min((padDepth + backDepth) / 2, (right - left) / 2, tipLength / 2) : radii[2];
   const tipCentre = hasPad
@@ -701,7 +737,7 @@ function createDigitModel(
     tipLength,
     tipCentre,
     tipRadius,
-    tipSkin,
+    ...lists,
     padProfile,
   };
 }
@@ -744,10 +780,10 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
   const boneSlots = new Map<THREE.Object3D, number>();
   const boneOrigins: THREE.Vector3[] = [];
   const boneAxes: THREE.Vector3[][] = [];
-  const skin: PhalanxSkin[][] = [];
+  const phalanxSkin: PhalanxSkin[][] = [];
   const boneRotation = new THREE.Quaternion();
   chains.forEach((chain, d) => {
-    skin.push([0, 1, 2].map(() => ({ points: [], blend: [], profile: new Float32Array(PAD_PROFILE_SAMPLES).fill(-Infinity) })));
+    phalanxSkin.push([0, 1, 2].map(() => ({ points: [], profile: new Float32Array(PAD_PROFILE_SAMPLES).fill(-Infinity) })));
     const hinge = new THREE.Vector3().crossVectors(frames[d].forward, frames[d].palmward).applyQuaternion(handRotation);
     for (let j = 0; j < 3; j++) {
       const joint = chain.joints[j];
@@ -758,6 +794,7 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
       boneAxes.push([along, new THREE.Vector3().crossVectors(across, along), across]);
     }
   });
+  boneSlots.set(arm.hand, HAND_BONE_SLOT);
 
   const palm = { low: Infinity, high: -Infinity };
   const palmNormal = arm.handPalmAxis.clone().applyQuaternion(handRotation);
@@ -766,29 +803,69 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
   const knuckleDistance = arm.fingers[1].joints[0].position.length() * worldScale;
   // The ball of the thumb would double the reading, so only the half below the middle knuckle counts.
   const middleKnuckleSide = arm.fingers[1].joints[0].position.dot(arm.handThumbSideAxis) * worldScale;
+
+  // The hand's skin: every vertex a hand or digit bone moves most, in the frame of each bone that
+  // moves it. Bones further up the arm share a few vertices at the wrist; their share goes to the hand.
+  const skinSlots: number[] = [];
+  const skinWeights: number[] = [];
+  const skinLocals: number[] = [];
+  const skinParts: number[] = [];
+  const skinWorld: number[] = [];
+  const skinTriangles: number[] = [];
   const vertex = new THREE.Vector3();
-  const skinPoint = new THREE.Vector3();
-  const skinMeshes: Array<{ index: THREE.BufferAttribute; vertexSlots: Int8Array; vertexPositions: Float32Array }> = [];
+  const local = new THREE.Vector3();
+  const shares = new Float32Array(HAND_SKIN_BONES);
   model.traverse((object) => {
     const mesh = object as THREE.SkinnedMesh;
     if (!mesh.isSkinnedMesh || !mesh.skeleton.bones.includes(arm.hand as THREE.Bone)) return;
-    const slotOfBone = mesh.skeleton.bones.map((bone) => (bone === arm.hand ? -2 : (boneSlots.get(bone) ?? -1)));
+    const slotOfBone = mesh.skeleton.bones.map((bone) => boneSlots.get(bone) ?? -1);
     const skinIndex = mesh.geometry.attributes.skinIndex;
     const skinWeight = mesh.geometry.attributes.skinWeight;
-    // Digit skin vertices of this mesh: their bone slot and world position, for the triangle pass below.
-    const vertexSlots = new Int8Array(skinIndex.count).fill(-1);
-    const vertexPositions = new Float32Array(skinIndex.count * 3);
+    const skinVertexOf = new Int32Array(skinIndex.count).fill(-1);
     for (let i = 0; i < skinIndex.count; i++) {
-      let slot = -1;
-      let weight = 0;
+      shares.fill(0);
+      let part = -1;
+      let partWeight = 0;
+      let total = 0;
       for (let k = 0; k < 4; k++) {
-        if (skinWeight.getComponent(i, k) < RIGID_SKIN_WEIGHT) continue;
-        slot = slotOfBone[skinIndex.getComponent(i, k)];
-        weight = skinWeight.getComponent(i, k);
+        const weight = skinWeight.getComponent(i, k);
+        if (weight <= 0) continue;
+        const slot = slotOfBone[skinIndex.getComponent(i, k)];
+        total += weight;
+        shares[slot < 0 ? HAND_BONE_SLOT : slot] += weight;
+        if (weight > partWeight) {
+          partWeight = weight;
+          part = slot;
+        }
       }
-      if (slot === -1) continue;
+      if (part < 0) continue;
+
       mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld);
-      if (slot === -2) {
+      skinVertexOf[i] = skinParts.length;
+      skinParts.push(part);
+      skinWorld.push(vertex.x, vertex.y, vertex.z);
+      let influences = 0;
+      for (let slot = 0; slot < HAND_SKIN_BONES; slot++) {
+        if (shares[slot] <= 0) continue;
+        if (slot === HAND_BONE_SLOT) local.copy(vertex).sub(handPosition).applyQuaternion(handInverse).divideScalar(worldScale);
+        else {
+          vertex.sub(boneOrigins[slot]).divideScalar(worldScale);
+          local.set(vertex.dot(boneAxes[slot][0]), vertex.dot(boneAxes[slot][1]), vertex.dot(boneAxes[slot][2]));
+          vertex.multiplyScalar(worldScale).add(boneOrigins[slot]);
+        }
+        skinSlots.push(slot);
+        skinWeights.push(shares[slot] / total);
+        skinLocals.push(local.x, local.y, local.z);
+        influences++;
+      }
+      for (; influences < SKIN_INFLUENCES; influences++) {
+        skinSlots.push(0);
+        skinWeights.push(0);
+        skinLocals.push(0, 0, 0);
+      }
+
+      if (partWeight < RIGID_SKIN_WEIGHT) continue;
+      if (part === HAND_BONE_SLOT) {
         vertex.sub(handPosition);
         const along = vertex.dot(fingerDir) / knuckleDistance;
         if (along < PALM_BAND_START || along > PALM_BAND_END || vertex.dot(thumbSide) > middleKnuckleSide) continue;
@@ -796,25 +873,21 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
         palm.high = Math.max(palm.high, vertex.dot(palmNormal));
         continue;
       }
-      vertexSlots[i] = slot;
-      vertex.toArray(vertexPositions, i * 3);
-      const phalanx = skin[Math.floor(slot / 3)][slot % 3];
-      if (slot % 3 === 2) {
-        // Fingertip skin: where it is for the middle phalanx too, and how the two bones share it.
-        let middleWeight = 0;
-        for (let k = 0; k < 4; k++) {
-          if (slotOfBone[skinIndex.getComponent(i, k)] === slot - 1) middleWeight = skinWeight.getComponent(i, k);
-        }
-        const middleAxes = boneAxes[slot - 1];
-        skinPoint.copy(vertex).sub(boneOrigins[slot - 1]).divideScalar(worldScale);
-        phalanx.blend.push(skinPoint.dot(middleAxes[0]), skinPoint.dot(middleAxes[1]), skinPoint.dot(middleAxes[2]), weight / (weight + middleWeight));
+      // Skin that moves rigidly with a phalanx gives its thickness and the shape of its pad.
+      const o = (skinParts.length - 1) * SKIN_INFLUENCES;
+      for (let k = 0; k < SKIN_INFLUENCES; k++) {
+        if (skinWeights[o + k] > 0 && skinSlots[o + k] === part) phalanxSkin[Math.floor(part / 3)][part % 3].points.push(skinLocals[(o + k) * 3], skinLocals[(o + k) * 3 + 1], skinLocals[(o + k) * 3 + 2]);
       }
-      vertex.sub(boneOrigins[slot]).divideScalar(worldScale);
-      const axes = boneAxes[slot];
-      phalanx.points.push(vertex.dot(axes[0]), vertex.dot(axes[1]), vertex.dot(axes[2]));
     }
 
-    if (mesh.geometry.index) skinMeshes.push({ index: mesh.geometry.index, vertexSlots, vertexPositions });
+    const index = mesh.geometry.index;
+    const corners = index ? index.count : skinIndex.count;
+    for (let t = 0; t + 2 < corners; t += 3) {
+      const a = skinVertexOf[index ? index.getX(t) : t];
+      const b = skinVertexOf[index ? index.getX(t + 1) : t + 1];
+      const c = skinVertexOf[index ? index.getX(t + 2) : t + 2];
+      if (a >= 0 && b >= 0 && c >= 0) skinTriangles.push(a, b, c);
+    }
   });
 
   // Pad profile: where the skin's triangles cross each station along each phalanx, how far palmward
@@ -822,46 +895,130 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
   // measured as far as its skin goes, which a rig's tip joint may fall short of.
   const stationLengths = chains.map((chain, d) => {
     let tipLength = chain.lengths[2];
-    for (let o = 0; o < skin[d][2].points.length; o += 3) tipLength = Math.max(tipLength, skin[d][2].points[o]);
+    for (let o = 0; o < phalanxSkin[d][2].points.length; o += 3) tipLength = Math.max(tipLength, phalanxSkin[d][2].points[o]);
     return [chain.lengths[0], chain.lengths[1], tipLength];
   });
+  const rigidSlot = (v: number): number => {
+    for (let k = 0; k < SKIN_INFLUENCES; k++) {
+      if (skinWeights[v * SKIN_INFLUENCES + k] >= RIGID_SKIN_WEIGHT) return skinSlots[v * SKIN_INFLUENCES + k];
+    }
+    return -1;
+  };
   const along = [0, 0, 0];
   const palmward = [0, 0, 0];
-  for (const { index, vertexSlots, vertexPositions } of skinMeshes) {
-    for (let t = 0; t < index.count; t += 3) {
-      const corners = [index.getX(t), index.getX(t + 1), index.getX(t + 2)];
-      const digit = Math.floor(vertexSlots[corners[0]] / 3);
-      if (corners.some((corner) => vertexSlots[corner] < 0 || Math.floor(vertexSlots[corner] / 3) !== digit)) continue;
-      for (let j = 0; j < 3; j++) {
-        const slot = digit * 3 + j;
-        if (!corners.some((corner) => vertexSlots[corner] === slot)) continue;
+  const cornerSlots = [0, 0, 0];
+  for (let t = 0; t < skinTriangles.length; t += 3) {
+    for (let k = 0; k < 3; k++) cornerSlots[k] = rigidSlot(skinTriangles[t + k]);
+    const digit = Math.floor(cornerSlots[0] / 3);
+    if (cornerSlots.some((slot) => slot < 0 || slot === HAND_BONE_SLOT || Math.floor(slot / 3) !== digit)) continue;
+    for (let j = 0; j < 3; j++) {
+      const slot = digit * 3 + j;
+      if (!cornerSlots.includes(slot)) continue;
+      for (let k = 0; k < 3; k++) {
+        local.fromArray(skinWorld, skinTriangles[t + k] * 3).sub(boneOrigins[slot]).divideScalar(worldScale);
+        along[k] = local.dot(boneAxes[slot][0]);
+        palmward[k] = local.dot(boneAxes[slot][1]);
+      }
+      const profile = phalanxSkin[digit][j].profile;
+      for (let i = 0; i < PAD_PROFILE_SAMPLES; i++) {
+        const station = ((i + 0.5) / PAD_PROFILE_SAMPLES) * stationLengths[digit][j];
         for (let k = 0; k < 3; k++) {
-          skinPoint.fromArray(vertexPositions, corners[k] * 3).sub(boneOrigins[slot]).divideScalar(worldScale);
-          along[k] = skinPoint.dot(boneAxes[slot][0]);
-          palmward[k] = skinPoint.dot(boneAxes[slot][1]);
-        }
-        const profile = skin[digit][j].profile;
-        for (let i = 0; i < PAD_PROFILE_SAMPLES; i++) {
-          const station = ((i + 0.5) / PAD_PROFILE_SAMPLES) * stationLengths[digit][j];
-          for (let k = 0; k < 3; k++) {
-            const next = (k + 1) % 3;
-            if (along[k] - station > 0 === along[next] - station > 0) continue;
-            const reach = palmward[k] + ((station - along[k]) / (along[next] - along[k])) * (palmward[next] - palmward[k]);
-            if (reach > profile[i]) profile[i] = reach;
-          }
+          const next = (k + 1) % 3;
+          if (along[k] - station > 0 === along[next] - station > 0) continue;
+          const reach = palmward[k] + ((station - along[k]) / (along[next] - along[k])) * (palmward[next] - palmward[k]);
+          if (reach > profile[i]) profile[i] = reach;
         }
       }
     }
   }
 
-  const digits = chains.map((chain, d) => createDigitModel(chain, frames[d].forward, frames[d].palmward, frames[d].side, handInverse, skin[d]));
+  // Each digit's share of the skin.
+  const digitOf = (v: number): number => (skinParts[v] === HAND_BONE_SLOT ? -1 : Math.floor(skinParts[v] / 3));
+  const lists = chains.map((_chain, d): DigitSkinLists => {
+    const vertices: number[] = [];
+    const tipVertices: number[] = [];
+    for (let v = 0; v < skinParts.length; v++) {
+      if (digitOf(v) !== d) continue;
+      vertices.push(v);
+      if (skinParts[v] === d * 3 + 2) tipVertices.push(v);
+    }
+    const triangles: number[] = [];
+    const tipTriangles: number[] = [];
+    for (let t = 0; t < skinTriangles.length; t += 3) {
+      const corners = [skinTriangles[t], skinTriangles[t + 1], skinTriangles[t + 2]];
+      if (corners.some((v) => digitOf(v) === d)) triangles.push(...corners);
+      if (corners.every((v) => skinParts[v] === d * 3 + 2)) tipTriangles.push(...corners);
+    }
+    return {
+      skinVertices: Uint16Array.from(vertices),
+      skinTriangles: Uint16Array.from(triangles),
+      tipVertices: Uint16Array.from(tipVertices),
+      tipTriangles: Uint16Array.from(tipTriangles),
+    };
+  });
+
+  const digits = chains.map((chain, d) =>
+    createDigitModel(chain, frames[d].forward, frames[d].palmward, frames[d].side, handInverse, phalanxSkin[d], lists[d])
+  );
   const hasPalm = palm.high > palm.low;
+  const palmHalfThickness = hasPalm ? (palm.high - palm.low) / (2 * worldScale) : digits[1].radii[0];
+  const palmOffset = hasPalm ? (palm.high + palm.low) / (2 * worldScale) : 0;
+
+  // Palm-side skin: on a digit, what lies palmward of the flesh's centreline (or nearly); on the
+  // hand itself, what lies palmward of the palm's mid-plane.
+  const candidates: number[] = [];
+  for (let v = 0; v < skinParts.length; v++) {
+    const part = skinParts[v];
+    for (let k = 0; k < SKIN_INFLUENCES; k++) {
+      const o = v * SKIN_INFLUENCES + k;
+      if (skinWeights[o] <= 0 || skinSlots[o] !== part) continue;
+      if (part === HAND_BONE_SLOT) {
+        local.fromArray(skinLocals, o * 3);
+        if (local.dot(arm.handPalmAxis) > palmOffset - PALM_SIDE_REACH * palmHalfThickness) candidates.push(v);
+      } else {
+        const digit = digits[Math.floor(part / 3)];
+        if (skinLocals[o * 3 + 1] > digit.fleshOffsets[part % 3] - PALM_SIDE_REACH * digit.radii[part % 3]) candidates.push(v);
+      }
+    }
+  }
+
   return {
     fingers: digits.slice(0, 4),
     thumb: digits[4],
-    palmHalfThickness: hasPalm ? (palm.high - palm.low) / (2 * worldScale) : digits[1].radii[0],
-    palmOffset: hasPalm ? (palm.high + palm.low) / (2 * worldScale) : 0,
+    skin: {
+      count: skinParts.length,
+      slots: Uint8Array.from(skinSlots),
+      weights: Float32Array.from(skinWeights),
+      locals: Float32Array.from(skinLocals),
+      parts: Uint8Array.from(skinParts),
+      triangles: Uint16Array.from(skinTriangles),
+      palmSide: spreadSelection(candidates, skinWorld, PALM_SIDE_SAMPLES),
+    },
+    palmHalfThickness,
+    palmOffset,
   };
+}
+
+/**
+ * Picks `count` of the candidate vertices (indices into the xyz list `positions`) that lie as far
+ * from one another as possible: each next pick is the candidate furthest from all picked so far.
+ */
+function spreadSelection(candidates: readonly number[], positions: readonly number[], count: number): Uint16Array {
+  if (candidates.length <= count) return Uint16Array.from(candidates);
+  const picked: number[] = [candidates[0]];
+  const distance = new Float32Array(candidates.length).fill(Infinity);
+  while (picked.length < count) {
+    const last = picked[picked.length - 1] * 3;
+    let furthest = 0;
+    for (let i = 0; i < candidates.length; i++) {
+      const o = candidates[i] * 3;
+      const d = (positions[o] - positions[last]) ** 2 + (positions[o + 1] - positions[last + 1]) ** 2 + (positions[o + 2] - positions[last + 2]) ** 2;
+      if (d < distance[i]) distance[i] = d;
+      if (distance[i] > distance[furthest]) furthest = i;
+    }
+    picked.push(candidates[furthest]);
+  }
+  return Uint16Array.from(picked);
 }
 
 /**
