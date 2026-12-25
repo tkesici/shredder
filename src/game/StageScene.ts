@@ -19,10 +19,9 @@ import {
 import type { CharacterAppearance } from './CharacterCustomizer';
 import { buildDetailedDrumKit, type DrumKitTargets } from './DrumKitBuilder';
 import { notePlayerHit, REST_FRET } from './FrettingHand';
-import { StandingGuitarHold, type GuitarHoldState, type GuitarWear } from './GuitarHoldPose';
+import { createGuitarPickMesh, StandingGuitarHold, type GuitarHoldState, type GuitarWear } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
-import { createGuitarPickMesh, PovViewmodel } from './PovViewmodel';
 import { RealisticCrowd } from './RealisticCrowd';
 import { STAGE_MARKS, StageLightRig } from './StageLighting';
 import { mergeStaticMeshesByMaterial } from './DrumKitBuilder';
@@ -88,9 +87,33 @@ const THUMB_REMEASURE_INTERVAL_S = 0.5;
 const THUMB_EXPOSURE = 0.92;
 
 const STAGE_Y = 1.25;
-/** First-person eye above the stage floor and ahead of the player's vertical axis. */
-const POV_EYE_HEIGHT = 1.63;
-const POV_EYE_FORWARD = 0.04;
+
+/** Vertical field of view (degrees) and near plane (metres) of the launch screen and of the stage's outside views. */
+const PREVIEW_FOV = 45;
+const STAGE_FOV = 60;
+const STAGE_NEAR = 0.06;
+/**
+ * First person is the lead's own eyes: a wide lens, so that both hands, the neck between them and
+ * the front of the crowd are in one picture, and a near plane short of the player's own chest,
+ * arms and guitar, which begin a hand's breadth from the eyes.
+ */
+const POV_FOV = 68;
+const POV_NEAR = 0.03;
+/** How far the player can look down and up in first person (radians), and where the eyes rest on entering it: on the guitar. */
+const POV_PITCH_MIN = THREE.MathUtils.degToRad(-65);
+const POV_PITCH_MAX = THREE.MathUtils.degToRad(25);
+const POV_PITCH_AT_ENTRY = THREE.MathUtils.degToRad(-40);
+/**
+ * Looking down, the head also turns toward the fretting hand, as a guitarist's does: by this much
+ * (radians, to the player's left) once the eyes are as far down as the second pitch, and not at
+ * all above the first.
+ */
+const POV_HEAD_TURN = THREE.MathUtils.degToRad(25);
+const POV_HEAD_TURN_FROM_PITCH = THREE.MathUtils.degToRad(-10);
+const POV_HEAD_TURN_FULL_PITCH = THREE.MathUtils.degToRad(-40);
+/** Look pitch range of the other views (radians), and where the third-person view looks on coming back from first person. */
+const STAGE_PITCH_LIMIT = 0.55;
+const STAGE_PITCH_AT_ENTRY = -0.05;
 
 // Drummer performance (riser-local metres). The stick is a 0.34 m rod whose tip sits 0.315 m
 // from the wrist, so wrist offsets of 0.29 back / 0.13 up put the tip on the head at contact.
@@ -99,6 +122,10 @@ const DRUM_BEATS_PER_SECOND = 2.1;
 const DRUM_WRIST_BACK = 0.29;
 const DRUM_WRIST_RISE = 0.13;
 const DRUM_TIP_CLEARANCE = 0.008;
+
+/** Where the bassist's pick waits, as a share of the way from the middle of the strings to the outer bass string, and how far a beat takes it toward the treble side. */
+const BASS_PICK_REST = 0.55;
+const BASS_PICK_TRAVEL = 0.35;
 
 /** How the bassist wears his bass (Euler ZYX): strings tipped up, headstock forward, neck raised a little steeper than the lead's guitar. */
 const BASSIST_WEAR: GuitarWear = {
@@ -128,7 +155,6 @@ export class StageScene {
   private readonly venueRoot = new THREE.Group();
 
   public readonly guitarist: GuitaristCharacter;
-  public readonly povViewmodel: PovViewmodel;
   public readonly crowd: RealisticCrowd;
 
   private readonly callbacks: StageSceneCallbacks;
@@ -137,7 +163,7 @@ export class StageScene {
   private playerZ = 1.85;
   private playerYaw = 0;
   private lookYaw = 0;
-  private lookPitch = -0.05;
+  private lookPitch = STAGE_PITCH_AT_ENTRY;
   private velocityX = 0;
   private velocityZ = 0;
   private readonly inputVec = new THREE.Vector2(0, 0);
@@ -166,13 +192,14 @@ export class StageScene {
   private readonly viewProjection = new THREE.Matrix4();
 
   private cameraMode: CameraMode = 0;
+  /** Whether the stage is on show through the lead's eyes (first-person camera, outside the preview). */
+  private inFirstPerson = false;
   private zoomOffset = 0;
   private lastWheelSwitchMs = 0;
   private isDraggingCam = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
   private readonly camLookCurrent = new THREE.Vector3(0, STAGE_Y + 1.05, 1.85);
-  private povWalkBob = 0;
 
   private readonly lightRig: StageLightRig;
   /** Quality tier the light rig was last set up for; the renderer may change tier at any frame. */
@@ -189,7 +216,7 @@ export class StageScene {
   private bassMount: THREE.Group | null = null;
   private bassPick: THREE.Mesh | null = null;
   private bassSpec: GuitarGeometrySpec | null = null;
-  private readonly bassHoldState: GuitarHoldState = { fingering: null, restFret: REST_FRET, strumOffset: 0 };
+  private readonly bassHoldState: GuitarHoldState = { fingering: null, restFret: REST_FRET, pickAcross: 0, pickLift: 0 };
 
   private drummerMixer: THREE.AnimationMixer | null = null;
   private drummerModel: THREE.Group | null = null;
@@ -245,7 +272,7 @@ export class StageScene {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.06, 100);
+    this.camera = new THREE.PerspectiveCamera(PREVIEW_FOV, width / height, STAGE_NEAR, 100);
     this.camera.position.set(0.22, STAGE_Y + 1.28, this.playerZ + 2.95);
     this.camera.lookAt(this.camLookCurrent);
     this.scene.add(this.camera);
@@ -279,9 +306,6 @@ export class StageScene {
     this.previewCloseUpSlot.visible = false;
     this.setCloseUpGuitarMesh(assets.initialGuitar);
     this.scene.add(this.previewCloseUpSlot);
-
-    this.povViewmodel = new PovViewmodel(assets);
-    this.camera.add(this.povViewmodel.root);
 
     this.crowd = new RealisticCrowd();
     this.scene.add(this.crowd.root);
@@ -506,7 +530,7 @@ export class StageScene {
   /**
    * Prepares the GPU for everything the stage can show, without ever blocking the main thread:
    * shader programs are created up front and linked by the driver in parallel while textures are
-   * uploaded in slices, then every object (including the hidden POV rig, close-up guitar and dock
+   * uploaded in slices, then every object (including the close-up guitar and dock
    * thumbnails) is drawn once off-view so the first real frame of any mode has nothing left to set up.
    * `onProgress` receives a 0..1 fraction that only ever increases.
    */
@@ -556,11 +580,6 @@ export class StageScene {
 
   public setPreviewMode(mode: PreviewMode): void {
     this.previewMode = mode;
-    const targetFov = mode === 'off' ? 60 : 45;
-    if (this.camera.fov !== targetFov) {
-      this.camera.fov = targetFov;
-      this.camera.updateProjectionMatrix();
-    }
     this.applyCameraModeVisibility();
   }
 
@@ -569,20 +588,17 @@ export class StageScene {
   }
 
   public setGuitar(guitar: NormalizedGuitarAsset): void {
-    this.povViewmodel.setGuitar(guitar);
     this.guitarist.setGuitar(guitar);
     this.setCloseUpGuitarMesh(guitar);
   }
 
   public setCharacter(charAsset: LoadedCharacterAsset, appearance: CharacterAppearance): void {
     this.guitarist.setCharacter(charAsset, appearance);
-    this.povViewmodel.setCharacter(charAsset, appearance);
     this.applyCameraModeVisibility();
   }
 
   public setAppearance(appearance: CharacterAppearance): void {
     this.guitarist.setAppearance(appearance);
-    this.povViewmodel.setAppearance(appearance);
   }
 
   /**
@@ -675,10 +691,12 @@ export class StageScene {
 
       const sens = 0.0026;
       this.lookYaw -= dx * sens;
-      this.lookPitch = THREE.MathUtils.clamp(this.lookPitch - dy * sens, -0.55, 0.55);
-      if (this.cameraMode === 1) {
-        this.povViewmodel.addLookInertia(-dx * sens, -dy * sens);
-      }
+      const firstPerson = this.cameraMode === 1;
+      this.lookPitch = THREE.MathUtils.clamp(
+        this.lookPitch - dy * sens,
+        firstPerson ? POV_PITCH_MIN : -STAGE_PITCH_LIMIT,
+        firstPerson ? POV_PITCH_MAX : STAGE_PITCH_LIMIT
+      );
     }, listenerOptions);
 
     window.addEventListener('pointerup', () => {
@@ -713,19 +731,32 @@ export class StageScene {
     );
   }
 
+  /** Shows what the preview or camera mode in force shows, through the lens that goes with it. */
   private applyCameraModeVisibility(): void {
-    if (this.previewMode !== 'off') {
-      const closeUp = this.previewMode === 'guitar';
-      this.guitarist.setVisible(!closeUp);
-      this.previewCloseUpSlot.visible = closeUp;
-      this.povViewmodel.setVisible(false);
-      return;
-    }
+    const inPreview = this.previewMode !== 'off';
+    const closeUp = this.previewMode === 'guitar';
+    const firstPerson = !inPreview && this.cameraMode === 1;
+    this.guitarist.setVisible(!closeUp);
+    this.previewCloseUpSlot.visible = closeUp;
 
-    this.previewCloseUpSlot.visible = false;
-    const isPov = this.cameraMode === 1;
-    this.guitarist.setVisible(!isPov);
-    this.povViewmodel.setVisible(isPov);
+    // Going into first person the eyes drop to the guitar; coming out of it the view levels again.
+    if (firstPerson && !this.inFirstPerson) this.lookPitch = POV_PITCH_AT_ENTRY;
+    else if (!firstPerson && this.inFirstPerson) this.lookPitch = STAGE_PITCH_AT_ENTRY;
+    this.inFirstPerson = firstPerson;
+    this.guitarist.setFirstPerson(firstPerson);
+
+    const fov = inPreview ? PREVIEW_FOV : firstPerson ? POV_FOV : STAGE_FOV;
+    const near = firstPerson ? POV_NEAR : STAGE_NEAR;
+    if (this.camera.fov !== fov || this.camera.near !== near) {
+      this.camera.fov = fov;
+      this.camera.near = near;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  /** Radians the head is turned toward the fretting hand for the pitch the player looks at in first person. */
+  private headTurn(): number {
+    return POV_HEAD_TURN * THREE.MathUtils.smoothstep(-this.lookPitch, -POV_HEAD_TURN_FROM_PITCH, -POV_HEAD_TURN_FULL_PITCH);
   }
 
   public setMoveInput(x: number, y: number, sprinting: boolean): void {
@@ -760,16 +791,14 @@ export class StageScene {
     this.hype = THREE.MathUtils.clamp(hype01, 0, 1);
   }
 
-  /** The lead plays the chord shape `frets`: one string of it when `pluck` is set, otherwise a strum. */
-  public triggerGuitarHit(direction: 'down' | 'up', frets: FretShape, pluck = false): void {
+  /**
+   * The lead plays the chord shape `frets`: a strum, or one string of it when `pluckedString`
+   * (0 is the high E) is given.
+   */
+  public triggerGuitarHit(direction: 'down' | 'up', frets: FretShape, pluckedString: number | null = null): void {
     notePlayerHit();
-    if (pluck) {
-      this.guitarist.triggerStringPluck(frets);
-      this.povViewmodel.triggerStringPluck(frets);
-    } else {
-      this.guitarist.triggerStrum(direction, frets);
-      this.povViewmodel.triggerStrum(direction, frets);
-    }
+    if (pluckedString !== null) this.guitarist.triggerStringPluck(frets, pluckedString);
+    else this.guitarist.triggerStrum(direction, frets);
   }
 
   /** The bassist frets the note (MIDI number, any octave) the backing track sounds now. */
@@ -785,7 +814,6 @@ export class StageScene {
   public triggerRockJump(frets: FretShape): boolean {
     if (!this.guitarist.triggerRockJump(frets)) return false;
     notePlayerHit();
-    this.povViewmodel.triggerStrum('down', frets);
     return true;
   }
 
@@ -966,6 +994,7 @@ export class StageScene {
 
     this.guitarist.root.position.set(this.playerX, STAGE_Y, this.playerZ);
     this.guitarist.root.rotation.y = this.playerYaw;
+    this.guitarist.setGaze(this.lookPitch, this.headTurn());
     this.guitarist.update(dt, speedRatio, this.isSprinting, this.beatPulse, this.hype);
     if (this.bassistMixer && this.bassistModel && this.bassistHold && this.bassPivot && this.bassMount && this.bassSpec) {
       this.bassistMixer.update(dt);
@@ -976,7 +1005,7 @@ export class StageScene {
 
       // Frets whatever note the backing track last sounded (see triggerBassNote) and picks on the beat.
       const hold = this.bassHoldState;
-      hold.strumOffset = -0.55 + this.beatPulse * 0.35;
+      hold.pickAcross = (BASS_PICK_REST - this.beatPulse * BASS_PICK_TRAVEL) * spec.stringSpanBridge * 0.5;
       this.bassistHold.poseArms(this.bassistModel, this.bassMount, spec, stance, hold, dt, this.bassPick ?? undefined);
 
       this.bassistStrap?.update(this.bassistModel, this.bassistModel, this.bassMount, spec);
@@ -1022,12 +1051,10 @@ export class StageScene {
     this.arena.update(this.elapsed, this.beatPulse, this.hype);
 
     this.crowd.update(dt, this.elapsed, this.playerX, this.playerZ, this.hype, this.beatPulse);
-    // The first-person hands are not posed while another view is shown, which leaves them time to get ready.
-    if (inPreview || this.cameraMode !== 1) this.povViewmodel.prepareWhileHidden();
-    this.updateCamera(dt, speedRatio);
+    this.updateCamera(dt);
   }
 
-  private updateCamera(dt: number, speedRatio: number): void {
+  private updateCamera(dt: number): void {
     if (this.previewMode !== 'off') {
       if (this.previewMode === 'guitar') {
         this.tmpCamDesired.set(
@@ -1054,25 +1081,15 @@ export class StageScene {
     const yaw = this.lookYaw;
 
     if (this.cameraMode === 1) {
-      const walking = speedRatio > 0.05;
-      this.povWalkBob += dt * (walking ? 9.0 : 1.6);
-      const bobY = walking ? Math.sin(this.povWalkBob * 2) * 0.025 * speedRatio : 0;
-      // The eye sits slightly ahead of the body's axis, along the facing direction.
-      this.camera.position.set(
-        this.playerX + Math.sin(yaw) * POV_EYE_FORWARD,
-        STAGE_Y + POV_EYE_HEIGHT + bobY,
-        this.playerZ + Math.cos(yaw) * POV_EYE_FORWARD
-      );
+      // The lead was posed for this gaze earlier in the frame; the camera is its eyes.
+      const heading = yaw + this.headTurn();
       const cosPitch = Math.cos(this.lookPitch);
+      this.camera.position.copy(this.guitarist.eye);
       this.camera.lookAt(
-        this.camera.position.x + Math.sin(yaw) * cosPitch,
+        this.camera.position.x + Math.sin(heading) * cosPitch,
         this.camera.position.y + Math.sin(this.lookPitch),
-        this.camera.position.z + Math.cos(yaw) * cosPitch
+        this.camera.position.z + Math.cos(heading) * cosPitch
       );
-
-      // Solved after the camera is placed so the arms never trail the view by a frame.
-      this.povViewmodel.setLookPitch(this.lookPitch);
-      this.povViewmodel.update(dt, speedRatio, this.beatPulse);
       return;
     }
 

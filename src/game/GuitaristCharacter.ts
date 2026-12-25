@@ -5,9 +5,9 @@ import { applyCharacterAppearance, DEFAULT_APPEARANCE, removeHeadAccessories, ty
 import { disposeSkeletons } from '../engine/HumanIK';
 import type { FretShape } from '../theory/tunings';
 import { chordBankFingerings, fingeringOn, REST_FRET } from './FrettingHand';
-import { StandingGuitarHold, strumOffsetFor, type GuitarHoldState, type GuitarWear } from './GuitarHoldPose';
+import { createGuitarPickMesh, StandingGuitarHold, type GuitarHoldState, type GuitarWear } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
-import { createGuitarPickMesh } from './PovViewmodel';
+import { PickStroke } from './PickStroke';
 
 type AnimState = 'idle' | 'walk' | 'run';
 
@@ -23,6 +23,98 @@ const STRAPPED: GuitarWear = {
   lift: 0,
   away: 0,
 };
+
+/**
+ * How the lead holds the guitar while the player looks down at it through the lead's own eyes: as a
+ * guitarist does to watch the hands, the top is tipped back toward the face and the neck raised, and
+ * the whole instrument comes up and a little out from the body. A strapped guitar's fretboard faces
+ * the audience; seen from above it is no more than its edge.
+ */
+const WATCHED_FACE_UP = -0.9;
+const WATCHED_NECK_FORWARD = 0.1;
+const WATCHED_NECK_RISE = 0.45;
+const WATCHED: GuitarWear = {
+  attitude: new THREE.Quaternion().setFromEuler(new THREE.Euler(WATCHED_FACE_UP, WATCHED_NECK_FORWARD, WATCHED_NECK_RISE, 'ZYX')),
+  lift: 0.12,
+  away: 0.04,
+};
+/** Seconds the guitar takes from one way of being worn to the other. */
+const WEAR_CHANGE_S = 0.3;
+
+/** Share of a look down or aside that the neck takes; the head takes all of it. */
+const NECK_SHARE_OF_GAZE = 0.4;
+/** Seconds over which the eyes even out the head's bobbing in the body's animations. */
+const EYE_SMOOTHING_S = 0.12;
+/** Metres the eyes are ahead of the foremost point of the face, so that no part of the head comes into their view. */
+const EYE_AHEAD_OF_FACE = 0.015;
+/** Height of the eyes above the tip of the nose, as a share of the height of the crown above it. */
+const EYE_ABOVE_NOSE_SHARE = 0.3;
+/** Half width of the strip down the middle of the face in which the tip of the nose is looked for, and its height above the head's joint as a share of the crown's. */
+const NOSE_STRIP_HALF_WIDTH = 0.02;
+const NOSE_STRIP_TOP_SHARE = 0.6;
+/** Meshes that are not the face itself: they may stand out further than the nose. */
+const NOT_FACE_PATTERN = /hair|ponytail|brow|lash|beard/i;
+/** Eyes above and ahead of the head's joint for a rig whose face cannot be measured. */
+const DEFAULT_EYE_OFFSET = new THREE.Vector3(0, 0.08, 0.17);
+/** Skin weight on the head from which a vertex counts as part of it. */
+const HEAD_WEIGHT_THRESHOLD = 0.5;
+
+const IDENTITY_ROTATION = new THREE.Quaternion();
+const gazeEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const gazeRotation = new THREE.Quaternion();
+const neckGaze = new THREE.Quaternion();
+const rootRotation = new THREE.Quaternion();
+const parentRotation = new THREE.Quaternion();
+const headPosition = new THREE.Vector3();
+const eyeAhead = new THREE.Vector3();
+
+/** Turns `bone` so that its world rotation is `rotation`; its parent's world matrix must be current. */
+function setWorldRotation(bone: THREE.Object3D, rotation: THREE.Quaternion): void {
+  if (bone.parent) bone.parent.getWorldQuaternion(parentRotation).invert();
+  else parentRotation.identity();
+  bone.quaternion.copy(parentRotation).multiply(rotation);
+}
+
+/**
+ * Where the eyes are from the head's joint with the head upright, in the space of `root` (which
+ * the rig faces +Z in, in its bind pose): level with the eyes, just ahead of the tip of the nose.
+ */
+function measureEyeOffset(root: THREE.Object3D, model: THREE.Object3D, head: THREE.Object3D): THREE.Vector3 {
+  root.updateMatrixWorld(true);
+  const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const headInRoot = head.getWorldPosition(new THREE.Vector3()).applyMatrix4(toRoot);
+  const points: number[] = [];
+  const vertex = new THREE.Vector3();
+  let crown = 0;
+  model.traverse((obj) => {
+    const mesh = obj as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || NOT_FACE_PATTERN.test(mesh.name)) return;
+    const skinIndex = mesh.geometry.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
+    const skinWeight = mesh.geometry.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
+    if (!skinIndex || !skinWeight) return;
+    const onHead = mesh.skeleton.bones.map((bone) => {
+      for (let b: THREE.Object3D | null = bone; b; b = b.parent) if (b === head) return true;
+      return false;
+    });
+    for (let v = 0; v < skinIndex.count; v++) {
+      let weight = 0;
+      for (let k = 0; k < 4; k++) if (onHead[skinIndex.getComponent(v, k)]) weight += skinWeight.getComponent(v, k);
+      if (weight < HEAD_WEIGHT_THRESHOLD) continue;
+      mesh.getVertexPosition(v, vertex).applyMatrix4(mesh.matrixWorld).applyMatrix4(toRoot).sub(headInRoot);
+      crown = Math.max(crown, vertex.y);
+      if (Math.abs(vertex.x) < NOSE_STRIP_HALF_WIDTH) points.push(vertex.y, vertex.z);
+    }
+  });
+  let noseY = 0;
+  let noseZ = -Infinity;
+  for (let i = 0; i < points.length; i += 2) {
+    if (points[i] < 0 || points[i] > crown * NOSE_STRIP_TOP_SHARE || points[i + 1] <= noseZ) continue;
+    noseY = points[i];
+    noseZ = points[i + 1];
+  }
+  if (noseZ === -Infinity) return DEFAULT_EYE_OFFSET.clone();
+  return new THREE.Vector3(0, noseY + (crown - noseY) * EYE_ABOVE_NOSE_SHARE, noseZ + EYE_AHEAD_OF_FACE);
+}
 
 /**
  * Full-Body Photorealistic Lead Guitarist (TPS, Front, & Launch Preview views):
@@ -44,13 +136,34 @@ export class GuitaristCharacter {
   private guitarSpec: GuitarGeometrySpec;
 
   private hold!: StandingGuitarHold;
-  private readonly holdState: GuitarHoldState = { fingering: null, restFret: REST_FRET, strumOffset: 0 };
+  private readonly holdState: GuitarHoldState = { fingering: null, restFret: REST_FRET, pickAcross: 0, pickLift: 0 };
+  private readonly pickStroke = new PickStroke();
   /** Chord shape the fretting hand holds; null until the first chord is played. */
   private heldShape: FretShape | null = null;
   private headBone: THREE.Object3D | undefined;
+  private neckBone: THREE.Object3D | undefined;
+  /** Rotations of the head and neck joints in the root's space with the head upright and facing ahead. */
+  private readonly headUpright = new THREE.Quaternion();
+  private readonly neckUpright = new THREE.Quaternion();
+  /** The eyes from the head's joint, in the head's own upright frame (see measureEyeOffset). */
+  private readonly eyeOffset = new THREE.Vector3();
+
+  /**
+   * Where the player's eyes are while the stage is seen through them (world space; see setFirstPerson).
+   * Current after update.
+   */
+  public readonly eye = new THREE.Vector3();
+  private firstPerson = false;
+  /** Share of the way from the strapped guitar to the watched one. */
+  private wearShare = 0;
+  /** Where the eyes look, relative to the way the body faces: radians up (down is negative) and to the player's left. */
+  private gazePitch = 0;
+  private gazeTurn = 0;
+  /** The head's joint in the root's space, less the height of a jump, with its bobbing evened out. */
+  private readonly steadyHead = new THREE.Vector3();
+  private headIsSteady = false;
 
   private strumEnergy = 0;
-  private strumDir = 1;
   private jumpHeight = 0;
   private jumpVelocity = 0;
   private rockPoseTimer = 0;
@@ -98,9 +211,11 @@ export class GuitaristCharacter {
     this.actions.idle.play();
 
     this.headBone = this.model.getObjectByName('Head');
+    this.neckBone = this.model.getObjectByName('Neck');
     // Measured now, while the fresh clone is still in its bind pose.
     this.hold = new StandingGuitarHold(this.model, [charAsset.clips.idle, charAsset.clips.walk, charAsset.clips.run]);
     this.hold.prepareFingerings(chordBankFingerings(this.guitarSpec));
+    this.measureHead();
 
     applyCharacterAppearance(this.model, appearance);
   }
@@ -115,10 +230,73 @@ export class GuitaristCharacter {
     this.guitarModelSlot.clear();
     this.guitarModelSlot.add(guitar.root.clone());
     this.guitarSpec = guitar.spec;
+    this.pickStroke.rest(guitar.spec);
     // The first guitar is set before there is a character to hold it; setCharacter announces for that one.
     if (this.model) this.hold.prepareFingerings(chordBankFingerings(guitar.spec));
     // The same shape is fingered differently on a bass.
     if (this.heldShape) this.holdShape(this.heldShape);
+  }
+
+  /** Reads, from the rig in its bind pose, how its head and neck sit when upright and where its eyes are. */
+  private measureHead(): void {
+    this.headIsSteady = false;
+    const head = this.headBone;
+    if (!head) {
+      this.eyeOffset.copy(DEFAULT_EYE_OFFSET);
+      return;
+    }
+    this.eyeOffset.copy(measureEyeOffset(this.root, this.model, head));
+    this.root.getWorldQuaternion(rootRotation).invert();
+    head.getWorldQuaternion(this.headUpright).premultiply(rootRotation);
+    this.neckBone?.getWorldQuaternion(this.neckUpright).premultiply(rootRotation);
+  }
+
+  /**
+   * Whether the stage is seen through the lead's own eyes. The lead then holds the guitar up to be
+   * watched and turns the head the way the eyes look (see setGaze); `eye` is where they are.
+   */
+  public setFirstPerson(firstPerson: boolean): void {
+    if (firstPerson && !this.firstPerson) this.headIsSteady = false;
+    this.firstPerson = firstPerson;
+  }
+
+  /** Where the eyes look in first person, relative to the way the body faces: radians up (down is negative) and to the player's left. */
+  public setGaze(pitch: number, turn: number): void {
+    this.gazePitch = pitch;
+    this.gazeTurn = turn;
+  }
+
+  /**
+   * Turns the head and neck the way the eyes look and finds the eyes. They ride on the head's
+   * joint with its bobbing evened out and never take its rotation from an animation, so walking
+   * and running do not shake the view; a jump they follow at once.
+   */
+  private poseGaze(dt: number): void {
+    const head = this.headBone;
+    if (!head) {
+      this.eye.copy(DEFAULT_EYE_OFFSET).setY(DEFAULT_EYE_OFFSET.y + 1.5 + this.jumpHeight);
+      this.root.localToWorld(this.eye);
+      return;
+    }
+    this.root.getWorldQuaternion(rootRotation);
+    gazeRotation.setFromEuler(gazeEuler.set(-this.gazePitch, this.gazeTurn, 0));
+    const neck = this.neckBone;
+    if (neck) {
+      neckGaze.slerpQuaternions(IDENTITY_ROTATION, gazeRotation, NECK_SHARE_OF_GAZE).premultiply(rootRotation).multiply(this.neckUpright);
+      setWorldRotation(neck, neckGaze);
+      neck.updateWorldMatrix(false, false);
+    }
+    setWorldRotation(head, neckGaze.copy(rootRotation).multiply(gazeRotation).multiply(this.headUpright));
+    (neck ?? head).updateWorldMatrix(false, true);
+
+    this.root.worldToLocal(head.getWorldPosition(headPosition));
+    headPosition.y -= this.jumpHeight;
+    if (this.headIsSteady) this.steadyHead.lerp(headPosition, 1 - Math.exp(-dt / EYE_SMOOTHING_S));
+    else this.steadyHead.copy(headPosition);
+    this.headIsSteady = true;
+    this.eye.copy(this.steadyHead).add(eyeAhead.copy(this.eyeOffset).applyQuaternion(gazeRotation));
+    this.eye.y += this.jumpHeight;
+    this.root.localToWorld(this.eye);
   }
 
   public setVisible(visible: boolean): void {
@@ -132,13 +310,14 @@ export class GuitaristCharacter {
   /** Strums the chord shape `frets`, which the fretting hand moves to. */
   public triggerStrum(direction: 'down' | 'up', frets: FretShape): void {
     this.strumEnergy = 1.0;
-    this.strumDir = direction === 'down' ? 1 : -1;
+    this.pickStroke.strum(this.guitarSpec, frets, direction);
     this.holdShape(frets);
   }
 
-  /** Picks one string of the chord shape `frets`. */
-  public triggerStringPluck(frets: FretShape): void {
+  /** Picks string `stringIdx` (0 is the high E) of the chord shape `frets`. */
+  public triggerStringPluck(frets: FretShape, stringIdx: number): void {
     this.strumEnergy = Math.max(this.strumEnergy, 0.72);
+    this.pickStroke.pluck(this.guitarSpec, stringIdx);
     this.holdShape(frets);
   }
 
@@ -192,10 +371,13 @@ export class GuitaristCharacter {
     this.model.position.y = this.jumpHeight;
 
     this.strumEnergy = Math.max(0, this.strumEnergy - dt * 3.4);
+    this.pickStroke.update(dt);
+    const wearStep = dt / WEAR_CHANGE_S;
+    this.wearShare = THREE.MathUtils.clamp(this.wearShare + (this.firstPerson ? wearStep : -wearStep), 0, 1);
 
     if (!this.model.visible) return;
 
-    if (this.headBone) {
+    if (this.headBone && !this.firstPerson) {
       const nod = beatPulse * 0.1 + this.strumEnergy * 0.08 + (this.rockPoseTimer > 0 ? -0.14 : 0);
       this.headBone.rotation.x += nod * (0.5 + hype * 0.5);
     }
@@ -207,11 +389,19 @@ export class GuitaristCharacter {
     this.guitarPivot.rotation.set(strumKick * 0.02, 0, this.rockTilt + strumKick * 0.03);
 
     this.root.updateMatrixWorld(true);
-    const stance = this.hold.frettingStance(this.root, spec, STRAPPED);
-    this.hold.hangGuitar(this.root, this.guitarPivot, this.guitarMount, spec, STRAPPED);
+    if (this.firstPerson) this.poseGaze(dt);
 
-    this.holdState.strumOffset = strumOffsetFor(this.strumEnergy, this.strumDir);
+    // The fretting hand holds what it has worked out for the nearer of the two ways of wearing the
+    // guitar, and uses its spare moments on the other, so that changing the view finds it ready.
+    const share = THREE.MathUtils.smoothstep(this.wearShare, 0, 1);
+    const worn = share < 0.5 ? STRAPPED : WATCHED;
+    const stance = this.hold.frettingStance(this.root, spec, worn);
+    this.hold.hangGuitar(this.root, this.guitarPivot, this.guitarMount, spec, STRAPPED, WATCHED, share);
+
+    this.holdState.pickAcross = this.pickStroke.across;
+    this.holdState.pickLift = this.pickStroke.lift;
     this.hold.poseArms(this.root, this.guitarMount, spec, stance, this.holdState, dt, this.pickMesh);
+    this.hold.prepareFrettingStance(this.root, spec, worn === STRAPPED ? WATCHED : STRAPPED, this.holdState.restFret);
 
     this.strapRig.update(this.root, this.model, this.guitarMount, spec);
   }

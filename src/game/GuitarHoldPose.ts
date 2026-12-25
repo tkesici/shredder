@@ -53,10 +53,28 @@ class GuitarFrame {
 
 /** Finger thickness as a fraction of its bone length; rigs with bigger hands have thicker fingers. */
 const FINGER_RADIUS_RATIO = 0.088;
-/** How far past the outer strings the pick travels in a full strum. */
-const STRUM_OVERSHOOT = 0.012;
 /** Distance from the pick mesh's centre to its playing tip (see createGuitarPickMesh). */
 const PICK_TIP_FROM_CENTRE = 0.0135;
+
+/** A plectrum: local -Y is its playing tip, local Z the normal of its flat faces. */
+export function createGuitarPickMesh(): THREE.Mesh {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -0.015);
+  shape.bezierCurveTo(0.012, -0.003, 0.011, 0.011, 0, 0.012);
+  shape.bezierCurveTo(-0.011, 0.011, -0.012, -0.003, 0, -0.015);
+
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.0012, bevelEnabled: false });
+  geo.center();
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: 0xb45309,
+    roughness: 0.22,
+    metalness: 0.04,
+    clearcoat: 0.85,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'GuitarPick';
+  return mesh;
+}
 
 /** How far the hand turns from its neutral direction toward the forearm, so the wrist is not over-bent. */
 const WRIST_FOLLOW = 0.5;
@@ -83,17 +101,13 @@ const SLEEVE_CLEARANCE = 0.004;
 const FRETTING_ELBOW_POLE = new THREE.Vector3(0.5, -0.8, -0.35);
 const PICKING_ELBOW_POLE = new THREE.Vector3(-0.75, 0.2, -0.6);
 
-/** Where the pick waits between strums, as a strum offset (bass side negative). */
-const PICK_REST_OFFSET = -0.25;
-
 /**
- * Pick position across the strings (-1 .. +1) for a strum that was triggered with energy 1 and has
- * decayed to `strumEnergy`; `direction` is +1 for a down-stroke and -1 for an up-stroke.
+ * Where the pick is taken to be when the elbow's place is decided, as a share of the way from the
+ * middle of the strings to the outer bass string: a stroke then pivots the forearm about a steady elbow.
  */
-export function strumOffsetFor(strumEnergy: number, direction: number): number {
-  const swing = Math.sin((1 - strumEnergy) * Math.PI * 1.45) * strumEnergy * direction;
-  return THREE.MathUtils.clamp(PICK_REST_OFFSET + swing, -1, 1);
-}
+const ELBOW_SETTLED_AT_STRINGS_SHARE = 0.25;
+/** Radians the hand turns at the wrist, toward the side the pick is on, per metre the pick is from the middle of the strings. */
+const WRIST_TURN_PER_METRE = 5;
 
 const frame = new GuitarFrame();
 
@@ -228,7 +242,8 @@ function forearmClearance(arm: ArmRig, spec: GuitarGeometrySpec, scale: number):
  * tip, so the pick stays on the strings whatever the proportions of the hand, and the elbow is swung
  * forward just far enough for the sleeve to clear the edge of the guitar body.
  *
- * @param strumOffset pick position across the strings, -1 (past the bass string) .. +1 (past the treble string)
+ * @param pickAcross guitar-space Y of the pick's tip relative to the neck's centre line (bass side positive)
+ * @param pickLift metres the pick's tip is above the plane of the strings
  * @param elbowPole world-space direction the elbow should bend toward when nothing is in the way
  * @param pick optional pick object; it is positioned in world space wherever it is parented
  */
@@ -236,7 +251,8 @@ export function posePickingArm(
   arm: ArmRig,
   guitarMatrixWorld: THREE.Matrix4,
   spec: GuitarGeometrySpec,
-  strumOffset: number,
+  pickAcross: number,
+  pickLift: number,
   elbowPole: THREE.Vector3,
   pick?: THREE.Object3D
 ): void {
@@ -247,16 +263,15 @@ export function posePickingArm(
   const fingerRadius = fingerLength(arm, 1) * FINGER_RADIUS_RATIO * scale;
   const indexProximal = index.lengths[0] * scale;
 
-  const halfSweep = spec.stringSpanBridge * 0.5 + STRUM_OVERSHOOT;
   const stringZ = spec.stringZ;
 
   // Neutral hand: along the strings pointing at the neck, dropped toward the treble side.
   frame.direction(PICK_HAND_FORWARD.x, PICK_HAND_FORWARD.y, PICK_HAND_FORWARD.z, handForward);
 
   // Swing the elbow from its relaxed direction toward the front of the guitar until the sleeve clears
-  // the body. This is decided with the pick at rest, so a strum pivots the forearm about a steady
-  // elbow, and bisection keeps the result continuous from frame to frame.
-  frame.point(spec.pickupX, spec.neckCenterY - PICK_REST_OFFSET * halfSweep, stringZ, anchorPoint);
+  // the body. This is decided with the pick at one place over the strings, so a strum pivots the
+  // forearm about a steady elbow, and bisection keeps the result continuous from frame to frame.
+  frame.point(spec.pickupX, spec.neckCenterY + ELBOW_SETTLED_AT_STRINGS_SHARE * spec.stringSpanBridge * 0.5, stringZ, anchorPoint);
   aimPickingHand(arm, scale);
   frame.direction(ELBOW_SWING_GOAL.x, ELBOW_SWING_GOAL.y, ELBOW_SWING_GOAL.z, swivelGoal);
   const sleeveMargin = SLEEVE_CLEARANCE * scale;
@@ -275,14 +290,16 @@ export function posePickingArm(
     swivelPole.copy(elbowPole).lerp(swivelGoal, high);
   }
 
-  frame.point(spec.pickupX, spec.neckCenterY - strumOffset * halfSweep, stringZ, anchorPoint);
+  frame.point(spec.pickupX, spec.neckCenterY + pickAcross, stringZ + pickLift, anchorPoint);
   aimPickingHand(arm, scale);
   predictArm(swivelPole);
 
-  // Let the hand follow the forearm part of the way so the wrist stays relaxed, then re-aim the pick.
+  // Let the hand follow the forearm part of the way so the wrist stays relaxed, and turn at the
+  // wrist with the stroke: a strum is made by the wrist as much as by the forearm. Then re-aim the pick.
   forearmDir.copy(wristPos).sub(elbowPos);
   forearmDir.addScaledVector(handPalm, -forearmDir.dot(handPalm)).normalize();
   handForward.lerp(forearmDir, WRIST_FOLLOW).normalize();
+  handForward.applyAxisAngle(handPalm, -pickAcross * WRIST_TURN_PER_METRE);
   aimPickingHand(arm, scale);
   placeHand(arm, swivelPole);
 
@@ -323,7 +340,7 @@ export function posePickingArm(
 
 /** Gap kept between the back of the guitar and the body surface. */
 const BODY_CLEARANCE = 0.016;
-/** Thigh radius used to keep the lower bout off the legs while walking. */
+/** Thigh radius used to keep the lower bout off the legs while walking and running. */
 const THIGH_RADIUS = 0.105;
 const BACK_SAMPLE_COLUMNS = 7;
 const BACK_SAMPLE_ROWS = 6;
@@ -436,6 +453,37 @@ class ClipPoser {
   }
 }
 
+const thighAxis = new THREE.Vector3();
+
+/**
+ * Z of the front of a thigh on the line along Z through (x, y), or null where that line misses the
+ * thigh: a round limb of THIGH_RADIUS from the hip joint to the knee joint, rounded off at the knee.
+ * A raised thigh leans forward, and its front is then further out than its axis by more than its radius.
+ */
+function thighFrontZ(x: number, y: number, hip: THREE.Vector3, knee: THREE.Vector3): number | null {
+  const length = thighAxis.subVectors(knee, hip).length();
+  if (length < 1e-3) return null;
+  thighAxis.divideScalar(length);
+  const fromHipX = x - hip.x;
+  const fromHipY = y - hip.y;
+  // Points (x, y, hip.z + depth) at THIGH_RADIUS from the thigh's axis: a quadratic in depth.
+  const alongFlat = fromHipX * thighAxis.x + fromHipY * thighAxis.y;
+  const a = 1 - thighAxis.z * thighAxis.z;
+  const b = -2 * alongFlat * thighAxis.z;
+  const c = fromHipX * fromHipX + fromHipY * fromHipY - alongFlat * alongFlat - THIGH_RADIUS * THIGH_RADIUS;
+  const discriminant = b * b - 4 * a * c;
+  if (a > 1e-4 && discriminant >= 0) {
+    const depth = (-b + Math.sqrt(discriminant)) / (2 * a);
+    const along = alongFlat + depth * thighAxis.z;
+    if (along >= 0 && along <= length) return hip.z + depth;
+    if (along < 0) return null;
+  }
+  const fromKneeX = x - knee.x;
+  const fromKneeY = y - knee.y;
+  const inKnee = THIGH_RADIUS * THIGH_RADIUS - fromKneeX * fromKneeX - fromKneeY * fromKneeY;
+  return inKnee > 0 ? knee.z + Math.sqrt(inKnee) : null;
+}
+
 /**
  * A way of wearing the guitar. Each object stands for one way, and what is measured for it is
  * kept under it.
@@ -447,6 +495,13 @@ export interface GuitarWear {
   readonly lift: number;
   /** Metres it is held out from the body, on top of the gap it always keeps. */
   readonly away: number;
+}
+
+/** A way of wearing that can be set: for the moments between two ways. */
+interface WearBetween {
+  attitude: THREE.Quaternion;
+  lift: number;
+  away: number;
 }
 
 const NO_TURN = new THREE.Quaternion();
@@ -464,8 +519,9 @@ export interface GuitarHoldState {
   /** What the fretting hand holds; null lets it idle with its index finger over `restFret`. */
   fingering: Fingering | null;
   restFret: number;
-  /** Pick position across the strings, -1 .. +1 (bass side to treble side; see strumOffsetFor). */
-  strumOffset: number;
+  /** Guitar-space Y of the pick's tip relative to the neck's centre line (bass side positive), and metres it is above the strings' plane. */
+  pickAcross: number;
+  pickLift: number;
 }
 
 /**
@@ -508,6 +564,7 @@ export class StandingGuitarHold {
   private readonly surface = new THREE.Vector3();
   private readonly anchorOffset = new THREE.Vector3();
   private readonly pole = new THREE.Vector3();
+  private readonly between: WearBetween = { attitude: new THREE.Quaternion(), lift: 0, away: 0 };
 
   /**
    * `clips` are the animations the body will play, the one it rests in first: the fretting hand's
@@ -550,18 +607,29 @@ export class StandingGuitarHold {
    * Turns `mount` (the node whose local space is normalised guitar space) as `wear` has the guitar
    * and positions `pivot` (its parent, a child of `characterRoot`; its own rotation is left alone)
    * so that the guitar hangs at the hip with its back just clear of the torso and thighs.
+   * `toward` and `share` (0 .. 1) put it that share of the way to another way of wearing it.
    */
   public hangGuitar(
     characterRoot: THREE.Object3D,
     pivot: THREE.Object3D,
     mount: THREE.Object3D,
     spec: GuitarGeometrySpec,
-    wear: GuitarWear
+    wear: GuitarWear,
+    toward: GuitarWear = wear,
+    share = 0
   ): void {
     if (!this.hips || !this.spine2) return;
-    mount.quaternion.copy(wear.attitude);
+    let worn = share >= 1 ? toward : wear;
+    if (share > 0 && share < 1 && toward !== wear) {
+      const between = this.between;
+      between.attitude.slerpQuaternions(wear.attitude, toward.attitude, share);
+      between.lift = wear.lift + (toward.lift - wear.lift) * share;
+      between.away = wear.away + (toward.away - wear.away) * share;
+      worn = between;
+    }
+    mount.quaternion.copy(worn.attitude);
     this.readBody(characterRoot, this.hips, this.spine2);
-    this.solveHang(spec, pivot.quaternion, wear, pivot.position);
+    this.solveHang(spec, pivot.quaternion, worn, pivot.position);
     pivot.updateMatrixWorld(true);
   }
 
@@ -606,6 +674,17 @@ export class StandingGuitarHold {
   /** Announces fingerings the player is likely to hold on the guitar in use (see FrettingHand.prepare). */
   public prepareFingerings(fingerings: readonly Fingering[]): void {
     this.frettingHand?.prepare(fingerings);
+  }
+
+  /**
+   * Lets the fretting hand use a spare moment on what it was announced for a way of wearing the
+   * guitar it is not posed in now (see FrettingHand.prepareAhead). `characterRoot`'s world matrix
+   * must be current.
+   */
+  public prepareFrettingStance(characterRoot: THREE.Object3D, spec: GuitarGeometrySpec, wear: GuitarWear, restFret: number): void {
+    if (!this.frettingHand) return;
+    const stance = this.frettingStance(characterRoot, spec, wear);
+    if (stance) this.frettingHand.prepareAhead(stance, restFret);
   }
 
   /** See FrettingHand.settle. */
@@ -699,7 +778,7 @@ export class StandingGuitarHold {
     }
     if (this.rightArm) {
       this.pole.copy(PICKING_ELBOW_POLE).applyQuaternion(this.rootRotation);
-      posePickingArm(this.rightArm, mount.matrixWorld, spec, state.strumOffset, this.pole, pick);
+      posePickingArm(this.rightArm, mount.matrixWorld, spec, state.pickAcross, state.pickLift, this.pole, pick);
     }
   }
 
@@ -746,14 +825,8 @@ export class StandingGuitarHold {
       }
 
       for (const { hipPos, kneePos } of this.thighs) {
-        if (this.sample.y > hipPos.y) continue;
-        const along = (hipPos.y - this.sample.y) / Math.max(1e-3, hipPos.y - kneePos.y);
-        if (along > 1) continue;
-        const axisX = THREE.MathUtils.lerp(hipPos.x, kneePos.x, along);
-        const axisZ = THREE.MathUtils.lerp(hipPos.z, kneePos.z, along);
-        const dx = this.sample.x - axisX;
-        if (Math.abs(dx) >= THIGH_RADIUS) continue;
-        shift = Math.max(shift, axisZ + Math.sqrt(THIGH_RADIUS * THIGH_RADIUS - dx * dx) - this.sample.z);
+        const front = thighFrontZ(this.sample.x, this.sample.y, hipPos, kneePos);
+        if (front !== null) shift = Math.max(shift, front - this.sample.z);
       }
     }
     return shift === -Infinity ? 0 : shift + BODY_CLEARANCE;
