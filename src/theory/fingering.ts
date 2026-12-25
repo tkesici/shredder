@@ -31,6 +31,13 @@ export interface Fingering {
 export const OPEN_FINGERING: Fingering = { placements: [], openStrings: 0, simpler: null };
 
 const FINGER_COUNT = 4;
+/**
+ * Frets a finger may be above the one it would have with one finger per fret from the lowest
+ * fretted fret: what a hand does without thinking, and what it can still be asked to do before a
+ * note is given up.
+ */
+const EASY_STRETCH_FRETS = 1;
+const WIDE_STRETCH_FRETS = 2;
 /** Frets are encoded as base-26 digits (muted -1 .. fret 24), which keeps a shape's key inside 31 bits. */
 const KEY_RADIX = 26;
 const BASS_STRING_COUNT = 4;
@@ -95,10 +102,18 @@ const STANDARD_FINGERINGS: ReadonlyArray<readonly [FretShape, readonly FingerPla
 
 /**
  * One finger per fret counted from the lowest fretted fret; notes sharing a fret take consecutive
- * fingers from the bass side. With `barreLowest` the index lies across every string stopped at the
- * lowest fret. Returns null when the shape needs a fifth finger.
+ * fingers from the bass side. Where that would run out of fingers, the notes still to come keep
+ * the last fingers and the ones before them are taken by lower fingers, each stretching up by at
+ * most `maxStretch` frets. With `barreLowest` the index lies across every string stopped at the
+ * lowest fret. Returns null when the shape needs a fifth finger or a wider stretch.
  */
-function assignFingers(frets: FretShape, lowestFret: number, highestFret: number, barreLowest: boolean): FingerPlacement[] | null {
+function assignFingers(
+  frets: FretShape,
+  lowestFret: number,
+  highestFret: number,
+  barreLowest: boolean,
+  maxStretch: number
+): FingerPlacement[] | null {
   const placements: FingerPlacement[] = [];
   let nextFinger = 1;
   if (barreLowest) {
@@ -113,14 +128,20 @@ function assignFingers(frets: FretShape, lowestFret: number, highestFret: number
     nextFinger = 2;
   }
 
-  for (let fret = barreLowest ? lowestFret + 1 : lowestFret; fret <= highestFret; fret++) {
-    let finger = Math.max(nextFinger, fret - lowestFret + 1);
+  const firstFret = barreLowest ? lowestFret + 1 : lowestFret;
+  let remaining = 0;
+  for (const fret of frets) {
+    if (fret >= firstFret) remaining++;
+  }
+  for (let fret = firstFret; fret <= highestFret; fret++) {
     for (let s = STRING_COUNT - 1; s >= 0; s--) {
       if (frets[s] !== fret) continue;
-      if (finger > FINGER_COUNT) return null;
+      const perFret = fret - lowestFret + 1;
+      const finger = Math.max(nextFinger, Math.min(perFret, FINGER_COUNT - remaining + 1));
+      if (finger > FINGER_COUNT || perFret - finger > maxStretch) return null;
       placements.push(tip(finger as FingerNumber, s + 1, fret));
-      finger++;
-      nextFinger = finger;
+      nextFinger = finger + 1;
+      remaining--;
     }
   }
   return placements;
@@ -162,21 +183,25 @@ function deriveFingering(frets: FretShape): Fingering {
 
   let stoppedAtLowest = 0;
   let bassMost = -1;
-  let trebleMost = -1;
   for (let s = 0; s < STRING_COUNT; s++) {
     if (frets[s] !== lowestFret) continue;
     stoppedAtLowest++;
-    if (trebleMost < 0) trebleMost = s;
     bassMost = s;
   }
+  // A barring index comes over the treble edge of the neck and lies on every string from the first
+  // to the bass-most one it stops, so an open string anywhere under it would be silenced.
   let openUnderBarre = false;
-  for (let s = trebleMost; s <= bassMost; s++) openUnderBarre ||= frets[s] === 0;
+  for (let s = 0; s <= bassMost; s++) openUnderBarre ||= frets[s] === 0;
 
+  // A barre where the lowest fret takes one, else a finger per note; a wide stretch before a barre
+  // that silences an open string, and that before notes are flattened together or dropped.
   const canBarre = stoppedAtLowest >= 2;
   const placements =
-    (canBarre && !openUnderBarre ? assignFingers(frets, lowestFret, highestFret, true) : null) ??
-    assignFingers(frets, lowestFret, highestFret, false) ??
-    (canBarre ? assignFingers(frets, lowestFret, highestFret, true) : null) ??
+    (canBarre && !openUnderBarre ? assignFingers(frets, lowestFret, highestFret, true, EASY_STRETCH_FRETS) : null) ??
+    assignFingers(frets, lowestFret, highestFret, false, EASY_STRETCH_FRETS) ??
+    (canBarre && !openUnderBarre ? assignFingers(frets, lowestFret, highestFret, true, WIDE_STRETCH_FRETS) : null) ??
+    assignFingers(frets, lowestFret, highestFret, false, WIDE_STRETCH_FRETS) ??
+    (canBarre ? assignFingers(frets, lowestFret, highestFret, true, WIDE_STRETCH_FRETS) : null) ??
     assignCompressed(frets, lowestFret, highestFret);
   return { placements, openStrings: openStringsOf(frets), simpler: null };
 }
