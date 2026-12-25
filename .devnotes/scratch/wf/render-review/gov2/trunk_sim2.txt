@@ -1,0 +1,15 @@
+
+# fill-bound: 12 ms normally, 45 ms during 60..210 s (60 Hz)
+  final 1.00/T0, 22 changes: 61s:0.85/T0 62s:0.72/T0 63s:0.61/T0 64s:0.55/T0 65s:0.55/T1 66s:0.55/T2 70s:0.65/T2 71s:0.55/T2 79s:0.65/T2 80s:0.55/T2 96s:0.65/T2 97s:0.55/T2 129s:0.65/T2 130s:0.55/T2 194s:0.65/T2 195s:0.55/T2 323s:0.65/T2 327s:0.76/T2 331s:0.90/T2 335s:1.00/T2 343s:1.00/T1 351s:1.00/T0
+
+# fill-bound: 12 ms normally, 80 ms during 60..210 s (reaches tiers) (60 Hz)
+  final 1.00/T0, 12 changes: 61s:0.85/T0 62s:0.72/T0 63s:0.61/T0 64s:0.55/T0 65s:0.55/T1 66s:0.55/T2 67s:0.55/T1 214s:0.65/T1 218s:0.76/T1 222s:0.90/T1 226s:1.00/T1 234s:1.00/T0
+
+# shadow/vertex-bound unquantised (fill 10%): 23.5 ms full, 20.5 reduced, 17.5 minimal at scale 1
+  final 1.00/T1, 9 changes: 1s:0.85/T0 2s:0.72/T0 4s:0.61/T0 5s:0.55/T2 9s:0.65/T2 13s:0.76/T2 17s:0.90/T2 21s:1.00/T2 29s:1.00/T1
+
+# shadow/vertex-bound 60 Hz (fill 10%): 34 ms full, 29.5 reduced, 25 minimal
+  final 0.85/T0, 6 changes: 1s:0.85/T0 2s:0.72/T0 3s:0.61/T0 4s:0.55/T0 5s:0.55/T2 6s:0.85/T0
+
+# draw-call bound CPU: 19 ms full, 17.5 reduced, 14.5 minimal at any scale (60 Hz)
+  final 1.00/T2, 18 changes: 1s:0.85/T0 2s:0.72/T0 3s:0.61/T0 4s:0.55/T2 8s:0.65/T2 12s:0.76/T2 16s:0.90/T2 20s:1.00/T2 28s:1.00/T1 29s:1.00/T2 45s:1.00/T1 46s:1.00/T2 78s:1.00/T1 79s:1.00/T2 143s:1.00/T1 144s:1.00/T2 272s:1.00/T1 273s:1.00/T2

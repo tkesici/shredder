@@ -1,0 +1,33 @@
+gpu 40 ms              60 Hz area 1->2: from the start 0.55/T0 (33.3 ms) | resized mid-way: 0.55/T0 x24  0.55/T2 x16
+gpu 40 ms              60 Hz area 2->1: from the start 0.65/T2 (16.7 ms) | resized mid-way: 0.65/T2 x14  0.55/T1 x19  0.55/T0 x7
+gpu 40 ms              60 Hz area 1->0.5: from the start 0.85/T0 (16.7 ms) | resized mid-way: 0.85/T0 x19  0.76/T0 x5  1.00/T2 x16
+gpu 40 ms              60 Hz area 0.5->1: from the start 0.65/T2 (16.7 ms) | resized mid-way: 0.65/T2 x40
+gpu 40 ms              30 Hz area 1->2: from the start 0.55/T0 (33.3 ms) | resized mid-way: 0.55/T0 x35  0.55/T2 x5
+gpu 40 ms              30 Hz area 2->1: from the start 0.85/T0 (33.3 ms) | resized mid-way: 0.85/T0 x10  0.72/T0 x4  0.61/T0 x5  0.55/T0 x11  0.55/T1 x5  0.55/T2 x5
+gpu 40 ms              30 Hz area 1->0.5: from the start 1.00/T0 (33.3 ms) | resized mid-way: 1.00/T0 x4  0.85/T0 x16  0.72/T0 x5  0.61/T0 x5  0.55/T0 x5  0.55/T2 x5
+gpu 40 ms              30 Hz area 0.5->1: from the start 0.85/T0 (33.3 ms) | resized mid-way: 0.85/T0 x25  0.72/T0 x5  0.61/T0 x5  0.55/T2 x5
+gpu 26 ms              60 Hz area 1->2: from the start 0.55/T2 (16.7 ms) | resized mid-way: 0.55/T2 x40
+gpu 26 ms              60 Hz area 2->1: from the start 0.72/T0 (16.7 ms) | resized mid-way: 0.72/T0 x19  0.65/T0 x5  0.76/T1 x5  0.85/T2 x11
+gpu 26 ms              60 Hz area 1->0.5: from the start 1.00/T0 (16.7 ms) | resized mid-way: 1.00/T0 x40
+gpu 26 ms              60 Hz area 0.5->1: from the start 0.72/T0 (16.7 ms) | resized mid-way: 0.72/T0 x40
+gpu 26 ms              30 Hz area 1->2: from the start 0.72/T0 (33.3 ms) | resized mid-way: 0.72/T0 x30  0.61/T0 x5  0.55/T2 x5
+gpu 26 ms              30 Hz area 2->1: from the start 1.00/T0 (33.3 ms) | resized mid-way: 1.00/T0 x4  0.85/T0 x5  0.72/T0 x11  0.61/T0 x5  0.55/T0 x5  0.55/T1 x5  0.55/T2 x5
+gpu 26 ms              30 Hz area 1->0.5: from the start 1.00/T0 (33.3 ms) | resized mid-way: 1.00/T0 x20  0.85/T0 x5  0.72/T0 x5  0.61/T0 x5  0.55/T2 x5
+gpu 26 ms              30 Hz area 0.5->1: from the start 1.00/T0 (33.3 ms) | resized mid-way: 1.00/T0 x20  0.85/T0 x5  0.72/T0 x5  0.61/T0 x5  0.55/T2 x5
+draw 19/17.5/14.5 ms   60 Hz area 1->2: from the start 1.00/T2 (16.7 ms) | resized mid-way: 1.00/T2 x40
+draw 19/17.5/14.5 ms   60 Hz area 2->1: from the start 1.00/T2 (16.7 ms) | resized mid-way: 1.00/T2 x40
+draw 19/17.5/14.5 ms   60 Hz area 1->0.5: from the start 1.00/T2 (16.7 ms) | resized mid-way: 1.00/T2 x40
+draw 19/17.5/14.5 ms   60 Hz area 0.5->1: from the start 1.00/T2 (16.7 ms) | resized mid-way: 1.00/T2 x40
+draw 19/17.5/14.5 ms   30 Hz area 1->2: from the start 1.00/T0 (33.3 ms) | resized mid-way: 1.00/T0 x20  0.85/T0 x5  0.72/T0 x5  0.61/T0 x5  0.55/T2 x5
+draw 19/17.5/14.5 ms   30 Hz area 2->1: from the start 1.00/T0 (33.3 ms) | resized mid-way: 1.00/T0 x20  0.85/T0 x5  0.72/T0 x5  0.61/T0 x5  0.55/T2 x5
+draw 19/17.5/14.5 ms   30 Hz area 1->0.5: from the start 1.00/T0 (33.3 ms) | resized mid-way: 1.00/T0 x20  0.85/T0 x5  0.72/T0 x5  0.61/T0 x5  0.55/T2 x5
+draw 19/17.5/14.5 ms   30 Hz area 0.5->1: from the start 1.00/T0 (33.3 ms) | resized mid-way: 1.00/T0 x20  0.85/T0 x5  0.72/T0 x5  0.61/T0 x5  0.55/T2 x5
+fast                   60 Hz area 1->2: from the start 1.00/T0 (16.7 ms) | resized mid-way: 1.00/T0 x40
+fast                   60 Hz area 2->1: from the start 1.00/T0 (16.7 ms) | resized mid-way: 1.00/T0 x40
+fast                   60 Hz area 1->0.5: from the start 1.00/T0 (16.7 ms) | resized mid-way: 1.00/T0 x40
+fast                   60 Hz area 0.5->1: from the start 1.00/T0 (16.7 ms) | resized mid-way: 1.00/T0 x40
+fast                   30 Hz area 1->2: from the start 1.00/T0 (33.3 ms) | resized mid-way: 1.00/T0 x20  0.85/T0 x5  0.72/T0 x5  0.61/T0 x5  0.55/T2 x5
+fast                   30 Hz area 2->1: from the start 1.00/T0 (33.3 ms) | resized mid-way: 1.00/T0 x20  0.85/T0 x5  0.72/T0 x5  0.61/T0 x5  0.55/T2 x5
+fast                   30 Hz area 1->0.5: from the start 1.00/T0 (33.3 ms) | resized mid-way: 1.00/T0 x20  0.85/T0 x5  0.72/T0 x5  0.61/T0 x5  0.55/T2 x5
+fast                   30 Hz area 0.5->1: from the start 1.00/T0 (33.3 ms) | resized mid-way: 1.00/T0 x20  0.85/T0 x5  0.72/T0 x5  0.61/T0 x5  0.55/T2 x5
+runs 1280, ending elsewhere than a machine that started at the new size: 416
