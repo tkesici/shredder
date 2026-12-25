@@ -44,9 +44,9 @@ export interface VenueCatalogItem {
 }
 
 export const VENUE_CATALOG: readonly VenueCatalogItem[] = [
-  { id: 'hall', name: 'Arena Hall', subtitle: 'Grand Stage · Tiered Seating', hdrFile: 'music_hall_1k.hdr' },
-  { id: 'club', name: 'Underground Club', subtitle: 'Intimate Brick · Warm Lights', hdrFile: 'club_1k.hdr' },
-  { id: 'festival', name: 'Open-Air Night', subtitle: 'Outdoor Stadium · Night Sky', hdrFile: 'festival_1k.hdr' },
+  { id: 'hall', name: 'Arena Hall', subtitle: 'Grand Stage · Tiered Seating', hdrFile: 'music_hall_512.hdr' },
+  { id: 'club', name: 'Underground Club', subtitle: 'Intimate Brick · Warm Lights', hdrFile: 'club_512.hdr' },
+  { id: 'festival', name: 'Open-Air Night', subtitle: 'Outdoor Stadium · Night Sky', hdrFile: 'festival_512.hdr' },
 ];
 
 export interface CharacterCatalogItem {
@@ -950,7 +950,9 @@ export async function loadFirstScreenBundle(
           : asset.kind === 'venue'
             ? [`env/${venueHdrFile(asset.id)}`]
             : CROWD_MODEL_FILES.map((file) => `models/${file}`);
-    await Promise.all(paths.map((path) => fetchBytes(path, 'low').catch(() => undefined)));
+    // A file that is parsed already (some people play two parts) is not fetched for a second time
+    const missing = paths.filter((path) => !rawGltfCache.has(path.slice(path.lastIndexOf('/') + 1)));
+    await Promise.all(missing.map((path) => fetchBytes(path, 'low').catch(() => undefined)));
   };
   void Promise.all(everyDownload).then(
     () => {

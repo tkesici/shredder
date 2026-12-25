@@ -8,6 +8,23 @@
   <meta name="color-scheme" content="dark" />
   <title>Shredder — 3D Concert Stage</title>
   <link rel="icon" type="image/png" href="./favicon.png" />
+  <!-- What the first screen always needs starts downloading with this page instead of after the scripts have run.
+       Each line must name a file exactly as the loader asks for it, or the file is fetched twice. -->
+  <link rel="preload" as="fetch" crossorigin href="./models/guitar_strat.glb" />
+  <link rel="preload" as="fetch" crossorigin href="./models/lead_guitarist.glb" />
+  <link rel="preload" as="fetch" crossorigin href="./models/animations.glb" />
+  <link rel="preload" as="fetch" crossorigin href="./models/band_bassist.glb" />
+  <link rel="preload" as="fetch" crossorigin href="./models/band_drummer.glb" />
+  <link rel="preload" as="fetch" crossorigin href="./models/guitar_bass.glb" />
+  <link rel="preload" as="fetch" crossorigin href="./models/amp_cab.glb" />
+  <link rel="preload" as="fetch" crossorigin href="./models/stage_floodlight.glb" />
+  <link rel="preload" as="fetch" crossorigin href="./env/music_hall_512.hdr" />
+  <link rel="preload" as="image" crossorigin href="./textures/stage_wood_diff.webp" />
+  <link rel="preload" as="image" crossorigin href="./textures/stage_wood_nor.webp" />
+  <link rel="preload" as="image" crossorigin href="./textures/stage_wood_rough.webp" />
+  <link rel="preload" as="image" crossorigin href="./textures/arena_concrete_diff.webp" />
+  <link rel="preload" as="image" crossorigin href="./textures/arena_concrete_nor.webp" />
+  <link rel="preload" as="image" crossorigin href="./textures/arena_concrete_rough.webp" />
   <!-- Web font is optional polish: loaded without blocking first paint, system fonts are used until (or unless) it arrives -->
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'" />

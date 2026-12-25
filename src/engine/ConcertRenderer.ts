@@ -6,6 +6,8 @@ import { yieldToMain } from './yieldToMain';
 /** Longest stretch of incremental GPU preparation work before the thread is handed back. */
 const SLICE_BUDGET_MS = 7;
 const LINK_POLL_INTERVAL_MS = 16;
+/** How often the GPU is asked whether it has caught up with a slice of preparation work. */
+const GPU_POLL_INTERVAL_MS = 4;
 /** Pixel ratio the game starts at; the governor may raise it up to MAX_PIXEL_RATIO on fast devices. */
 const START_PIXEL_RATIO = 1.35;
 const MAX_PIXEL_RATIO = 2;
@@ -19,6 +21,11 @@ const SCENE_SAMPLES = 4;
 const HAZE_SCALE = 0.5;
 /** Side of the stand-in buffers that warm-up draws go to: the real formats, next to no pixels. */
 const WARM_TARGET_SIZE = 4;
+/**
+ * Slice budget of warm-up draws for late arrivals. Each such batch also redraws the shadow maps
+ * at their real size, a fixed cost that tiny batches would multiply.
+ */
+const LATE_SLICE_BUDGET_MS = 24;
 /** Most objects a warm-up batch draws at once. */
 const WARM_BATCH_LIMIT = 32;
 /**
@@ -505,6 +512,32 @@ export class ConcertRenderer {
     }
   }
 
+  /**
+   * Hands the thread back until the GPU has executed everything issued so far.
+   *
+   * WebGL calls return before the GPU has done the work. Preparation that only yields between
+   * slices therefore runs ahead of it: seconds of draws and first-use shader work pile up unseen,
+   * and whatever next needs an answer from the GPU (the copy of the boot spinner's last frame, a
+   * frame of the launch screen) stalls the page for all of it at once. Waiting for a fence after
+   * each slice keeps the two in step without ever blocking, and makes a slice's duration the time
+   * it really took. A hidden tab shows nobody a stall and holds timers back, so it does not wait.
+   */
+  private async whenGpuCaughtUp(): Promise<void> {
+    if (document.hidden) return yieldToMain();
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (fence === null) return yieldToMain();
+    gl.flush();
+    try {
+      // A fence's state only changes between tasks, so it is asked after a yield, never in a loop of its own
+      do {
+        await yieldToMain(document.hidden ? 0 : GPU_POLL_INTERVAL_MS);
+      } while (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED);
+    } finally {
+      gl.deleteSync(fence);
+    }
+  }
+
   /** Uploads every texture referenced by the roots' materials, a few milliseconds at a time. */
   public async uploadTextures(
     roots: readonly THREE.Object3D[],
@@ -538,10 +571,11 @@ export class ConcertRenderer {
       done++;
       if (performance.now() - sliceStart > SLICE_BUDGET_MS) {
         onProgress?.(done, pending.size);
-        await yieldToMain();
+        await this.whenGpuCaughtUp();
         sliceStart = performance.now();
       }
     }
+    await this.whenGpuCaughtUp();
     onProgress?.(pending.size, pending.size);
   }
 
@@ -619,6 +653,7 @@ export class ConcertRenderer {
       // it, so the slice budget stretches to keep the fixed cost a minor share of each slice.
       const emptyPassStart = performance.now();
       drawBatch();
+      await this.whenGpuCaughtUp();
       const sliceBudget = Math.max(SLICE_BUDGET_MS, (performance.now() - emptyPassStart) * 4);
 
       let batchSize = 1;
@@ -630,13 +665,13 @@ export class ConcertRenderer {
         drawBatch();
         for (let i = done; i < end; i++) savedDrawState[i].obj.layers.mask = 0;
         done = end;
+        await this.whenGpuCaughtUp();
 
         const took = performance.now() - start;
         // Grow gently: a batch of objects that each need first-use driver work must not land in one slice
         if (took < sliceBudget * 0.5) batchSize = Math.min(WARM_BATCH_LIMIT, batchSize + 1);
         else if (took > sliceBudget) batchSize = Math.max(1, batchSize >> 1);
         onProgress?.(done, savedDrawState.length);
-        await yieldToMain();
       }
     } finally {
       for (const [obj, visible] of savedVisible) obj.visible = visible;
@@ -649,7 +684,6 @@ export class ConcertRenderer {
 
     // Finally the passes that bring such a scene to the canvas. Something else may be on show
     // there (the boot spinner), so only a single pixel of it is touched.
-    await yieldToMain();
     if (isStage) {
       // One complete frame with every effect on: buffers get their real size and each pass its
       // first-use state, whatever tier the game then starts in. The scene and its light shafts are
@@ -674,6 +708,7 @@ export class ConcertRenderer {
     } else {
       this.drawInset(scene, camera, this.insetRect.set(0, 0, 1, 1), 1, this.insetWarmTarget);
     }
+    await this.whenGpuCaughtUp();
   }
 
   /**
@@ -752,10 +787,10 @@ export class ConcertRenderer {
       const end = this.endOfWarmBatch(pending, done, batchSize);
       drawBatch(done, end);
       done = end;
+      await this.whenGpuCaughtUp();
       const took = performance.now() - start;
-      if (took < SLICE_BUDGET_MS * 0.5) batchSize = Math.min(WARM_BATCH_LIMIT, batchSize + 1);
-      else if (took > SLICE_BUDGET_MS) batchSize = Math.max(1, batchSize >> 1);
-      await yieldToMain();
+      if (took < LATE_SLICE_BUDGET_MS * 0.5) batchSize = Math.min(WARM_BATCH_LIMIT, batchSize + 1);
+      else if (took > LATE_SLICE_BUDGET_MS) batchSize = Math.max(1, batchSize >> 1);
     }
   }
 

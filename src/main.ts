@@ -65,6 +65,16 @@ const PREPARE_AHEAD_ORDER: readonly DeferredAsset[] = [
   { kind: 'guitar', id: 'classical' },
 ];
 
+/**
+ * A device that needs longer than this from one spinner frame to the next (milliseconds) draws the
+ * spinner only once in {@link SPINNER_FRAME_SPACING} such intervals: what it is short of is the time
+ * the warm-up behind the boot screen needs, and a guitar that turns in steps beats a longer wait.
+ */
+const SPINNER_SLOW_FRAME_MS = 33;
+const SPINNER_FRAME_SPACING = 3;
+/** Longest step of the spin (seconds), so that a stall does not show as a jump of half a turn. */
+const SPINNER_MAX_STEP_S = 0.25;
+
 /** Tone-curve exposure of the boot spinner: brighter than the stage, the guitar sits on a plain backdrop. */
 const BOOT_SPINNER_EXPOSURE = 1.38;
 
@@ -83,6 +93,9 @@ class BootSpinner {
   private finished = false;
   private rafId = 0;
   private lastMs = performance.now();
+  private lastDrawnMs = 0;
+  private frameCostMs = 0;
+  private measuringFrameCost = false;
 
   constructor(
     private readonly engine: ConcertRenderer,
@@ -186,7 +199,15 @@ class BootSpinner {
 
   private readonly tick = (now: number): void => {
     this.rafId = requestAnimationFrame(this.tick);
-    const dt = Math.min(0.05, (now - this.lastMs) / 1000);
+    if (this.measuringFrameCost) {
+      this.measuringFrameCost = false;
+      this.frameCostMs = now - this.lastDrawnMs;
+    }
+    if (this.frameCostMs > SPINNER_SLOW_FRAME_MS && now - this.lastDrawnMs < this.frameCostMs * SPINNER_FRAME_SPACING) return;
+    this.lastDrawnMs = now;
+    this.measuringFrameCost = true;
+
+    const dt = Math.min(SPINNER_MAX_STEP_S, (now - this.lastMs) / 1000);
     this.lastMs = now;
     this.pivot.rotation.y = (this.pivot.rotation.y + dt * 1.35) % (Math.PI * 2);
     this.pivot.rotation.x = -0.32 + Math.sin(now * 0.0016) * 0.08;
