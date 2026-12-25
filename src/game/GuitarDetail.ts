@@ -84,6 +84,11 @@ interface MaterialTuning {
   normalScale: number;
   /** Lower bound on scalar roughness for materials that have no roughness map. */
   minRoughness: number;
+  /**
+   * Multiplier on a baked roughness map (1 when absent). Generated meshes bake lacquer, plastic and
+   * plated metal alike as a dull satin; below 1 the finish takes the hard highlights of a polished instrument.
+   */
+  mapRoughnessScale?: number;
 }
 
 const ROSEWOOD = 0x4d2f22;
@@ -109,7 +114,7 @@ const sixPerSide = (x0: number, x1: number, yTop: number, yBottom: number): Arra
 const inLine = (x0: number, y0: number, x1: number, y1: number, n: number): Array<[number, number]> =>
   Array.from({ length: n }, (_, i) => [THREE.MathUtils.lerp(x0, x1, i / (n - 1)), THREE.MathUtils.lerp(y0, y1, i / (n - 1))]);
 
-const GENERATED_MESH: MaterialTuning = { envMapIntensity: 0.9, normalScale: 0.55, minRoughness: 0.3 };
+const GENERATED_MESH: MaterialTuning = { envMapIntensity: 1.0, normalScale: 0.55, minRoughness: 0.3, mapRoughnessScale: 0.6 };
 
 const PROFILES: Record<GuitarId, GuitarProfile> = {
   strat: {
@@ -759,7 +764,8 @@ function tuneScanMaterials(root: THREE.Object3D, tuning: MaterialTuning): void {
       if (!std.isMeshStandardMaterial) continue;
       std.envMapIntensity = tuning.envMapIntensity;
       std.normalScale.setScalar(tuning.normalScale);
-      if (!std.roughnessMap) std.roughness = Math.max(tuning.minRoughness, std.roughness);
+      if (std.roughnessMap) std.roughness *= tuning.mapRoughnessScale ?? 1;
+      else std.roughness = Math.max(tuning.minRoughness, std.roughness);
       if (std.map) std.map.anisotropy = 8;
       if (std.normalMap) std.normalMap.anisotropy = 4;
     }

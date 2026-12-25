@@ -960,7 +960,7 @@ export async function loadCompleteStageBundle(
     await stepDone('Assembling the crowd...');
   }
 
-  prewarmStageTextures();
+  await prewarmStageTextures(slice);
   const ampCab = (await downloads.amp).scene;
   const stageFloodlight = (await downloads.flood).scene;
   enableShadows(ampCab);

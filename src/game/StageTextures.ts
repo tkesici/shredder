@@ -640,18 +640,370 @@ export function getSoftGlowTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Generates and caches all procedural PBR stage maps upfront during the loading bar
- * so entering the stage never triggers synchronous canvas pixel generation.
+ * Sum of tileable value-noise octaves into `out` (row-major, `width` x `height`). Each octave is a
+ * lattice of `cellsX` x `cellsY` random values, smoothly interpolated; unequal cell counts stretch
+ * the noise into streaks.
  */
-export function prewarmStageTextures(): void {
-  getCymbalTextures();
-  getCoatedDrumheadTextures();
-  getKickFrontHeadTexture();
-  getLeatherStrapTextures();
-  getSpeakerGrilleTextures();
-  getStageCurtainTextures();
-  getBrickWallTextures();
-  getNightSkyTexture();
-  getTourBannerTexture();
-  getSoftGlowTexture();
+function addValueNoise(
+  out: Float32Array,
+  width: number,
+  height: number,
+  octaves: ReadonlyArray<{ cellsX: number; cellsY: number; weight: number }>,
+  random: () => number
+): void {
+  for (const { cellsX, cellsY, weight } of octaves) {
+    const lattice = Float32Array.from({ length: cellsX * cellsY }, () => random());
+    for (let y = 0; y < height; y++) {
+      const gy = (y / height) * cellsY;
+      const y0 = Math.floor(gy);
+      const fy = gy - y0;
+      const sy = fy * fy * (3 - 2 * fy);
+      // Lattice indices wrap, which is what makes the result tile
+      const row0 = y0 * cellsX;
+      const row1 = ((y0 + 1) % cellsY) * cellsX;
+      for (let x = 0; x < width; x++) {
+        const gx = (x / width) * cellsX;
+        const x0 = Math.floor(gx);
+        const fx = gx - x0;
+        const sx = fx * fx * (3 - 2 * fx);
+        const x1 = (x0 + 1) % cellsX;
+        const top = lattice[row0 + x0] * (1 - sx) + lattice[row0 + x1] * sx;
+        const bottom = lattice[row1 + x0] * (1 - sx) + lattice[row1 + x1] * sx;
+        out[y * width + x] += (top * (1 - sy) + bottom * sy) * weight;
+      }
+    }
+  }
+}
+
+let hazeNoiseTexture: THREE.DataTexture | null = null;
+
+/**
+ * Tileable cloudy noise (one channel, 0..1 around 0.5) that light shafts are modulated with, so
+ * the haze they cut through drifts instead of hanging in the air like glass.
+ */
+export function getHazeNoiseTexture(): THREE.DataTexture {
+  if (hazeNoiseTexture) return hazeNoiseTexture;
+
+  const SIZE = 128;
+  const sum = new Float32Array(SIZE * SIZE);
+  addValueNoise(
+    sum,
+    SIZE,
+    SIZE,
+    [
+      { cellsX: 4, cellsY: 4, weight: 0.5 },
+      { cellsX: 8, cellsY: 8, weight: 0.3 },
+      { cellsX: 16, cellsY: 16, weight: 0.2 },
+    ],
+    seededRandom(0xfade)
+  );
+  const data = new Uint8Array(SIZE * SIZE);
+  for (let i = 0; i < data.length; i++) data[i] = Math.round(sum[i] * 255);
+
+  const texture = new THREE.DataTexture(data, SIZE, SIZE, THREE.RedFormat);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  hazeNoiseTexture = texture;
+  return texture;
+}
+
+/** Size of the stage deck the wear map is laid over once, edge to edge (metres). */
+export const STAGE_WEAR_EXTENT = { width: 17.6, depth: 10.4 } as const;
+/**
+ * Metres of deck per unit of the deck top's UVs (u grows with x, v shrinks with z, from 0 at the
+ * stage-right downstage corner). The plank maps repeat at this pitch.
+ */
+export const STAGE_DECK_UV_PITCH_M = 2.2;
+
+let stageWearTexture: THREE.DataTexture | null = null;
+
+/**
+ * Roughness of the whole stage deck in one piece (green channel, as three.js reads roughness):
+ * blotchy paint, streaks along the planks, lanes polished by feet in front of the backline, dull
+ * scuffs and gaffer-tape marks. Unlike the tiling plank maps it never repeats, and it is what makes
+ * a light drag a broken streak across the floor instead of an even sheen.
+ */
+export function getStageWearTexture(): THREE.DataTexture {
+  if (stageWearTexture) return stageWearTexture;
+
+  const W = 512;
+  const H = 256;
+  const BASE_ROUGHNESS = 0.56;
+  const random = seededRandom(0x57a6e);
+  const rough = new Float32Array(W * H);
+  // Blotches a metre or two across, then streaks running along the planks (the texture's X)
+  addValueNoise(rough, W, H, [{ cellsX: 7, cellsY: 5, weight: 0.34 }, { cellsX: 19, cellsY: 13, weight: 0.16 }], random);
+  addValueNoise(rough, W, H, [{ cellsX: 9, cellsY: 96, weight: 0.3 }, { cellsX: 23, cellsY: 128, weight: 0.14 }], random);
+  for (let i = 0; i < rough.length; i++) rough[i] = BASE_ROUGHNESS + (rough[i] - 0.47) * 0.62;
+
+  // Rows run from the downstage edge (v = 0 of the deck's UVs) to the upstage edge
+  const px = (xMetres: number): number => (xMetres / STAGE_WEAR_EXTENT.width + 0.5) * W;
+  const py = (zMetres: number): number => (0.5 - zMetres / STAGE_WEAR_EXTENT.depth) * H;
+  /** Adds `amount` to roughness in a soft ellipse (metres, centred on stage coordinates x, z). */
+  const blob = (x: number, z: number, radiusX: number, radiusZ: number, amount: number): void => {
+    const cx = px(x);
+    const cy = py(z);
+    const rx = (radiusX / STAGE_WEAR_EXTENT.width) * W;
+    const ry = (radiusZ / STAGE_WEAR_EXTENT.depth) * H;
+    for (let y = Math.max(0, Math.floor(cy - ry)); y < Math.min(H, cy + ry); y++) {
+      for (let xi = Math.max(0, Math.floor(cx - rx)); xi < Math.min(W, cx + rx); xi++) {
+        const d = ((xi - cx) / rx) ** 2 + ((y - cy) / ry) ** 2;
+        if (d < 1) rough[y * W + xi] += amount * (1 - d) * (1 - d);
+      }
+    }
+  };
+  // Where the band stands and walks the paint is worn smooth
+  blob(0, 1.9, 3.4, 1.5, -0.2);
+  blob(-4.6, -1.5, 1.3, 1.0, -0.16);
+  blob(0, 3.4, 6.0, 0.8, -0.1);
+  for (let i = 0; i < 26; i++) blob((random() - 0.5) * 16, (random() - 0.5) * 9, 0.3 + random() * 0.9, 0.2 + random() * 0.5, (random() - 0.6) * 0.22);
+
+  /** Straight mark between two stage points: `amount` is added along a line `widthPx` texels wide. */
+  const stroke = (x0: number, z0: number, x1: number, z1: number, widthPx: number, amount: number): void => {
+    const ax = px(x0);
+    const ay = py(z0);
+    const bx = px(x1);
+    const by = py(z1);
+    const steps = Math.ceil(Math.hypot(bx - ax, by - ay)) + 1;
+    const marked = new Set<number>();
+    for (let k = 0; k <= steps; k++) {
+      const cx = Math.round(ax + ((bx - ax) * k) / steps);
+      const cy = Math.round(ay + ((by - ay) * k) / steps);
+      for (let dy = 0; dy < widthPx; dy++) {
+        for (let dx = 0; dx < widthPx; dx++) {
+          const xi = cx + dx;
+          const yi = cy + dy;
+          if (xi >= 0 && xi < W && yi >= 0 && yi < H) marked.add(yi * W + xi);
+        }
+      }
+    }
+    for (const index of marked) rough[index] += amount;
+  };
+  // Scuffs from cases and stands dragged across the deck
+  for (let i = 0; i < 150; i++) {
+    const x = (random() - 0.5) * 17;
+    const z = (random() - 0.5) * 10;
+    const heading = random() * Math.PI;
+    const length = 0.25 + random() * 1.1;
+    stroke(x, z, x + Math.cos(heading) * length, z + Math.sin(heading) * length * 0.6, 1, 0.04 + random() * 0.1);
+  }
+  // Spike marks: crosses of matte gaffer tape at the players' positions
+  for (const [x, z] of [[0, 1.85], [-1.35, 3.3], [-4.6, -1.6], [2.6, 2.4], [-2.6, 2.4]] as const) {
+    stroke(x - 0.16, z, x + 0.16, z, 2, 0.2);
+    stroke(x, z - 0.16, x, z + 0.16, 2, 0.2);
+  }
+
+  const data = new Uint8Array(W * H * 4);
+  for (let i = 0; i < rough.length; i++) {
+    const value = Math.round(Math.min(0.96, Math.max(0.2, rough[i])) * 255);
+    data[i * 4] = value;
+    data[i * 4 + 1] = value;
+    data[i * 4 + 2] = value;
+    data[i * 4 + 3] = 255;
+  }
+  const texture = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 8;
+  // The deck has one UV set, at the pitch of its planks; this transform spreads the map over the whole top with it
+  texture.repeat.set(STAGE_DECK_UV_PITCH_M / STAGE_WEAR_EXTENT.width, STAGE_DECK_UV_PITCH_M / STAGE_WEAR_EXTENT.depth);
+  texture.needsUpdate = true;
+  stageWearTexture = texture;
+  return texture;
+}
+
+/**
+ * Soft-edged dark patch a prop leaves on the floor it stands on (white core -> black edge, to be
+ * blended as "floor colour times one minus this"). The core is a rounded box, so one texture grounds
+ * flat-bottomed cabinets as well as round stand bases.
+ */
+export function getContactShadowTexture(): THREE.CanvasTexture {
+  const key = 'contact_shadow';
+  const hit = cache.get(key) as THREE.CanvasTexture | undefined;
+  if (hit) return hit;
+
+  const S = 64;
+  const [c, ctx] = makeCanvas(S, S);
+  const img = ctx.createImageData(S, S);
+  const CORE = 0.52;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const u = Math.abs((x + 0.5) / S - 0.5) * 2;
+      const v = Math.abs((y + 0.5) / S - 0.5) * 2;
+      // Distance outside the core box, measured so the corners round off
+      const outside = Math.hypot(Math.max(0, u - CORE), Math.max(0, v - CORE)) / (1 - CORE);
+      const fall = Math.max(0, 1 - outside);
+      const value = Math.round(fall * fall * (3 - 2 * fall) * 255);
+      const i = (y * S + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = value;
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = finalizeTexture(c, true);
+  cache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Side panel of the drum riser, built like a flight case: black laminate, aluminium edge extrusion
+ * with rivets, and the tour name stencilled on. Laid once along each side, so text never tiles.
+ */
+export function getRiserFasciaTexture(): THREE.CanvasTexture {
+  const key = 'riser_fascia';
+  const hit = cache.get(key) as THREE.CanvasTexture | undefined;
+  if (hit) return hit;
+
+  const W = 1024;
+  const H = 128;
+  const EDGE = 13;
+  const [c, ctx] = makeCanvas(W, H);
+  const random = seededRandom(0x715e);
+  ctx.fillStyle = '#17171a';
+  ctx.fillRect(0, 0, W, H);
+  // Laminate speckle and handling scratches
+  for (let i = 0; i < 2600; i++) {
+    const shade = 18 + Math.floor(random() * 30);
+    ctx.fillStyle = `rgba(${shade},${shade},${shade + 2},0.5)`;
+    ctx.fillRect(random() * W, random() * H, 1 + random() * 2, 1);
+  }
+  ctx.strokeStyle = 'rgba(120,120,126,0.16)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 46; i++) {
+    const x = random() * W;
+    const y = EDGE + random() * (H - 2 * EDGE);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (random() - 0.5) * 90, y + (random() - 0.5) * 14);
+    ctx.stroke();
+  }
+  // Aluminium extrusion along the top and bottom edge, with a highlight line and rivets
+  for (const y of [0, H - EDGE]) {
+    const metal = ctx.createLinearGradient(0, y, 0, y + EDGE);
+    metal.addColorStop(0, '#6f7279');
+    metal.addColorStop(0.35, '#b9bcc3');
+    metal.addColorStop(0.6, '#8b8e95');
+    metal.addColorStop(1, '#4d4f55');
+    ctx.fillStyle = metal;
+    ctx.fillRect(0, y, W, EDGE);
+    ctx.fillStyle = '#2c2d31';
+    for (let x = 22; x < W; x += 64) {
+      ctx.beginPath();
+      ctx.arc(x, y + EDGE / 2, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.fillStyle = 'rgba(214,214,220,0.72)';
+  ctx.font = '700 46px "Arial Narrow", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('S H R E D D E R   ·   W O R L D   T O U R', W / 2, H / 2 + 2, W - 150);
+
+  const tex = finalizeTexture(c, true);
+  cache.set(key, tex);
+  return tex;
+}
+
+/**
+ * The rug every drummer nails the kit to: a worn oriental carpet with a border and a faded field.
+ */
+export function getDrumRugTexture(): THREE.CanvasTexture {
+  const key = 'drum_rug';
+  const hit = cache.get(key) as THREE.CanvasTexture | undefined;
+  if (hit) return hit;
+
+  const W = 384;
+  const H = 288;
+  const [c, ctx] = makeCanvas(W, H);
+  const random = seededRandom(0x7a6);
+  ctx.fillStyle = '#4a1a1c';
+  ctx.fillRect(0, 0, W, H);
+  // Borders, outermost first
+  const borders: ReadonlyArray<readonly [number, string]> = [
+    [10, '#1c1513'],
+    [18, '#8a6a3e'],
+    [24, '#241a2c'],
+    [44, '#5b2022'],
+    [50, '#9c7c4a'],
+  ];
+  for (const [inset, color] of borders) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 5;
+    ctx.strokeRect(inset, inset, W - 2 * inset, H - 2 * inset);
+  }
+  // Field: a lattice of small diamond motifs around a central medallion
+  for (let y = 70; y < H - 60; y += 22) {
+    for (let x = 70 + ((y / 22) % 2) * 11; x < W - 60; x += 22) {
+      ctx.fillStyle = random() < 0.5 ? '#7d5b36' : '#2a2034';
+      ctx.beginPath();
+      ctx.moveTo(x, y - 5);
+      ctx.lineTo(x + 5, y);
+      ctx.lineTo(x, y + 5);
+      ctx.lineTo(x - 5, y);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  const medallion = ctx.createRadialGradient(W / 2, H / 2, 6, W / 2, H / 2, 64);
+  medallion.addColorStop(0, '#a88652');
+  medallion.addColorStop(0.45, '#2a2034');
+  medallion.addColorStop(0.5, '#8a6a3e');
+  medallion.addColorStop(1, 'rgba(74,26,28,0)');
+  ctx.fillStyle = medallion;
+  ctx.beginPath();
+  ctx.ellipse(W / 2, H / 2, 78, 58, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Pile: per-texel noise, and wear that fades the colours where the drummer's feet work
+  const img = ctx.getImageData(0, 0, W, H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const wear = Math.exp(-(((x - W * 0.5) / (W * 0.2)) ** 2 + ((y - H * 0.62) / (H * 0.2)) ** 2));
+      const pile = 0.86 + random() * 0.28;
+      for (let k = 0; k < 3; k++) {
+        const faded = img.data[i + k] * (1 - wear * 0.35) + 96 * wear * 0.35;
+        img.data[i + k] = Math.min(255, faded * pile);
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = finalizeTexture(c, true);
+  cache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates and caches all procedural stage maps upfront during the loading bar, so entering the
+ * stage never triggers synchronous pixel generation. `pause` is awaited between maps; pass a
+ * function that hands the thread back to the browser when the current slice of work has run long.
+ */
+export async function prewarmStageTextures(pause: () => Promise<void>): Promise<void> {
+  const generators: ReadonlyArray<() => unknown> = [
+    getCymbalTextures,
+    getCoatedDrumheadTextures,
+    getKickFrontHeadTexture,
+    getLeatherStrapTextures,
+    getSpeakerGrilleTextures,
+    getStageCurtainTextures,
+    getBrickWallTextures,
+    getNightSkyTexture,
+    getTourBannerTexture,
+    getSoftGlowTexture,
+    getHazeNoiseTexture,
+    getStageWearTexture,
+    getContactShadowTexture,
+    getRiserFasciaTexture,
+    getDrumRugTexture,
+  ];
+  for (const generate of generators) {
+    generate();
+    await pause();
+  }
 }
