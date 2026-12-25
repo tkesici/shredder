@@ -434,8 +434,7 @@ export function buildConcertArena(
       color: isClub ? 0x8a705a : 0x9c8a78,
       roughness: 0.72,
       metalness: 0.03,
-    }),
-    true
+    })
   );
   const wallMat = kit.material(
     new THREE.MeshStandardMaterial({
@@ -446,7 +445,9 @@ export function buildConcertArena(
       metalness: 0.02,
     })
   );
-  const skirtMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x08080a, roughness: 0.96, metalness: 0.0 }), true);
+  // The deck and the block under it only receive shadows: nothing on show lies in their own
+  // shadow, and as casters they would fill every texel of both shadow maps on every refresh.
+  const skirtMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x08080a, roughness: 0.96, metalness: 0.0 }));
   const steelMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x1c1e22, metalness: 0.8, roughness: 0.42 }), true);
   const barrierMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x6c7179, metalness: 0.75, roughness: 0.5 }));
   const trussMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x8c9097, metalness: 0.85, roughness: 0.36 }));
@@ -759,7 +760,6 @@ export function buildConcertArena(
     0
   );
   deck.receiveShadow = true;
-  deck.castShadow = true;
   kit.box(skirtMat, STAGE_HALF_W * 2 - 0.1, stageY - DECK_THICKNESS, STAGE_HALF_D * 2 - 0.1, 0, (stageY - DECK_THICKNESS) / 2, 0);
 
   // Steel edge trim: front run overlaps the side runs at the corners, so offset heights avoid coplanar faces

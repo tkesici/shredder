@@ -247,9 +247,10 @@ const OUTPUT_FRAGMENT_SHADER = /* glsl */ `
 
   void main() {
     vec3 color = texture2D(tScene, vUv).rgb;
-    color *= 1.0 - uOcclusion * (1.0 - texture2D(tOcclusion, vUv).r);
+    // An effect that is switched off costs no texture read
+    if (uOcclusion > 0.0) color *= 1.0 - uOcclusion * (1.0 - texture2D(tOcclusion, vUv).r);
     color += texture2D(tHaze, vUv).rgb;
-    color += texture2D(tBloom, vUv).rgb * uBloom;
+    if (uBloom > 0.0) color += texture2D(tBloom, vUv).rgb * uBloom;
 
     vec2 fromCentre = vUv - 0.5;
     color *= 1.0 - uVignette * smoothstep(0.12, 0.62, dot(fromCentre, fromCentre));

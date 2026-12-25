@@ -50,6 +50,47 @@ export interface HazeUniforms {
   uHazeTexel: THREE.IUniform<THREE.Vector2>;
 }
 
+/**
+ * Gives every shadow-casting light a second, cheaper filter that is chosen at run time: a light
+ * whose `shadow.radius` is below 0.5 resolves its shadow with four bilinear taps instead of the
+ * sixteen of three.js' soft filter. The choice is a uniform, so quality tiers can trade shadow
+ * softness for fill rate without a single program being rebuilt.
+ */
+function installSelectableShadowFilter(): void {
+  const SOFT_BRANCH = '#elif defined( SHADOWMAP_TYPE_PCF_SOFT )';
+  const NEXT_BRANCH = '#elif defined( SHADOWMAP_TYPE_VSM )';
+  const FOUR_TAP_MARK = 'shadowRadius < 0.5';
+  const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
+  if (chunk.includes(FOUR_TAP_MARK)) return;
+  if (!chunk.includes(SOFT_BRANCH) || !chunk.includes(NEXT_BRANCH)) {
+    // A three.js that words its shadow chunk differently still renders, just always with the soft filter
+    if (import.meta.env.DEV) throw new Error('three.js shadow chunk changed: selectable shadow filter not installed');
+    return;
+  }
+  THREE.ShaderChunk.shadowmap_pars_fragment = chunk
+    .replace(
+      SOFT_BRANCH,
+      /* glsl */ `${SOFT_BRANCH}
+
+			if ( ${FOUR_TAP_MARK} ) {
+
+				vec2 texel = vec2( 1.0 ) / shadowMapSize;
+				vec2 grid = shadowCoord.xy * shadowMapSize - 0.5;
+				vec2 corner = ( floor( grid ) + 0.5 ) * texel;
+				vec2 blend = fract( grid );
+				shadow = mix(
+					mix( texture2DCompare( shadowMap, corner, shadowCoord.z ),
+						 texture2DCompare( shadowMap, corner + vec2( texel.x, 0.0 ), shadowCoord.z ), blend.x ),
+					mix( texture2DCompare( shadowMap, corner + vec2( 0.0, texel.y ), shadowCoord.z ),
+						 texture2DCompare( shadowMap, corner + texel, shadowCoord.z ), blend.x ),
+					blend.y );
+
+			} else {
+`
+    )
+    .replace(NEXT_BRANCH, `\t\t\t}\n\n\t\t${NEXT_BRANCH}`);
+}
+
 type Renderable = THREE.Mesh | THREE.Points | THREE.Line | THREE.Sprite;
 
 function isRenderable(obj: THREE.Object3D): obj is Renderable {
@@ -139,6 +180,7 @@ export class ConcertRenderer {
     const height = container.clientHeight || window.innerHeight;
     const deviceRatio = window.devicePixelRatio || 1;
 
+    installSelectableShadowFilter();
     // The canvas only ever receives finished frames, so it carries no multisampling of its own
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.basePixelRatio = Math.min(deviceRatio, START_PIXEL_RATIO);

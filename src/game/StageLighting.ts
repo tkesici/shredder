@@ -106,14 +106,25 @@ const HANGER_LENGTH = 0.36;
 const TRUSS_HALF_HEIGHT = 0.15;
 const LENS_RADIUS = 0.105;
 
-/** Radius (in standard deviations of a shaft's Gaussian profile) at which its bounding cone is drawn. */
-const BEAM_BOUND_SIGMAS = 2.4;
-/** A shaft's nominal edge radius in standard deviations: the light that is left there reads as the soft rim. */
-const BEAM_EDGE_SIGMAS = 1.6;
-/** Standard deviation of a shaft where it leaves the lens (metres). */
-const BEAM_SOURCE_SIGMA = LENS_RADIUS / BEAM_EDGE_SIGMAS;
+/** The bounding cone of a shaft is drawn this much wider than the shaft, so its soft rim never meets the geometry's edge. */
+const BEAM_BOUND_MARGIN = 1.04;
 /** Top radius of the unit bounding cone as a fraction of its base; wide enough for the lens end of any fixture. */
 const BEAM_BOUND_TOP_FRACTION = 0.3;
+/**
+ * Brightness of a shaft per metre of lit haze at the lens, for the narrow moving heads and the wide
+ * washes. A wash spreads its light over some fifteen times the area, so its haze only reads as a veil.
+ */
+const BEAM_MOVER_GAIN = 2.2;
+const BEAM_WASH_GAIN = 0.5;
+/** Longest stretch of lit haze (metres) one view ray may collect: looking straight down a shaft dazzles, but must not white out. */
+const BEAM_MAX_COLUMN_M = 3;
+/** Haze this close to the eye (metres) is left out, or standing inside a shaft would fog the whole picture. */
+const BEAM_EYE_CLEARANCE_M = 1.2;
+/**
+ * Haze scatters light forward far more than back. Brightness of a shaft seen from the side is 1;
+ * looking toward its lamp adds this much, looking along it with the lamp behind removes as much.
+ */
+const BEAM_FORWARD_SCATTER = 0.72;
 
 /** Half-angle of the follow spot's cone (radians). */
 const FOLLOW_SPOT_ANGLE = 0.13;
@@ -122,24 +133,54 @@ const HERO_SHADOW_FOCUS = 0.85;
 /** How far in front of and behind the lead the follow spot's shadow reaches along its beam (metres). */
 const HERO_SHADOW_NEAR_M = 3.5;
 const HERO_SHADOW_FAR_M = 7;
-/** Height above the deck up to which performers and props are fitted into the stage-wide shadow map. */
-const STAGE_SHADOW_HEIGHT_M = 2.6;
+/** Height above the deck up to which performers and props are fitted into the stage-wide shadow map and cast into it. */
+const STAGE_SHADOW_HEIGHT_M = 3.4;
 const STAGE_SHADOW_HALF_WIDTH_M = 9.0;
 const STAGE_SHADOW_HALF_DEPTH_M = 5.4;
+
+/** `shadow.radius` values that select the renderer's sixteen-tap soft filter or its four-tap one. */
+const SOFT_SHADOW_FILTER = 1;
+const FOUR_TAP_SHADOW_FILTER = 0;
 
 interface ShadowQuality {
   /** Side of the follow spot's map, which covers some 3 m around the lead. */
   heroMapSize: number;
   /** Side of the key light's map over the whole deck. */
   stageMapSize: number;
+  /** The lead's map is redrawn every this many frames. */
+  heroInterval: number;
   /** The stage-wide map is redrawn every this many frames; the band and props barely move. */
   stageInterval: number;
+  heroFilter: number;
+  stageFilter: number;
 }
 
+// The intervals are chosen so that the two maps never fall due in the same frame.
 const SHADOW_QUALITY: Record<QualityTier, ShadowQuality> = {
-  full: { heroMapSize: 2048, stageMapSize: 2048, stageInterval: 2 },
-  reduced: { heroMapSize: 1024, stageMapSize: 1024, stageInterval: 2 },
-  minimal: { heroMapSize: 1024, stageMapSize: 1024, stageInterval: 4 },
+  full: {
+    heroMapSize: 2048,
+    stageMapSize: 2048,
+    heroInterval: 1,
+    stageInterval: 2,
+    heroFilter: SOFT_SHADOW_FILTER,
+    stageFilter: SOFT_SHADOW_FILTER,
+  },
+  reduced: {
+    heroMapSize: 1024,
+    stageMapSize: 1024,
+    heroInterval: 1,
+    stageInterval: 2,
+    heroFilter: SOFT_SHADOW_FILTER,
+    stageFilter: FOUR_TAP_SHADOW_FILTER,
+  },
+  minimal: {
+    heroMapSize: 1024,
+    stageMapSize: 1024,
+    heroInterval: 2,
+    stageInterval: 4,
+    heroFilter: FOUR_TAP_SHADOW_FILTER,
+    stageFilter: FOUR_TAP_SHADOW_FILTER,
+  },
 };
 
 const BEAM_VERTEX_SHADER = /* glsl */ `
@@ -154,19 +195,20 @@ const BEAM_VERTEX_SHADER = /* glsl */ `
     vec3 axis = mat3(beamMatrix) * vec3(0.0, -1.0, 0.0);
     vWorld = worldPos.xyz;
     vApex = beamMatrix[3].xyz;
-    // Length of the shaft and the standard deviation of its profile at the far end
-    vShape = vec2(length(axis), length(mat3(beamMatrix) * vec3(1.0, 0.0, 0.0)) * ${(1 / BEAM_BOUND_SIGMAS).toFixed(5)});
+    // Length of the shaft and its radius at the far end
+    vShape = vec2(length(axis), length(mat3(beamMatrix) * vec3(1.0, 0.0, 0.0)) * ${(1 / BEAM_BOUND_MARGIN).toFixed(5)});
     vAxis = axis / vShape.x;
     vColor = instanceColor;
     gl_Position = projectionMatrix * viewMatrix * worldPos;
   }
 `;
 
-// A shaft is haze lit inside a cone whose brightness falls off as a Gaussian of the distance from
-// its axis. Along a straight view ray that profile integrates in closed form (a Gaussian times
-// error functions), so each pixel gets the exact amount of lit haze between the eye and the first
-// surface behind it: no ray marching, no banding, soft edges, and a soft fade where the shaft
-// meets the floor or a performer.
+// A shaft is evenly lit haze inside a cone. What reaches the eye along a view ray is proportional
+// to the length of the ray inside the cone, which has a closed form: the chord through a cylinder
+// of the cone's local radius, cut short by the lens, the far end, the eye and the first surface
+// behind it. Each pixel therefore gets the exact amount of lit haze in front of the scene: no ray
+// marching, a bright core that thins toward the rim, and a soft fade where the shaft meets the
+// floor or a performer.
 const BEAM_FRAGMENT_SHADER = /* glsl */ `
   // three.js only declares this one for vertex shaders; the same uniform serves both stages
   uniform mat4 projectionMatrix;
@@ -180,33 +222,22 @@ const BEAM_FRAGMENT_SHADER = /* glsl */ `
   varying vec2 vShape;
   varying vec3 vColor;
 
-  const float SOURCE_SIGMA = ${BEAM_SOURCE_SIGMA.toFixed(5)};
-  // Profile value at the bounding cone, subtracted so the shaft ends exactly where its geometry does
-  const float BOUND_VALUE = ${Math.exp(-BEAM_BOUND_SIGMAS * BEAM_BOUND_SIGMAS).toFixed(6)};
-
-  // Abramowitz & Stegun 7.1.25, |error| < 2.5e-5
-  float erfApprox(float x) {
-    float t = 1.0 / (1.0 + 0.47047 * abs(x));
-    return sign(x) * (1.0 - t * (0.3480242 + t * (-0.0958798 + t * 0.7478556)) * exp(-x * x));
-  }
+  const float LENS_RADIUS = ${LENS_RADIUS.toFixed(4)};
 
   void main() {
     vec3 ray = normalize(vWorld - cameraPosition);
     vec3 toEye = cameraPosition - vApex;
     float cosAngle = dot(ray, vAxis);
     float sinSq = max(1.0 - cosAngle * cosAngle, 1e-4);
-    float sinAngle = sqrt(sinSq);
     float eyeAlongRay = dot(ray, toEye);
     float eyeAlongAxis = dot(vAxis, toEye);
     // Where the view ray passes closest to the shaft's axis: distance along the ray and along the axis
     float rayClosest = (cosAngle * eyeAlongAxis - eyeAlongRay) / sinSq;
     float axisClosest = (eyeAlongAxis - cosAngle * eyeAlongRay) / sinSq;
     vec3 gap = toEye + ray * rayClosest - vAxis * axisClosest;
+    float gapSq = dot(gap, gap);
 
-    float along = clamp(axisClosest / vShape.x, 0.0, 1.0);
-    float sigma = mix(SOURCE_SIGMA, vShape.y, along);
-
-    // The lit stretch of the ray: inside the shaft's length, in front of the eye, before the scene
+    // The stretch of the ray that may be lit: between lens and far end, in front of the eye, before the scene
     float sceneDepth = texture2D(uSceneDepth, gl_FragCoord.xy * uHazeTexel).r;
     float sceneViewZ = projectionMatrix[3][2] / (sceneDepth * 2.0 - 1.0 + projectionMatrix[2][2]);
     vec3 forward = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
@@ -214,23 +245,31 @@ const BEAM_FRAGMENT_SHADER = /* glsl */ `
     float axisStep = abs(cosAngle) > 1e-4 ? cosAngle : 1e-4;
     float endA = rayClosest - axisClosest / axisStep;
     float endB = rayClosest + (vShape.x - axisClosest) / axisStep;
-    float from = max(min(endA, endB), 0.0);
+    float from = max(min(endA, endB), ${BEAM_EYE_CLEARANCE_M.toFixed(2)});
     float to = min(max(endA, endB), sceneAlongRay);
     if (to <= from) discard;
 
-    float spread = sinAngle / sigma;
-    float column = (erfApprox((to - rayClosest) * spread) - erfApprox((from - rayClosest) * spread)) * (0.8862269 / spread);
-    float profile = max(exp(-dot(gap, gap) / (sigma * sigma)) - BOUND_VALUE, 0.0);
+    // Radius of the cone where that stretch comes nearest to the axis
+    float nearest = clamp(rayClosest, from, to);
+    float along = clamp((axisClosest + (nearest - rayClosest) * cosAngle) / vShape.x, 0.0, 1.0);
+    float radius = mix(LENS_RADIUS, vShape.y, along);
+    float halfChord = sqrt(max(radius * radius - gapSq, 0.0) / sinSq);
+    float column = min(to, rayClosest + halfChord) - max(from, rayClosest - halfChord);
+    if (column <= 0.0) discard;
 
     // Slowly drifting haze, anchored in the room so that a moving shaft sweeps through it
-    vec3 anchor = cameraPosition + ray * clamp(rayClosest, from, to);
+    vec3 anchor = cameraPosition + ray * nearest;
     vec2 drift = uTime * vec2(0.021, 0.013);
     float haze = texture2D(uNoise, anchor.xz * 0.16 + anchor.y * vec2(0.09, 0.05) + drift).r;
     haze += texture2D(uNoise, anchor.xz * 0.41 - anchor.y * vec2(0.13, 0.21) - drift * 1.7).r * 0.5;
-    // The same light spread over a wider cone is dimmer: a shaft is brightest where it leaves the lens
-    float dilution = mix(1.0, SOURCE_SIGMA / sigma, 0.55);
 
-    gl_FragColor = vec4(vColor * (column * profile * dilution * (0.45 + haze * 0.75)), 1.0);
+    // The same light spread over a wider cone is thinner: a shaft is brightest where it leaves the lens
+    float dilution = pow(LENS_RADIUS / radius, 1.35);
+    float rim = 1.0 - smoothstep(0.6, 1.0, sqrt(gapSq) / radius);
+    // cosAngle is +1 when the view ray runs with the light, i.e. the lamp is behind the viewer
+    float phase = 1.0 - ${BEAM_FORWARD_SCATTER.toFixed(2)} * cosAngle;
+    float lit = min(column, ${BEAM_MAX_COLUMN_M.toFixed(1)}) * dilution * phase * (0.35 + 0.65 * rim) * (0.4 + haze * 0.6);
+    gl_FragColor = vec4(vColor * lit, 1.0);
   }
 `;
 
@@ -309,6 +348,7 @@ export class StageLightRig {
     this.rimRight.target.position.set(0, stageY + 1, 1);
 
     this.followSpot.castShadow = true;
+    this.followSpot.shadow.autoUpdate = false;
     this.followSpot.shadow.focus = HERO_SHADOW_FOCUS;
     this.followSpot.shadow.bias = -0.00012;
     this.followSpot.shadow.normalBias = 0.006;
@@ -434,8 +474,9 @@ export class StageLightRig {
     camera.right = bounds.max.x;
     camera.bottom = bounds.min.y;
     camera.top = bounds.max.y;
-    // The camera looks down its -Z; flown props above the fitted height still have to cast
-    camera.near = Math.max(0.5, -bounds.max.z - 6);
+    // The camera looks down its -Z. The near plane sits just above the fitted volume, so that
+    // nothing flown over the stage (PA, a festival roof) shades the performers from their key light.
+    camera.near = Math.max(0.5, -bounds.max.z - 0.5);
     camera.far = -bounds.min.z + 0.5;
     camera.updateProjectionMatrix();
   }
@@ -485,10 +526,12 @@ export class StageLightRig {
     this.key.shadow.needsUpdate = true;
   }
 
-  /** Applies a quality tier's shadow budget. Only map sizes and refresh rates change, never a shader. */
+  /** Applies a quality tier's shadow budget. Only map sizes, filters and refresh rates change, never a shader. */
   public setQuality(tier: QualityTier): void {
     const quality = SHADOW_QUALITY[tier];
     this.shadowQuality = quality;
+    this.followSpot.shadow.radius = quality.heroFilter;
+    this.key.shadow.radius = quality.stageFilter;
     for (const [shadow, size] of [
       [this.followSpot.shadow, quality.heroMapSize],
       [this.key.shadow, quality.stageMapSize],
@@ -566,7 +609,10 @@ export class StageLightRig {
     heroCamera.near = Math.max(0.5, followDistance - HERO_SHADOW_NEAR_M);
     heroCamera.far = followDistance + HERO_SHADOW_FAR_M;
     heroCamera.updateProjectionMatrix();
-    if (this.frame++ % this.shadowQuality.stageInterval === 0) this.key.shadow.needsUpdate = true;
+    const frame = this.frame++;
+    if (frame % this.shadowQuality.stageInterval === 0) this.key.shadow.needsUpdate = true;
+    // Offset by one frame against the stage map wherever the lead's map is not drawn every frame
+    if ((frame + 1) % this.shadowQuality.heroInterval === 0) this.followSpot.shadow.needsUpdate = true;
 
     const colorLerp = Math.min(1, dt * 7);
     const beamLevel = (0.5 + hype * 0.25 + beatPulse * 0.55) * mood.beamGain;
@@ -594,7 +640,7 @@ export class StageLightRig {
           this.tmpTarget.lerp(this.tmpPos, this.fanToCrowd);
           hitsDeck = this.fanToCrowd < 0.05;
         }
-        spread = 0.085;
+        spread = 0.07;
       } else {
         const side = i === MOVER_COUNT ? -1 : 1;
         this.tmpTarget.set(
@@ -615,11 +661,11 @@ export class StageLightRig {
       this.tmpQuat.setFromUnitVectors(DOWN, this.tmpDir);
 
       const endRadius = length * spread;
-      const boundRadius = endRadius * (BEAM_BOUND_SIGMAS / BEAM_EDGE_SIGMAS);
+      const boundRadius = endRadius * BEAM_BOUND_MARGIN;
       this.tmpScale.set(boundRadius, length, boundRadius);
       this.tmpMat.compose(origin, this.tmpQuat, this.tmpScale);
       this.beams.setMatrixAt(i, this.tmpMat);
-      this.beams.setColorAt(i, this.tmpColor.copy(color).multiplyScalar(beamLevel * (isMover ? 1.5 : 0.22)));
+      this.beams.setColorAt(i, this.tmpColor.copy(color).multiplyScalar(beamLevel * (isMover ? BEAM_MOVER_GAIN : BEAM_WASH_GAIN)));
 
       this.writeFixture(i, origin, this.tmpQuat, this.tmpDir);
       const lensLevel = 1.6 + beatPulse * 2.4;
