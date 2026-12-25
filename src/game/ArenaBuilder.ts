@@ -508,15 +508,16 @@ export function buildConcertArena(
       metalness: 0.02,
     })
   );
-  // Dark-stained planks. Roughness comes from the stage-wide wear map instead of the scan's own,
-  // nearly uniform one: that variation is what breaks a light's reflection into streaks.
+  // Planks light enough to read as wood from the stage side, where the deck shows only the light
+  // it scatters back and none of the sheen. Roughness comes from the stage-wide wear map instead
+  // of the scan's own, nearly uniform one: that variation is what breaks a light's reflection into streaks.
   const deckMat = kit.material(
     new THREE.MeshStandardMaterial({
       map: withUnitRepeat(wood.map),
       normalMap: withUnitRepeat(wood.normalMap),
       normalScale: new THREE.Vector2(0.9, 0.9),
       roughnessMap: getStageWearTexture(),
-      color: isFestival ? 0x56504c : isClub ? 0x80674f : 0x685a4e,
+      color: isClub ? 0x8a705a : 0x9c8a78,
       roughness: 1,
       metalness: 0.03,
     })

@@ -18,13 +18,14 @@ import {
 } from './AssetLoader';
 import type { CharacterAppearance } from './CharacterCustomizer';
 import { buildDetailedDrumKit, type DrumKitTargets } from './DrumKitBuilder';
-import { REST_FRET } from './FrettingHand';
+import { notePlayerHit, REST_FRET } from './FrettingHand';
 import { StandingGuitarHold, type GuitarHoldState } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
 import { createGuitarPickMesh, PovViewmodel } from './PovViewmodel';
 import { RealisticCrowd } from './RealisticCrowd';
 import { STAGE_MARKS, StageLightRig } from './StageLighting';
+import { mergeStaticMeshesByMaterial } from './DrumKitBuilder';
 
 export type CameraMode = 0 | 1 | 2 | 3;
 export type PreviewMode = 'off' | 'look' | 'guitar';
@@ -397,7 +398,12 @@ export class StageScene {
     const micBall = new THREE.Mesh(new THREE.SphereGeometry(0.034, 14, 14), meshGrilleMat);
     micBall.position.set(0, 1.53, 0.25);
     group.add(pole, clutch, boom, micHandle, micBall);
-    this.scene.add(group);
+    // Nothing on the deck stands closer to the lead, and a stand without a shadow floats. Merged per
+    // material, its nine parts are three draw calls in the picture and in each shadow map.
+    for (const part of group.children) part.castShadow = true;
+    const stand = new THREE.Group();
+    mergeStaticMeshesByMaterial(group, stand);
+    this.scene.add(stand);
   }
 
   public attachSecondaryAssets(secondary: SecondaryStageAssets): void {
@@ -752,6 +758,7 @@ export class StageScene {
 
   /** The lead plays the chord shape `frets`: one string of it when `pluck` is set, otherwise a strum. */
   public triggerGuitarHit(direction: 'down' | 'up', frets: FretShape, pluck = false): void {
+    notePlayerHit();
     if (pluck) {
       this.guitarist.triggerStringPluck(frets);
       this.povViewmodel.triggerStringPluck(frets);
@@ -773,6 +780,7 @@ export class StageScene {
   /** Starts the lead's rock jump with a strum of `frets`; false while a jump is still in the air. */
   public triggerRockJump(frets: FretShape): boolean {
     if (!this.guitarist.triggerRockJump(frets)) return false;
+    notePlayerHit();
     this.povViewmodel.triggerStrum('down', frets);
     return true;
   }
@@ -1009,6 +1017,8 @@ export class StageScene {
     this.arena.update(this.elapsed, this.beatPulse, this.hype);
 
     this.crowd.update(dt, this.elapsed, this.playerX, this.playerZ, this.hype, this.beatPulse);
+    // The first-person hands are not posed while another view is shown, which leaves them time to get ready.
+    if (inPreview || this.cameraMode !== 1) this.povViewmodel.prepareWhileHidden();
     this.updateCamera(dt, speedRatio);
   }
 
