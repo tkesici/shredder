@@ -51,9 +51,12 @@ const MIDDLE_JOINT_MAX = 110 * DEG;
 const END_JOINT_MAX = 75 * DEG;
 /** A finger's end joint cannot bend on its own: it follows the middle joint by this share. */
 const END_JOINT_COUPLING = 0.67;
-/** Sideways range of each finger (index .. little), toward the thumb positive. */
-const SPREAD_MIN: readonly number[] = [-16 * DEG, -14 * DEG, -18 * DEG, -22 * DEG];
-const SPREAD_MAX: readonly number[] = [20 * DEG, 14 * DEG, 14 * DEG, 12 * DEG];
+/**
+ * Sideways range of each finger (index .. little), toward the thumb positive. Toward its neighbours
+ * a finger is stopped by touching them long before its joint is, which the overlap cost sees to.
+ */
+const SPREAD_MIN: readonly number[] = [-20 * DEG, -16 * DEG, -20 * DEG, -22 * DEG];
+const SPREAD_MAX: readonly number[] = [22 * DEG, 16 * DEG, 20 * DEG, 20 * DEG];
 /** Thumb ranges relative to its bind pose: sideways swing and flexion of its base, then its two outer joints. */
 const THUMB_SPREAD_LIMIT = 50 * DEG;
 const THUMB_BASE_MIN = -35 * DEG;
@@ -75,32 +78,51 @@ const PRESS_FURTHEST = 0.8;
 const PAD_SQUEEZE = 0.9;
 /** A barring finger reaches this far past the last string it stops. */
 const BARRE_OVERSHOOT = 0.004;
-/** Height of an unused fingertip above the strings. */
+/** Height of an unused fingertip above the strings, and how high it may rise to stay out of a busy finger's way. */
 const HOVER_HEIGHT = 0.009;
+const HOVER_HEIGHT_MAX = 0.012;
 /** Least flexion of an unused finger's middle joint. */
 const IDLE_MIDDLE_JOINT_MIN = 40 * DEG;
-/** Where across the back of the neck the thumb rests, in half widths toward the bass side. */
-const THUMB_ACROSS_NECK = 0.25;
-/** How far toward the middle finger from the index finger's place the thumb rests, in fret spaces. */
-const THUMB_BEHIND_INDEX = 0.35;
+/** Ways an unused finger may deviate from its waiting pose to keep clear of its neighbours: sideways and by curling. */
+const IDLE_SPREAD_SHIFTS: readonly number[] = [0, -6 * DEG, 6 * DEG, -12 * DEG, 12 * DEG];
+const IDLE_MIDDLE_JOINTS: readonly number[] = [0, 60 * DEG, 85 * DEG];
+/** Knuckle flexions tried for an unused finger that cannot hover over the strings and waits beside the neck instead. */
+const IDLE_KNUCKLES: readonly number[] = [10 * DEG, 35 * DEG, 60 * DEG, 85 * DEG];
+/** Cost of an unused finger's pose per millimetre of overlap with a neighbour or the neck, against one unit per IDLE_UNIT_* of deviation. */
+const IDLE_OVERLAP_WEIGHT = 10;
+/** Cost of waiting beside the neck rather than over the strings, and of hovering higher than usual. */
+const IDLE_BESIDE_NECK_COST = 3;
+const IDLE_HIGH_HOVER_COST = 1;
+const IDLE_UNIT_SPREAD = 10 * DEG;
+const IDLE_UNIT_MIDDLE_JOINT = 60 * DEG;
+/** Knuckle angles sampled, and halvings that follow, when a finger is set to a height above the strings. */
+const HEIGHT_SAMPLES = 12;
+const HEIGHT_REFINEMENTS = 6;
+/**
+ * Places the thumb may rest on the back of the neck, best first: across it in half widths toward
+ * the bass side, and along it in fret spaces from the index finger's place toward the middle finger.
+ */
+const THUMB_ACROSS_NECK: readonly number[] = [0.25, 0.55, -0.1];
+const THUMB_BEHIND_INDEX: readonly number[] = [0.35, 0.95];
+const THUMB_PLACES = THUMB_ACROSS_NECK.length * THUMB_BEHIND_INDEX.length;
 
 // --- Search weights: the size of an error that counts as one unit of cost -------------------
 
-const UNIT_REACH = 0.0003;
+const UNIT_REACH = 0.0002;
 const UNIT_KNUCKLE = 45 * DEG;
 const UNIT_MIDDLE_JOINT = 40 * DEG;
 const UNIT_SPREAD = 16 * DEG;
 const UNIT_TIP_LEAN = 12 * DEG;
 const UNIT_WRIST = 35 * DEG;
-const UNIT_WRIST_LIMIT = 3 * DEG;
+const UNIT_WRIST_LIMIT = 1 * DEG;
 const UNIT_DEVIATION = 15 * DEG;
 const UNIT_CLEARANCE = 0.0007;
 const UNIT_OVERLAP = 0.001;
 const UNIT_STRING_CLEARANCE = 0.0006;
-const UNIT_THUMB_REACH = 0.001;
+const UNIT_THUMB_REACH = 0.002;
 const UNIT_ARM_REACH = 0.005;
 const UNIT_HAND_PLACE = 0.004;
-const UNIT_BARRE_SLANT = 0.002;
+const UNIT_BARRE_SLANT = 0.001;
 /** Joint angles a relaxed fretting finger settles at. */
 const PREFERRED_KNUCKLE = 45 * DEG;
 const PREFERRED_MIDDLE_JOINT = 70 * DEG;
@@ -135,6 +157,8 @@ const SEED_KNUCKLE_DROPS: readonly number[] = [0.1, 0.28, 0.5];
 const SEED_KNUCKLE_DEPTHS: readonly number[] = [-0.3, -0.1, 0.1];
 /** Number of the best starting grips that are each searched to the end. */
 const SEED_FINALISTS = 3;
+/** Weight of unmet requirements when the refined grips are compared. */
+const UNMET_PENALTY = 20;
 const SEARCH_ITERATIONS = 28;
 /** Tries per iteration at finding a step that lowers the cost, each more cautious than the last. */
 const SEARCH_STEP_ATTEMPTS = 6;
@@ -147,7 +171,7 @@ const MAX_RESIDUALS = 96;
 /** Rounds of settling a pad on the fingertip's real skin. */
 const PAD_SETTLE_ROUNDS = 4;
 /** Furthest the settling may move a fingertip's goal away from where the stand-in sphere put it. */
-const MAX_PAD_CORRECTION = 0.006;
+const MAX_PAD_CORRECTION = 0.012;
 /** Skin within this height of the fingertip's lowest point counts as the pad in contact. */
 const CONTACT_BAND = 0.0006;
 const REACH_TABLE_STEPS = 56;
@@ -228,7 +252,9 @@ function smoothstep(t: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Squared distance between the segments p1-q1 and p2-q2. */
+const segmentSeparation = new THREE.Vector3();
+
+/** Squared distance between the segments p1-q1 and p2-q2; leaves the vector between their closest points in `segmentSeparation`. */
 function segmentDistanceSq(p1: THREE.Vector3, q1: THREE.Vector3, p2: THREE.Vector3, q2: THREE.Vector3): number {
   const d1x = q1.x - p1.x, d1y = q1.y - p1.y, d1z = q1.z - p1.z;
   const d2x = q2.x - p2.x, d2y = q2.y - p2.y, d2z = q2.z - p2.z;
@@ -248,10 +274,8 @@ function segmentDistanceSq(p1: THREE.Vector3, q1: THREE.Vector3, p2: THREE.Vecto
     t = 1;
     s = a > 1e-12 ? clamp((b - c) / a, 0, 1) : 0;
   }
-  const dx = rx + d1x * s - d2x * t;
-  const dy = ry + d1y * s - d2y * t;
-  const dz = rz + d1z * s - d2z * t;
-  return dx * dx + dy * dy + dz * dz;
+  segmentSeparation.set(rx + d1x * s - d2x * t, ry + d1y * s - d2y * t, rz + d1z * s - d2z * t);
+  return segmentSeparation.lengthSq();
 }
 
 /**
@@ -313,14 +337,19 @@ export class FrettingHand {
   private readonly pole = new THREE.Vector3();
   private upperLength = 0;
   private foreLength = 0;
-  private readonly thumbGoal = new THREE.Vector3();
-  /** Unit direction from the thumb's pad into the neck, in guitar space. */
-  private readonly thumbPress = new THREE.Vector3();
+  /** Where the thumb's tip sphere may go (see THUMB_ACROSS_NECK) and the one the candidate pose uses. */
+  private readonly thumbGoals = Array.from({ length: THUMB_PLACES }, () => new THREE.Vector3());
+  /** Unit direction from the thumb's pad into the neck at each of those places, in guitar space. */
+  private readonly thumbPresses = Array.from({ length: THUMB_PLACES }, () => new THREE.Vector3());
+  private thumbPlace = 0;
   /** X the knuckle row is centred on, which keeps an otherwise unconstrained hand in place. */
   private homeX = 0;
 
   private readonly residuals = new Float64Array(MAX_RESIDUALS);
   private residualCount = 0;
+  /** Sum of squares of the requirements at the last evaluation, and whether preferences are switched off. */
+  private unmet = 0;
+  private requirementsOnly = false;
   private readonly baseResiduals = new Float64Array(MAX_RESIDUALS);
   private readonly jacobian = new Float64Array(MAX_RESIDUALS * SEARCH_PARAMETERS);
   private readonly normal = new Float64Array(SEARCH_PARAMETERS * SEARCH_PARAMETERS);
@@ -331,6 +360,7 @@ export class FrettingHand {
   private readonly finalistWrists = Array.from({ length: SEED_FINALISTS + 1 }, () => new THREE.Vector3());
   private readonly finalistRotations = Array.from({ length: SEED_FINALISTS + 1 }, () => new THREE.Quaternion());
   private readonly finalistCosts = new Float64Array(SEED_FINALISTS + 1);
+  private readonly bestGoals = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 
   // Digit geometry of the candidate pose, in guitar space: three joints and the tip sphere per digit.
   private readonly joints: THREE.Vector3[] = [];
@@ -341,6 +371,8 @@ export class FrettingHand {
   private readonly digitAcross = new THREE.Vector3();
   private readonly digitAlongMiddle = new THREE.Vector3();
   private readonly digitAcrossMiddle = new THREE.Vector3();
+  /** Hinge axis of each finger as last computed (guitar space): the direction its width lies along. */
+  private readonly hinges = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   /** Fingertip skin of the digit last passed to poseTipSkin, xyz per vertex in guitar space. */
   private skinPoints = new Float64Array(0);
   private skinCount = 0;
@@ -593,22 +625,22 @@ export class FrettingHand {
       task.contact.set(x, y, Math.max(openStringTopZ(spec, lower, x), openStringTopZ(spec, upper, x)) + HOVER_HEIGHT);
     }
 
-    for (let f = 0; f < FINGER_COUNT; f++) {
-      const task = tasks[f];
-      task.goal.copy(task.contact);
-      task.goal.z += hand.fingers[f].tipRadius * this.unit;
-    }
+    this.resetGoals();
 
     // The thumb opposes the index and middle fingers, on the back of the neck.
     const indexSpace = fretWireX(spec, indexFret - 1) - fretWireX(spec, indexFret);
-    const thumbX = tasks[0].contact.x - THUMB_BEHIND_INDEX * indexSpace;
-    const half = neckHalfWidth(spec, thumbX);
-    const thumbY = spec.neckCenterY + THUMB_ACROSS_NECK * half;
-    const slope = (neckBackZ(spec, thumbX, thumbY + 0.002) - neckBackZ(spec, thumbX, thumbY - 0.002)) / 0.004;
-    this.thumbPress.set(0, -slope, 1).normalize();
-    this.thumbGoal
-      .set(thumbX, thumbY, neckBackZ(spec, thumbX, thumbY))
-      .addScaledVector(this.thumbPress, -hand.thumb.tipRadius * this.unit);
+    let place = 0;
+    for (const behind of THUMB_BEHIND_INDEX) {
+      for (const across of THUMB_ACROSS_NECK) {
+        const thumbX = tasks[0].contact.x - behind * indexSpace;
+        const thumbY = spec.neckCenterY + across * neckHalfWidth(spec, thumbX);
+        const slope = (neckBackZ(spec, thumbX, thumbY + 0.002) - neckBackZ(spec, thumbX, thumbY - 0.002)) / 0.004;
+        const press = this.thumbPresses[place].set(0, -slope, 1).normalize();
+        this.thumbGoals[place++]
+          .set(thumbX, thumbY, neckBackZ(spec, thumbX, thumbY))
+          .addScaledVector(press, -hand.thumb.tipRadius * this.unit);
+      }
+    }
 
     this.homeX = fretWireX(spec, indexFret + 1);
   }
@@ -619,6 +651,9 @@ export class FrettingHand {
    * to start, and the best few are each refined.
    */
   private findGrip(spec: GuitarGeometrySpec): void {
+    // Starts are ranked, and first refined, by the requirements alone: preferences pull a far-off
+    // start into poses that look comfortable but do not reach.
+    this.requirementsOnly = true;
     const costs = this.finalistCosts.fill(Infinity);
     for (const palmAngle of SEED_PALM_ANGLES) {
       for (const yaw of SEED_YAWS) {
@@ -651,16 +686,51 @@ export class FrettingHand {
     for (let k = 0; k < SEED_FINALISTS; k++) {
       this.wrist.copy(this.finalistWrists[k]);
       this.rotation.copy(this.finalistRotations[k]);
-      const cost = this.search(spec);
+      this.resetGoals();
+      this.requirementsOnly = true;
+      this.search(spec);
+      this.requirementsOnly = false;
+      // A pose that leaves a requirement unmet loses to any that meets them, whatever else it offers.
+      const cost = this.search(spec) + this.unmet * UNMET_PENALTY;
       if (cost < best) {
         best = cost;
         bestWrist.copy(this.wrist);
         bestRotation.copy(this.rotation);
+        for (let f = 0; f < FINGER_COUNT; f++) this.bestGoals[f].copy(this.tasks[f].goal);
       }
     }
     this.wrist.copy(bestWrist);
     this.rotation.copy(bestRotation);
+    for (let f = 0; f < FINGER_COUNT; f++) this.tasks[f].goal.copy(this.bestGoals[f]);
     this.evaluate(spec);
+  }
+
+  /** Puts every finger's goal back where the stand-in sphere alone would have it: straight above its contact. */
+  private resetGoals(): void {
+    for (let f = 0; f < FINGER_COUNT; f++) {
+      const task = this.tasks[f];
+      task.goal.copy(task.contact);
+      task.goal.z += this.hand!.fingers[f].tipRadius * this.unit;
+    }
+  }
+
+  /**
+   * Moves each pressing fingertip's goal by the distance its real skin is off its contact in the
+   * pose last evaluated, within MAX_PAD_CORRECTION of where it started.
+   */
+  private refineGoals(): void {
+    for (let f = 0; f < FINGER_COUNT; f++) {
+      const task = this.tasks[f];
+      if (task.kind !== 1) continue;
+      const finger = this.hand!.fingers[f];
+      const o = f * DIGIT_ANGLE_COUNT;
+      this.computeDigit(finger, o);
+      this.findContact(finger, o, this.pressDirection);
+      task.goal.add(task.contact).sub(this.contactPoint);
+      const start = scratchA.copy(task.contact);
+      start.z += finger.tipRadius * this.unit;
+      if (task.goal.distanceTo(start) > MAX_PAD_CORRECTION) task.goal.sub(start).setLength(MAX_PAD_CORRECTION).add(start);
+    }
   }
 
   /** A starting grip: palm under the neck, knuckles along it below the treble edge. */
@@ -709,6 +779,12 @@ export class FrettingHand {
     let cost = this.evaluate(spec);
     let damping = 0.01;
     for (let iteration = 0; iteration < SEARCH_ITERATIONS; iteration++) {
+      // The stand-in sphere misjudges where a flat-lying fingertip touches; correcting the goals as
+      // the search closes in keeps it aiming the real pads at the strings.
+      if (iteration > 0) {
+        this.refineGoals();
+        cost = this.evaluate(spec);
+      }
       const count = this.residualCount;
       this.baseResiduals.set(this.residuals);
       this.triedWrist.copy(this.wrist);
@@ -765,8 +841,15 @@ export class FrettingHand {
     this.rotation.premultiply(scratchQ.setFromAxisAngle(scratchA, amount)).normalize();
   }
 
-  private pushResidual(value: number): void {
+  /** A requirement of the pose: reaching, joint ranges, staying out of the neck. */
+  private pushRequirement(value: number): void {
     if (this.residualCount < MAX_RESIDUALS) this.residuals[this.residualCount++] = value;
+    this.unmet += value * value;
+  }
+
+  /** A preference between poses that meet the requirements; left out while only those are searched for. */
+  private pushPreference(value: number): void {
+    if (this.residualCount < MAX_RESIDUALS) this.residuals[this.residualCount++] = this.requirementsOnly ? 0 : value;
   }
 
   /**
@@ -777,6 +860,7 @@ export class FrettingHand {
     const hand = this.hand!;
     const unit = this.unit;
     this.residualCount = 0;
+    this.unmet = 0;
     this.inverse.copy(this.rotation).invert();
 
     for (let f = 0; f < FINGER_COUNT; f++) {
@@ -791,9 +875,9 @@ export class FrettingHand {
         this.aimStraight(f, this.localGoal);
         const length = finger.chain.lengths[0] + finger.chain.lengths[1] + finger.tipCentre.x;
         const distance = scratchA.copy(this.localGoal).sub(finger.base).length();
-        this.pushResidual(((distance - length) * unit) / UNIT_REACH);
-        this.pushResidual((excess(this.angles[o], SPREAD_MIN[f], SPREAD_MAX[f]) * distance * unit) / UNIT_REACH);
-        this.pushResidual((excess(this.angles[o + 1], KNUCKLE_MIN, KNUCKLE_MAX) * distance * unit) / UNIT_REACH);
+        this.pushRequirement(((distance - length) * unit) / UNIT_REACH);
+        this.pushRequirement((excess(this.angles[o], SPREAD_MIN[f], SPREAD_MAX[f]) * distance * unit) / UNIT_REACH);
+        this.pushRequirement((excess(this.angles[o + 1], KNUCKLE_MIN, KNUCKLE_MAX) * distance * unit) / UNIT_REACH);
         this.computeDigit(finger, o);
         // Where the straight finger passes over the last string it covers: its underside must lie
         // on that string too, inside the same fret space.
@@ -801,8 +885,8 @@ export class FrettingHand {
         const travel = (task.barreEnd.y - knuckle.y) / (Math.abs(this.digitAlong.y) > 0.05 ? this.digitAlong.y : 0.05);
         const phalanx = travel < finger.chain.lengths[0] * unit ? 0 : travel < (finger.chain.lengths[0] + finger.chain.lengths[1]) * unit ? 1 : 2;
         const padDepth = (finger.radii[phalanx] + finger.fleshOffsets[phalanx]) * unit;
-        this.pushResidual((knuckle.z + travel * this.digitAlong.z - padDepth - task.barreEnd.z) / UNIT_REACH);
-        this.pushResidual((knuckle.x + travel * this.digitAlong.x - task.barreEnd.x) / UNIT_BARRE_SLANT);
+        this.pushRequirement((knuckle.z + travel * this.digitAlong.z - padDepth - task.barreEnd.z) / UNIT_REACH);
+        this.pushRequirement((knuckle.x + travel * this.digitAlong.x - task.barreEnd.x) / UNIT_BARRE_SLANT);
         continue;
       }
 
@@ -811,34 +895,23 @@ export class FrettingHand {
       if (task.kind === 0) continue;
 
       const distance = scratchA.copy(this.localGoal).sub(finger.base).length() * unit;
-      this.pushResidual(miss.reach * unit / UNIT_REACH);
-      this.pushResidual((miss.spread * distance) / UNIT_REACH);
-      this.pushResidual((miss.knuckle * distance) / UNIT_REACH);
-      this.pushResidual((this.angles[o + 2] - PREFERRED_MIDDLE_JOINT) / UNIT_MIDDLE_JOINT);
-      this.pushResidual((this.angles[o + 1] - PREFERRED_KNUCKLE) / UNIT_KNUCKLE);
-      this.pushResidual(this.angles[o] / UNIT_SPREAD);
+      this.pushRequirement((miss.reach * unit) / UNIT_REACH);
+      this.pushRequirement((miss.spread * distance) / UNIT_REACH);
+      this.pushRequirement((miss.knuckle * distance) / UNIT_REACH);
+      this.pushPreference((this.angles[o + 2] - PREFERRED_MIDDLE_JOINT) / UNIT_MIDDLE_JOINT);
+      this.pushPreference((this.angles[o + 1] - PREFERRED_KNUCKLE) / UNIT_KNUCKLE);
+      this.pushPreference(this.angles[o] / UNIT_SPREAD);
       // The last phalanx should come down on the string, not lie along it.
       const last = scratchA.copy(this.joints[f * 4 + 3]).sub(this.joints[f * 4 + 2]).normalize();
       const lean = Math.acos(clamp(-last.z, -1, 1));
-      this.pushResidual(Math.max(0, lean - FREE_TIP_LEAN) / UNIT_TIP_LEAN);
-      this.pushResidual(Math.max(0, STRING_CLEARANCE - this.clearanceOverStrings(spec, f)) / UNIT_STRING_CLEARANCE);
+      this.pushPreference(Math.max(0, lean - FREE_TIP_LEAN) / UNIT_TIP_LEAN);
+      this.pushPreference(Math.max(0, STRING_CLEARANCE - this.clearanceOverStrings(spec, f)) / UNIT_STRING_CLEARANCE);
     }
 
     // Neighbouring fingers must not run through each other.
     for (let f = 0; f + 1 < FINGER_COUNT; f++) {
       if (this.tasks[f].kind === 0 || this.tasks[f + 1].kind === 0) continue;
-      const a = hand.fingers[f];
-      const b = hand.fingers[f + 1];
-      let overlap = 0;
-      for (let ja = 1; ja < 3; ja++) {
-        for (let jb = 1; jb < 3; jb++) {
-          const gap = Math.sqrt(segmentDistanceSq(this.joints[f * 4 + ja], this.joints[f * 4 + ja + 1], this.joints[f * 4 + 4 + jb], this.joints[f * 4 + 4 + jb + 1]));
-          // Side by side their widths meet, stacked their thicknesses: take the mean of the two.
-          const reach = (a.radii[ja] + a.halfWidths[ja] + b.radii[jb] + b.halfWidths[jb]) / 2;
-          overlap = Math.max(overlap, reach * unit * PAD_SQUEEZE - gap);
-        }
-      }
-      this.pushResidual(Math.max(0, overlap) / UNIT_OVERLAP);
+      this.pushPreference(Math.max(0, this.fingerOverlap(f, f + 1)) / UNIT_OVERLAP);
     }
 
     // Knuckles and palm stay outside the neck, the knuckles below its treble edge.
@@ -847,35 +920,47 @@ export class FrettingHand {
       const finger = hand.fingers[f];
       const knuckle = this.joints[f * 4];
       const fleshy = scratchA.copy(finger.palmward).multiplyScalar(finger.fleshOffsets[0] * unit).applyQuaternion(this.rotation).add(knuckle);
-      this.pushResidual(Math.max(0, finger.radii[0] * unit * KNUCKLE_FIRMNESS - neckDistance(spec, fleshy.x, fleshy.y, fleshy.z)) / UNIT_CLEARANCE);
+      this.pushRequirement(Math.max(0, finger.radii[0] * unit * KNUCKLE_FIRMNESS - neckDistance(spec, fleshy.x, fleshy.y, fleshy.z)) / UNIT_CLEARANCE);
       const edge = spec.neckCenterY - neckHalfWidth(spec, knuckle.x) - KNUCKLE_OUTSIDE_EDGE;
-      this.pushResidual(Math.max(0, knuckle.y - edge) / UNIT_HAND_PLACE);
+      this.pushRequirement(Math.max(0, knuckle.y - edge) / UNIT_HAND_PLACE);
       // The first phalanx passes the edge of the neck on its way over the fretboard.
       const middleJoint = this.joints[f * 4 + 1];
       for (let k = 1; k <= 2; k++) {
         const passing = scratchB.lerpVectors(knuckle, middleJoint, k / 2);
-        this.pushResidual(Math.max(0, finger.radii[k - 1] * unit - neckDistance(spec, passing.x, passing.y, passing.z)) / UNIT_CLEARANCE);
+        this.pushRequirement(Math.max(0, finger.radii[k - 1] * unit - neckDistance(spec, passing.x, passing.y, passing.z)) / UNIT_CLEARANCE);
       }
       if (f === 0 || f === 3) {
         // Middle of the palm, on the line from the wrist to this knuckle.
         const palm = scratchB.copy(knuckle).lerp(this.wrist, 0.5);
         palm.addScaledVector(scratchC.copy(finger.palmward).applyQuaternion(this.rotation), hand.palmOffset * unit);
-        this.pushResidual(Math.max(0, palmRadius * KNUCKLE_FIRMNESS - neckDistance(spec, palm.x, palm.y, palm.z)) / UNIT_CLEARANCE);
+        this.pushRequirement(Math.max(0, palmRadius * KNUCKLE_FIRMNESS - neckDistance(spec, palm.x, palm.y, palm.z)) / UNIT_CLEARANCE);
       }
     }
 
     // The thumb must reach its place on the back of the neck within its joints' ranges, and come
     // round the neck to get there, not through it.
     const thumb = hand.thumb;
-    const thumbMiss = this.aimThumb(this.thumbGoal);
+    const thumbBase = scratchA.copy(thumb.base).multiplyScalar(unit).applyQuaternion(this.rotation).add(this.wrist);
+    // It rests wherever on the neck it reaches most easily; earlier places win a tie.
+    let easiest = Infinity;
+    for (let place = 0; place < THUMB_PLACES && easiest > 0; place++) {
+      const miss = this.aimThumb(this.thumbGoals[place]);
+      const strain = miss.reach * unit + (miss.spread + miss.knuckle) * thumbBase.distanceTo(this.thumbGoals[place]);
+      if (strain < easiest) {
+        easiest = strain;
+        this.thumbPlace = place;
+      }
+    }
+    const thumbGoal = this.thumbGoals[this.thumbPlace];
+    const thumbDistance = thumbBase.distanceTo(thumbGoal);
+    const thumbMiss = this.aimThumb(thumbGoal);
     this.computeDigit(thumb, THUMB * DIGIT_ANGLE_COUNT);
-    const thumbDistance = this.joints[THUMB * 4].distanceTo(this.thumbGoal);
-    this.pushResidual((thumbMiss.reach * unit) / UNIT_THUMB_REACH);
-    this.pushResidual((thumbMiss.spread * thumbDistance) / UNIT_THUMB_REACH);
-    this.pushResidual((thumbMiss.knuckle * thumbDistance) / UNIT_THUMB_REACH);
+    this.pushPreference((thumbMiss.reach * unit) / UNIT_THUMB_REACH);
+    this.pushPreference((thumbMiss.spread * thumbDistance) / UNIT_THUMB_REACH);
+    this.pushPreference((thumbMiss.knuckle * thumbDistance) / UNIT_THUMB_REACH);
     for (let j = 1; j <= 2; j++) {
       const joint = this.joints[THUMB * 4 + j];
-      this.pushResidual(Math.max(0, thumb.radii[j] * unit * THUMB_FIRMNESS - neckDistance(spec, joint.x, joint.y, joint.z)) / UNIT_CLEARANCE);
+      this.pushRequirement(Math.max(0, thumb.radii[j] * unit * THUMB_FIRMNESS - neckDistance(spec, joint.x, joint.y, joint.z)) / UNIT_CLEARANCE);
     }
 
     // Wrist: comfortable for the forearm that comes from this shoulder.
@@ -888,16 +973,16 @@ export class FrettingHand {
     // The hand is flexed when the forearm points away from the palm's side of it.
     const flex = Math.atan2(-towardPalm, alongHand);
     const deviation = Math.atan2(-towardThumb, Math.hypot(alongHand, towardPalm));
-    this.pushResidual((flex - PREFERRED_WRIST_FLEX) / UNIT_WRIST);
-    this.pushResidual(excess(flex, -WRIST_FLEX_LIMIT, WRIST_FLEX_LIMIT) / UNIT_WRIST_LIMIT);
-    this.pushResidual(Math.max(0, Math.abs(deviation) - FREE_WRIST_DEVIATION) / UNIT_DEVIATION);
-    this.pushResidual(excess(deviation, -WRIST_DEVIATION_LIMIT, WRIST_DEVIATION_LIMIT) / UNIT_WRIST_LIMIT);
+    this.pushPreference((flex - PREFERRED_WRIST_FLEX) / UNIT_WRIST);
+    this.pushRequirement(excess(flex, -WRIST_FLEX_LIMIT, WRIST_FLEX_LIMIT) / UNIT_WRIST_LIMIT);
+    this.pushPreference(Math.max(0, Math.abs(deviation) - FREE_WRIST_DEVIATION) / UNIT_DEVIATION);
+    this.pushRequirement(excess(deviation, -WRIST_DEVIATION_LIMIT, WRIST_DEVIATION_LIMIT) / UNIT_WRIST_LIMIT);
     const armLength = (this.upperLength + this.foreLength) * ARM_REACH_SHARE;
-    this.pushResidual(Math.max(0, this.shoulder.distanceTo(this.wrist) - armLength) / UNIT_ARM_REACH);
+    this.pushRequirement(Math.max(0, this.shoulder.distanceTo(this.wrist) - armLength) / UNIT_ARM_REACH);
 
     // Nothing else holds a hand with few busy fingers along the neck: keep its knuckles by its frets.
     const middleKnuckleX = (this.joints[4].x + this.joints[8].x) / 2;
-    this.pushResidual((middleKnuckleX - this.homeX) / (UNIT_HAND_PLACE * 6));
+    this.pushPreference((middleKnuckleX - this.homeX) / (UNIT_HAND_PLACE * 6));
 
     let cost = 0;
     for (let r = 0; r < this.residualCount; r++) cost += this.residuals[r] * this.residuals[r];
@@ -1019,6 +1104,7 @@ export class FrettingHand {
       }
     }
     this.digitAcross.copy(this.digitForward).multiplyScalar(-Math.sin(inclination)).addScaledVector(this.digitPalmward, Math.cos(inclination));
+    if (index < FINGER_COUNT * 4) this.hinges[index / 4].copy(this.digitHinge);
     this.joints[index + 3]
       .copy(previous)
       .addScaledVector(this.digitAlong, digit.tipCentre.x * unit)
@@ -1130,7 +1216,8 @@ export class FrettingHand {
     const finger = this.hand!.fingers[f];
     const task = this.tasks[f];
     const o = f * DIGIT_ANGLE_COUNT;
-    const start = scratchC.copy(task.goal);
+    const start = scratchC.copy(task.contact);
+    start.z += finger.tipRadius * this.unit;
     for (let round = 0; round < PAD_SETTLE_ROUNDS; round++) {
       this.reachFor(f, this.toHand(task.goal, this.localGoal));
       this.computeDigit(finger, o);
@@ -1147,48 +1234,158 @@ export class FrettingHand {
     this.aimStraight(f, this.toHand(this.tasks[f].goal, this.localGoal));
   }
 
-  /** An idle finger: curled naturally toward its waiting place, then raised or lowered to hover at the right height. */
-  private hoverFinger(spec: GuitarGeometrySpec, f: number): void {
-    const finger = this.hand!.fingers[f];
-    const task = this.tasks[f];
-    const o = f * DIGIT_ANGLE_COUNT;
-    this.reachFor(f, this.toHand(task.goal, this.localGoal));
-    // A resting finger stays curled even where its waiting place would have it stretch out.
-    if (this.angles[o + 2] < IDLE_MIDDLE_JOINT_MIN) {
-      this.angles[o + 2] = IDLE_MIDDLE_JOINT_MIN;
-      this.angles[o + 3] = IDLE_MIDDLE_JOINT_MIN * END_JOINT_COUPLING;
-    }
-
-    // Keep clear of the fingers next to it, which have settled already or come first.
-    for (let side = -1; side <= 1; side += 2) {
-      const other = f + side;
-      if (other < 0 || other >= FINGER_COUNT || (this.tasks[other].kind === 0 && other > f)) continue;
-      for (let round = 0; round < 6; round++) {
-        this.computeDigit(finger, o);
-        const gap = this.joints[f * 4 + 3].distanceTo(this.joints[other * 4 + 3]);
-        const needed = (finger.tipRadius + this.hand!.fingers[other].tipRadius) * this.unit;
-        if (gap >= needed) break;
-        // Spreading away from a neighbour on the index side means toward the little finger, and back.
-        this.angles[o] = clamp(this.angles[o] + side * 2.5 * DEG, SPREAD_MIN[f], SPREAD_MAX[f]);
+  /**
+   * How far the flesh of the two outer phalanges of fingers `a` and `b` runs into each other
+   * (negative: the gap between them). A finger is wider than it is thick, so its reach toward the
+   * other depends on the direction between them. Needs computeDigit to have run for both.
+   */
+  private fingerOverlap(a: number, b: number): number {
+    const hand = this.hand!;
+    const unit = this.unit;
+    let overlap = -Infinity;
+    for (let ja = 1; ja < 3; ja++) {
+      const startA = this.joints[a * 4 + ja];
+      const endA = this.joints[a * 4 + ja + 1];
+      for (let jb = 1; jb < 3; jb++) {
+        const startB = this.joints[b * 4 + jb];
+        const endB = this.joints[b * 4 + jb + 1];
+        const gap = Math.sqrt(segmentDistanceSq(startA, endA, startB, endB));
+        const toward = scratchA.copy(segmentSeparation);
+        if (gap > 1e-6) toward.divideScalar(gap);
+        else toward.copy(this.hinges[a]);
+        let reach = 0;
+        for (let side = 0; side < 2; side++) {
+          const finger = hand.fingers[side === 0 ? a : b];
+          const j = side === 0 ? ja : jb;
+          const sideways = toward.dot(this.hinges[side === 0 ? a : b]);
+          reach += Math.sqrt((finger.halfWidths[j] * sideways) ** 2 + finger.radii[j] ** 2 * Math.max(0, 1 - sideways * sideways));
+        }
+        overlap = Math.max(overlap, reach * unit * PAD_SQUEEZE - gap);
       }
     }
+    return overlap;
+  }
 
-    // Height above the strings comes from the knuckle alone, measured on the real skin.
-    let low = KNUCKLE_MIN;
-    let high = KNUCKLE_MAX;
-    for (let round = 0; round < 14; round++) {
-      const knuckle = (low + high) / 2;
+  /**
+   * Knuckle flexion at which the lowest point of finger `f` is `height` above the strings, the rest
+   * of its angles staying as they are; with `onSkin` the lowest point is found on the fingertip's
+   * real skin instead of its stand-in sphere. Returns the nearest it can get if that height is out
+   * of its range.
+   */
+  private knuckleForHeight(spec: GuitarGeometrySpec, f: number, height: number, onSkin: boolean): number {
+    const finger = this.hand!.fingers[f];
+    const o = f * DIGIT_ANGLE_COUNT;
+    const courses = courseCount(spec);
+    const clearanceAt = (knuckle: number): number => {
       this.angles[o + 1] = knuckle;
       this.computeDigit(finger, o);
-      this.findContact(finger, o, this.pressDirection);
-      const x = this.contactPoint.x;
+      let x = this.joints[f * 4 + 3].x;
+      let z = this.joints[f * 4 + 3].z - finger.tipRadius * this.unit;
+      if (onSkin) {
+        this.findContact(finger, o, this.pressDirection);
+        x = this.contactPoint.x;
+        z = this.contactPoint.z;
+      }
       let stringTop = -Infinity;
-      for (let course = 0; course < courseCount(spec); course++) stringTop = Math.max(stringTop, openStringTopZ(spec, course, x));
-      // More knuckle flexion brings the tip down toward the strings.
-      if (this.contactPoint.z - stringTop > HOVER_HEIGHT) low = knuckle;
-      else high = knuckle;
+      for (let course = 0; course < courses; course++) stringTop = Math.max(stringTop, openStringTopZ(spec, course, x));
+      return z - stringTop;
+    };
+
+    // Flexing the knuckle brings the tip down: find where it passes the height, coming from above.
+    let above = KNUCKLE_MIN;
+    let below = KNUCKLE_MIN;
+    let nearest = KNUCKLE_MIN;
+    let nearestMiss = Infinity;
+    let bracketed = false;
+    let previous = clearanceAt(KNUCKLE_MIN);
+    for (let i = 1; i <= HEIGHT_SAMPLES && !bracketed; i++) {
+      const knuckle = KNUCKLE_MIN + ((KNUCKLE_MAX - KNUCKLE_MIN) * i) / HEIGHT_SAMPLES;
+      const clearance = clearanceAt(knuckle);
+      if (Math.abs(clearance - height) < nearestMiss) {
+        nearestMiss = Math.abs(clearance - height);
+        nearest = knuckle;
+      }
+      if (previous >= height && clearance < height) {
+        above = knuckle - (KNUCKLE_MAX - KNUCKLE_MIN) / HEIGHT_SAMPLES;
+        below = knuckle;
+        bracketed = true;
+      }
+      previous = clearance;
     }
-    this.angles[o + 1] = (low + high) / 2;
+    if (!bracketed) return nearest;
+    for (let i = 0; i < HEIGHT_REFINEMENTS; i++) {
+      const knuckle = (above + below) / 2;
+      if (clearanceAt(knuckle) >= height) above = knuckle;
+      else below = knuckle;
+    }
+    return above;
+  }
+
+  /**
+   * An idle finger: curled toward its waiting place above the strings, in whichever nearby pose
+   * keeps it clear of the fingers next to it.
+   */
+  private hoverFinger(spec: GuitarGeometrySpec, f: number): void {
+    const finger = this.hand!.fingers[f];
+    const o = f * DIGIT_ANGLE_COUNT;
+    this.reachFor(f, this.toHand(this.tasks[f].goal, this.localGoal));
+    const waitingSpread = this.angles[o];
+    // A resting finger stays curled even where its waiting place would have it stretch out.
+    const waitingMiddle = Math.max(this.angles[o + 2], IDLE_MIDDLE_JOINT_MIN);
+
+    let best = Infinity;
+    let bestSpread = waitingSpread;
+    let bestMiddle = waitingMiddle;
+    let bestKnuckle = 0;
+    let bestHeight = 0;
+    const options = 2 + IDLE_KNUCKLES.length;
+    for (const shift of IDLE_SPREAD_SHIFTS) {
+      const spread = clamp(waitingSpread + shift, SPREAD_MIN[f], SPREAD_MAX[f]);
+      for (const curl of IDLE_MIDDLE_JOINTS) {
+        const middle = curl === 0 ? waitingMiddle : curl;
+        this.angles[o] = spread;
+        this.angles[o + 2] = middle;
+        this.angles[o + 3] = Math.min(middle * END_JOINT_COUPLING, END_JOINT_MAX);
+        for (let option = 0; option < options; option++) {
+          // First hovering at the usual height, then higher, then simply held at some flexion.
+          const height = option === 0 ? HOVER_HEIGHT : option === 1 ? HOVER_HEIGHT_MAX : 0;
+          const knuckle = option < 2 ? this.knuckleForHeight(spec, f, height, false) : IDLE_KNUCKLES[option - 2];
+          this.angles[o + 1] = knuckle;
+          this.computeDigit(finger, o);
+
+          let cost = Math.abs(spread - waitingSpread) / IDLE_UNIT_SPREAD + Math.abs(middle - waitingMiddle) / IDLE_UNIT_MIDDLE_JOINT;
+          const tip = this.joints[f * 4 + 3];
+          const overBoard = Math.abs(tip.y - spec.neckCenterY) < neckHalfWidth(spec, tip.x);
+          const clearance = tip.z - finger.tipRadius * this.unit - openStringTopZ(spec, 0, tip.x);
+          if (option < 2 && overBoard && clearance > HOVER_HEIGHT * 0.9) cost += option * IDLE_HIGH_HOVER_COST;
+          else if (option >= 2 && !overBoard) cost += IDLE_BESIDE_NECK_COST;
+          else continue;
+
+          // Neighbours that are busy, or idle and placed already (lower fingers come first), and the neck.
+          let overlap = 0;
+          if (f > 0) overlap = Math.max(overlap, this.fingerOverlap(f, f - 1));
+          if (f + 1 < FINGER_COUNT && this.tasks[f + 1].kind !== 0) overlap = Math.max(overlap, this.fingerOverlap(f, f + 1));
+          for (let j = 1; j <= 3; j++) {
+            const joint = this.joints[f * 4 + j];
+            const radius = (j === 3 ? finger.tipRadius : finger.radii[j]) * this.unit;
+            overlap = Math.max(overlap, radius - neckDistance(spec, joint.x, joint.y, joint.z));
+          }
+          cost += (overlap / 0.001) * IDLE_OVERLAP_WEIGHT;
+          if (cost < best) {
+            best = cost;
+            bestSpread = spread;
+            bestMiddle = middle;
+            bestKnuckle = knuckle;
+            bestHeight = height;
+          }
+        }
+      }
+    }
+    this.angles[o] = bestSpread;
+    this.angles[o + 2] = bestMiddle;
+    this.angles[o + 3] = Math.min(bestMiddle * END_JOINT_COUPLING, END_JOINT_MAX);
+    // A hovering finger gets its height from the real skin of its tip.
+    this.angles[o + 1] = bestHeight > 0 ? this.knuckleForHeight(spec, f, bestHeight, true) : bestKnuckle;
     this.computeDigit(finger, o);
   }
 
@@ -1238,7 +1435,9 @@ export class FrettingHand {
   private placeThumb(spec: GuitarGeometrySpec): void {
     const thumb = this.hand!.thumb;
     const o = THUMB * DIGIT_ANGLE_COUNT;
-    const goal = scratchC.copy(this.thumbGoal);
+    const start = this.thumbGoals[this.thumbPlace];
+    const press = this.thumbPresses[this.thumbPlace];
+    const goal = scratchC.copy(start);
     for (let round = 0; round < PAD_SETTLE_ROUNDS; round++) {
       this.aimThumb(goal);
       this.computeDigit(thumb, o);
@@ -1248,8 +1447,8 @@ export class FrettingHand {
         nearest = Math.min(nearest, neckDistance(spec, this.skinPoints[v * 3], this.skinPoints[v * 3 + 1], this.skinPoints[v * 3 + 2]));
       }
       // Positive: the pad is still short of the neck; negative: its deepest point is that far inside.
-      goal.addScaledVector(this.thumbPress, nearest);
-      if (goal.distanceTo(this.thumbGoal) > MAX_PAD_CORRECTION) goal.sub(this.thumbGoal).setLength(MAX_PAD_CORRECTION).add(this.thumbGoal);
+      goal.addScaledVector(press, nearest);
+      if (goal.distanceTo(start) > MAX_PAD_CORRECTION) goal.sub(start).setLength(MAX_PAD_CORRECTION).add(start);
     }
     this.aimThumb(goal);
   }
