@@ -20,6 +20,8 @@ const ROCK_POSE_TILT = 0.18;
 /** How the lead wears the guitar. */
 const STRAPPED: GuitarWear = {
   attitude: new THREE.Quaternion().setFromEuler(new THREE.Euler(MOUNT_FACE_UP, MOUNT_NECK_FORWARD, MOUNT_NECK_RISE, 'ZYX')),
+  lift: 0,
+  away: 0,
 };
 
 /**
@@ -55,7 +57,6 @@ export class GuitaristCharacter {
   private rockTilt = 0;
 
   constructor(assets: StageAssets, appearance: CharacterAppearance = DEFAULT_APPEARANCE) {
-    this.guitarMount.quaternion.copy(STRAPPED.attitude);
     this.guitarPivot.add(this.guitarMount);
 
     this.strapRig = new DynamicGuitarStrap();
@@ -207,7 +208,7 @@ export class GuitaristCharacter {
 
     this.root.updateMatrixWorld(true);
     const stance = this.hold.frettingStance(this.root, spec, STRAPPED);
-    this.hold.hangGuitar(this.root, this.guitarPivot, this.guitarMount, spec);
+    this.hold.hangGuitar(this.root, this.guitarPivot, this.guitarMount, spec, STRAPPED);
 
     this.holdState.strumOffset = strumOffsetFor(this.strumEnergy, this.strumDir);
     this.hold.poseArms(this.root, this.guitarMount, spec, stance, this.holdState, dt, this.pickMesh);

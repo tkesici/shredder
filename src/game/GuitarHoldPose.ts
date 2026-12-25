@@ -437,11 +437,16 @@ class ClipPoser {
 }
 
 /**
- * A way of wearing the guitar: the attitude of normalised guitar space in the wearer's own space.
- * Each object stands for one way, and what is measured for it is kept under it.
+ * A way of wearing the guitar. Each object stands for one way, and what is measured for it is
+ * kept under it.
  */
 export interface GuitarWear {
+  /** Attitude of normalised guitar space in the wearer's own space. */
   readonly attitude: THREE.Quaternion;
+  /** Metres the guitar is held above where its strap leaves it hanging. */
+  readonly lift: number;
+  /** Metres it is held out from the body, on top of the gap it always keeps. */
+  readonly away: number;
 }
 
 const NO_TURN = new THREE.Quaternion();
@@ -542,19 +547,21 @@ export class StandingGuitarHold {
   }
 
   /**
-   * Positions `pivot` (a child of `characterRoot`; its rotation and that of `mount`, its child, are
-   * left alone) so the guitar hangs at the hip with its back just clear of the torso and thighs.
-   * `mount` is the node whose local space is normalised guitar space.
+   * Turns `mount` (the node whose local space is normalised guitar space) as `wear` has the guitar
+   * and positions `pivot` (its parent, a child of `characterRoot`; its own rotation is left alone)
+   * so that the guitar hangs at the hip with its back just clear of the torso and thighs.
    */
   public hangGuitar(
     characterRoot: THREE.Object3D,
     pivot: THREE.Object3D,
     mount: THREE.Object3D,
-    spec: GuitarGeometrySpec
+    spec: GuitarGeometrySpec,
+    wear: GuitarWear
   ): void {
     if (!this.hips || !this.spine2) return;
+    mount.quaternion.copy(wear.attitude);
     this.readBody(characterRoot, this.hips, this.spine2);
-    this.solveHang(spec, pivot.quaternion, mount.quaternion, pivot.position);
+    this.solveHang(spec, pivot.quaternion, wear, pivot.position);
     pivot.updateMatrixWorld(true);
   }
 
@@ -580,20 +587,20 @@ export class StandingGuitarHold {
 
   /**
    * Where the guitar's pivot goes (character-root space, into `out`) for the body as readBody
-   * found it, with the pivot and the mount below it turned as given.
+   * found it, with the pivot turned as given and the guitar worn as `wear` has it.
    */
-  private solveHang(spec: GuitarGeometrySpec, pivotRotation: THREE.Quaternion, mountRotation: THREE.Quaternion, out: THREE.Vector3): void {
+  private solveHang(spec: GuitarGeometrySpec, pivotRotation: THREE.Quaternion, wear: GuitarWear, out: THREE.Vector3): void {
     const deepBodyRaise = Math.max(0, spec.frontZ - spec.bodyBackZ - THIN_BODY_DEPTH) * RAISE_PER_BODY_DEPTH;
     // Hang the picking position at the right hip; the rest of the guitar follows from its attitude.
     const anchorX = spec.pickupX + Math.max(0, spec.length - 1) * LONG_BODY_SHIFT;
-    this.guitarRotation.copy(pivotRotation).multiply(mountRotation);
+    this.guitarRotation.copy(pivotRotation).multiply(wear.attitude);
     this.anchorOffset.set(anchorX, 0, 0).applyQuaternion(this.guitarRotation);
     out.set(
       this.hipsPos.x - HANG_RIGHT_OF_HIPS * this.torsoLength - this.anchorOffset.x,
-      this.hipsPos.y + this.hangHeight + deepBodyRaise - this.anchorOffset.y,
+      this.hipsPos.y + this.hangHeight + deepBodyRaise + wear.lift - this.anchorOffset.y,
       this.hipsPos.z
     );
-    out.z += this.measureForwardShift(spec, out);
+    out.z += this.measureForwardShift(spec, out) + wear.away;
   }
 
   /** Announces fingerings the player is likely to hold on the guitar in use (see FrettingHand.prepare). */
@@ -666,7 +673,7 @@ export class StandingGuitarHold {
     spine2: THREE.Object3D
   ): THREE.Vector3 {
     this.readBody(characterRoot, hips, spine2);
-    this.solveHang(spec, NO_TURN, wear.attitude, this.hangPosition);
+    this.solveHang(spec, NO_TURN, wear, this.hangPosition);
     this.guitarToRoot.compose(this.hangPosition, wear.attitude, UNIT_SCALE).invert();
     return arm.upper.getWorldPosition(new THREE.Vector3()).applyMatrix4(this.rootInverse).applyMatrix4(this.guitarToRoot);
   }

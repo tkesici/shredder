@@ -101,7 +101,11 @@ const DRUM_WRIST_RISE = 0.13;
 const DRUM_TIP_CLEARANCE = 0.008;
 
 /** How the bassist wears his bass (Euler ZYX): strings tipped up, headstock forward, neck raised a little steeper than the lead's guitar. */
-const BASSIST_WEAR: GuitarWear = { attitude: new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.1, -0.2, 0.42, 'ZYX')) };
+const BASSIST_WEAR: GuitarWear = {
+  attitude: new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.1, -0.2, 0.42, 'ZYX')),
+  lift: 0,
+  away: 0,
+};
 
 export interface StageSceneCallbacks {
   onPadPreset?: (preset: PresetKey) => void;
@@ -478,7 +482,6 @@ export class StageScene {
 
     const bassPivot = new THREE.Group();
     const bassMount = new THREE.Group();
-    bassMount.quaternion.copy(BASSIST_WEAR.attitude);
     bassMount.add(secondary.bassGuitar.root.clone());
     bassPivot.add(bassMount);
     bassist.add(bassPivot);
@@ -969,7 +972,7 @@ export class StageScene {
       this.bassistModel.updateMatrixWorld(true);
       const spec = this.bassSpec;
       const stance = this.bassistHold.frettingStance(this.bassistModel, spec, BASSIST_WEAR);
-      this.bassistHold.hangGuitar(this.bassistModel, this.bassPivot, this.bassMount, spec);
+      this.bassistHold.hangGuitar(this.bassistModel, this.bassPivot, this.bassMount, spec, BASSIST_WEAR);
 
       // Frets whatever note the backing track last sounded (see triggerBassNote) and picks on the beat.
       const hold = this.bassHoldState;
