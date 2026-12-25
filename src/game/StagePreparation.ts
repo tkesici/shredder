@@ -1,5 +1,3 @@
-import { yieldToMain } from '../engine/yieldToMain';
-
 /** How often a failed preparation is tried in all before it is given up. */
 const MAX_ATTEMPTS = 3;
 /** Pause before a retry, multiplied by the number of failures so far. */
@@ -93,11 +91,10 @@ export class StagePreparation {
       this.entries.delete(entry.key);
       entry.reject(new Error(`${entry.key} is prepared on demand from now on`));
     }
-    while (this.current !== null) {
-      await this.currentAttempt;
-      // The queue moves on in the same turn; an urgent item may have started
-      await yieldToMain();
-    }
+    // The queue moves on before this continues, so an urgent item may have taken the place of the one
+    // waited for. No task boundary lies in between: a frame of the launch screen drawn there would be
+    // the last thing a player who is waiting for the stage needs.
+    while (this.current !== null) await this.currentAttempt;
   }
 
   /** Whether nothing is being prepared and nothing is waiting to be. */

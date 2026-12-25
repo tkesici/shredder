@@ -10,8 +10,8 @@ import * as THREE from 'three';
  * empty slot with a texture that leaves the surface exactly as it was makes such neighbours share
  * one program, at the price of a fetch from a one-pixel texture.
  *
- * Rules that keep it that way: a new lit material should go through one of the functions below,
- * and an instanced batch always carries instance colours.
+ * Rules that keep it that way: a new lit material of a person should go through
+ * {@link joinPersonMaterialClass}, and an instanced batch always carries instance colours.
  */
 
 const WHITE = new THREE.Color(0xffffff);
@@ -71,21 +71,18 @@ export function joinPersonMaterialClass(material: THREE.Material): void {
 }
 
 /**
- * Props and stage dressing: an opaque single-sided standard material that has any of the four
- * common maps gets all four; one that only adds vertex colours to its albedo gets the albedo.
- * Plain materials, which cover most of the stage, are left without a single fetch.
+ * Props and stage dressing: a vertex-coloured material without an albedo map gets the white one,
+ * so that the procedural frets, strings and nuts share the program of their wooden siblings.
+ * Other slots of props are left alone. Filling normal and roughness slots on floors and walls
+ * would merge up to three more programs, and was measured to cost one to two per cent of a frame
+ * on a software rasteriser: the fetches land on the largest surfaces of the stage.
  */
 export function joinPropMaterialClass(material: THREE.Material): void {
   if (!isStandard(material) || material.type !== 'MeshStandardMaterial' || hasOwnProgram(material)) return;
   if (material.transparent || material.alphaTest > 0 || material.side !== THREE.FrontSide) return;
-  if (material.emissiveMap || material.aoMap || material.alphaMap || material.lightMap || material.bumpMap || material.displacementMap) return;
-  const hasSurfaceMap = material.normalMap !== null || material.roughnessMap !== null || material.metalnessMap !== null;
-  if (!hasSurfaceMap && material.map === null && !material.vertexColors) return;
-  material.map ??= NEUTRAL_ALBEDO;
-  if (!hasSurfaceMap && material.vertexColors) return;
-  fillNormalSlot(material);
-  material.roughnessMap ??= NEUTRAL_ORM;
-  material.metalnessMap ??= NEUTRAL_ORM;
+  if (!material.vertexColors || material.map !== null) return;
+  if (material.normalMap || material.roughnessMap || material.metalnessMap || material.emissiveMap || material.aoMap || material.alphaMap) return;
+  material.map = NEUTRAL_ALBEDO;
 }
 
 /**
