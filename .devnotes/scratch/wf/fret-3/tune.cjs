@@ -9,11 +9,14 @@ const fs = require('fs'); const { execFileSync } = require('child_process');
   const key = async (k, ms = 50) => { await page.keyboard.down(k); await page.waitForTimeout(ms); await page.keyboard.up(k); };
   const grab = async (name) => { const data = await page.evaluate(() => new Promise((res) => requestAnimationFrame(() => res(window.__shredder.stageScene.engine.renderer.domElement.toDataURL('image/jpeg', 0.9))))); const f = `${out}/${name}.jpg`; fs.writeFileSync(f, Buffer.from(data.split(',')[1], 'base64')); return f; };
   const files = [];
+  let curChar = char, curGuitar = guitar;
   for (const c of cands) {
+    if (c.char && c.char !== curChar) { await page.evaluate((id) => document.querySelector(`[data-char="${id}"]`).click(), c.char); await page.waitForTimeout(1800); curChar = c.char; }
+    if (c.guitar && c.guitar !== curGuitar) { await L.setGuitar(page, c.guitar, 1200); curGuitar = c.guitar; }
     await page.evaluate((c) => {
       const { stageScene: s, THREE: T } = window.__shredder; const g = s.guitarist; const hold = g.hold;
       if (!hold.__hang) { hold.__hang = hold.hangGuitar.bind(hold); hold.__fs = hold.frettingStance.bind(hold); }
-      const W = { attitude: new T.Quaternion().setFromEuler(new T.Euler(c.face, c.fwd, c.rise, 'ZYX')), lift: c.lift, away: c.away };
+      const W = { attitude: new T.Quaternion().setFromEuler(new T.Euler(c.face, c.fwd, c.rise, 'ZYX')), lift: c.lift, away: c.away, raisePerBodyDepth: c.raise || 0, frettingElbow: new T.Vector3().fromArray(c.pole || [0.5, -0.8, -0.35]) };
       let strapped = null;
       hold.hangGuitar = (r, p, m, sp, wear, toward, share) => { strapped = wear; return hold.__hang(r, p, m, sp, wear, W, share); };
       hold.frettingStance = (r, sp, wear) => hold.__fs(r, sp, wear === strapped || strapped === null ? wear : W);

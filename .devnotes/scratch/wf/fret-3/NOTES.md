@@ -76,3 +76,110 @@ tools are in S/wf/fret-1-review/s2/ (rv3_page.js, rv4_page.js, run*.cjs).
 - Published and on wf/fret: e3e9da1 (reference stance B1, detours M1, idle fingers M2, small findings).
 - On top of it: fab07d2 = checkpoint of uncommitted work (GuitarWear lift/away, hangGuitar takes the wear): unverified, type check result in ckpt_tsc.txt.
 - Steps 2-5 of the plan (true first person, picking hand, issue #4, acceptance) not started. Dev servers stopped, worktrees removed (also the trunk reference checkout: recreate it if needed).
+
+## From the orchestrator, Dec 25 21:10 UTC: second release is live (trunk = main = 4a04f67)
+
+An independent release gate passed the candidate (trunk f559519 + dda71cb + b12c31f + e3e9da1) and it was deployed. The
+branches of both tracks contain those commits already; `cat S/wf/TRUNK.txt` now gives 4a04f67. The gate found minor
+regressions against the old trunk (details, data and patched tools in S/wf/gate-2/NOTES.md and S/wf/gate-2/t/; the
+reviewers' original tools crash on the new hand internals, the patched copies run):
+- fret (a) after a guitar change the lead's chords are ready after 6 s or more instead of 3 s, because the first-person
+  hand takes every other preparation turn: on-demand searches on hit frames 4 -> 9 in a five-second burst;
+- fret (b) chord changes: a few fingers pass 1-3.6 mm below a string top or drag across the strings (5 of 200 changes);
+- fret (c) more idle fingers wait beside the neck or bent back (alex 13 -> 34 third person, devon 1 -> 12); alex/bass/Em
+  idle index 1.5 mm below the string tops;
+- fret (d) the first-person hand redoes all its searches on every guitar selection, also of the same guitar
+  (PovViewmodel.setGuitar sets stance = null; worst frame 45.7 ms against 4.4 ms);
+- fret (f) the frame of a guitar change costs about 10 ms more in third person (stance measurement, 36 rig poses);
+- look (e) ambient occlusion is a little weaker everywhere, not only near the camera (AO_NEAR_SOFTENING 0.004 -> 0.02:
+  mic stand base +5.6 %, shoes +2.9 %).
+Not checked by the gate: chloe (idle fingers), the jump sweep, the reduced tier, the general fingering rule, settle-on-show.
+Whoever owns the track: take these with your stage if they fit its scope, otherwise list them as known issues.
+
+## State Dec 25 ~23:50 UTC (successor): published wf/fret = 60127ef (7d5d0ed first person + 60127ef derived tilt / borrowed grips)
+What exists now (all in product code, tsc clean):
+- GuitaristCharacter: first person on the real body. setFirstPerson / setGaze / eye. WATCHING_GAZE (pitch -46, turn 25 left) exported,
+  used by StageScene for the entry gaze and the head turn. watchedWear(spec): per body+guitar wear, tip (face up) found by 7 halvings
+  between -0.75 and -0.95 rad so the eyes see the fretboard at fret 2.5 at 25 deg (hold.atRest + hold.fretboardSight), fwd 0.2,
+  rise 0.45, lift 0.09, away 0.04, no deep-body raise. Blend 0.3 s (wearShare); stance switches at half way.
+- FrettingStance.gripsFrom / GuitarWear.gripsFrom: the watched stance takes the strapped stance's grip where its own search gives
+  up and the arm reaches (0.95 rest / 0.99 sway). placementFor works the lender out first (a frame of its own).
+- StageScene: camera = guitarist.eye, POV_FOV 70, POV_NEAR 0.03, pitch -65..+25, PovViewmodel gone, triggerGuitarHit(dir, frets, pluckedString|null).
+- PickStroke.ts + posePickingArm(pickAcross, pickLift) + wrist turn. Bassist uses pickAcross from the beat.
+- Issue #4: thighFrontZ (leaning round limb + knee cap) in GuitarHoldPose.measureForwardShift.
+
+Why not 30 deg of sight (evidence: grid3_*.log, grid4_*.log, grid5_alex.log, shown_*.log):
+- own search in a stance tipped to sight >= ~28 deg: F gives up for alex; maya loses C / G5 (High) / F already at 20-25.
+- with the strapped grips reused instead, wrist flexion (M.wrist) grows with the tip: strapped 37..61 deg, sight 25: 55..79,
+  sight 36-38: 78..103, 12-string worse (up to 134) and G5 (High) out of reach (hand 24-90 mm off while walking).
+- the elbow direction does not help (grid5: 7 poles, the strapped one is about the best); "away" costs sight and reach, lift costs sight.
+- one-factor sweep (grid3_e.log, maya): tipping alone at strapped height breaks 11-17 of 20 chords; lift brings them back.
+Result of the published state (shown_c.log, harness, 4 chars x 7 guitars x 20 chords, first person): 558/560 chords held (2 idle:
+G5 (High) on the 12-string for devon and chloe), "simpler" only on the bass where strapped falls back too, 1-3 borrowed grips per
+guitar for devon/chloe/maya (wrist flex up to 92), sight 15.4..25.1 deg, hand off its place 0.0 mm standing/walking/running/jumping,
+fretting reach <= 0.911, picking reach <= 0.974 (bass), eye-nut 0.31-0.43, eye-f3 0.29-0.38, eye-bridge 0.54-0.70.
+Pictures looked at: shots2/sheet_open.jpg (alex strat ten open chords, fixed tip -0.85), shots2/combo.jpg (other chars, acoustics),
+tune1/sheet.jpg, tune1/t2.jpg, tune2/sheet.jpg (idle hands at high tilt), tune3/sheet.jpg, shots1/*.
+Trunk reference server: port 5284 (S/wf/fret-3/trunk, pid dev_trunk.pid) - REMOVE at the end. thigh_trunk.log = issue #4 before
+(leg vertices up to 21.9 mm inside the guitar: maya/12string/run; ~10 mm walking for maya, 7 chloe, 4.5 alex, devon 0).
+
+## Still to do (in this order)
+1. acceptance pictures (pov_shots.cjs: open,power,guitars1,guitars2,chars,views,modes), clipscan.cjs, thigh.cjs on 5184,
+   measure.cjs in first person, pick stroke timing check, third person vs trunk, logic_test.cjs, tsc, build.
+2. reviewer leftovers m2, m3, m6: not started; string vibration: strings are one merged mesh per material -> not done.
+
+## State Dec 26 ~00:55 UTC: published wf/fret = ee99672
+Changes since 60127ef:
+- STRAPPED GRIPS FIRST in the watched stance (FrettingHand.placementFor: lender's own grip if FrettingHand.reaches(), else own
+  search). Reason: own searches in the tipped stance were worse (m_fp.log: 3 pads off up to 4.66 mm, open strings touched 15,
+  overlaps 146/560) and cost 20 searches per guitar; with the strapped grips first (m_fp2.log) the first-person pads equal third
+  person: pad on target 0/1563 fail (worst 2.36 mm), across 0 fail, in fret space 0, skin touches string 0 (worst 0.58 mm), open
+  strings touched 0, hand where the solver put it 0/560, arm <= 0.94. Cost: wrist flexion > 65 deg in 469/560 poses (worst 96;
+  third person 1/560, worst 69); barre gap alex/strat/F 1.02 mm (limit 1.0). Pictures own-first vs strapped-first: cmp_lender.jpg
+  (looked at: indistinguishable from the eyes; the wrist is under the neck). FrettingHand.ownfirst.ts = the own-first variant.
+- Eye: forward component of the head joint followed with 15 ms, x/y with 120 ms, leash 2 cm; eye offset now ahead of any head
+  geometry near the middle between nose tip and 3.5 cm above the eyes (chloe's fringe). Before (clipscan.log): running put the
+  head in view (80/90 poses, 4-8 mm from the eye). After (clipscan2.log, near 0.03): 0 offenders except maya/strat walking 6/90
+  (2.33 cm, unnamed mesh = strap probably) -> POV_NEAR 0.02 + leash 2 cm (clipscan3.log pending).
+- Pick sweep pace: strings were crossed in 82 of 90 ms (pick_fp2.log); margins now add to the time (pick_fp3.log pending).
+Measured (final code unless noted):
+- modes: 20 camera switches: geometries 176, textures 209, programs 94 before and after (shots3.log).
+- thigh (#4): trunk up to 21.9 mm (maya 12string run), now 0.0 mm for 4 chars x 7 guitars x walk/fast walk/run (thigh_now.log).
+- logic test 83/83 (logic.log, code of ~00:10 UTC), third person vs trunk sheet tp1/sheet.jpg (looked at: same framing and pose;
+  picking hand now rests beside the low E string).
+- shown_d.log (strapped first): 558/560 held, 2 idle (devon, chloe 12string G5 High), hand off place 0.0 mm in all 28 pairs.
+- geometry alex/strat at the default gaze: FOV 70, pitch -46, head turn 25 left, eye-nut 0.37, eye-f3 0.33, eye-bridge 0.565 m,
+  sight angle 24 deg (range over chars/guitars 15.4..25.1).
+Running: batch3.sh (clipscan3, pick_fp3, shots6 = final acceptance sheets, shown_e, m_tp = third-person measure, logic2,
+shots7 = venues/tiers). Then: tsc, build, stop servers, remove trunk worktree.
+Not done / rejected: reviewer m2, m3, m6 (any change to the search's residuals re-rolls all 560 placements; left for the hand
+quality stage), string vibration (strings are one merged mesh), search time-slicing, wrist at the stop, finger overlap.
+
+## FINAL Dec 26 ~02:10 UTC: published wf/fret = a2d4f68 (stage fret-3 complete; dev servers stopped, trunk worktree removed)
+Commits of this stage on wf/fret: e3e9da1 (predecessor: reviewer B1, M1, M2, m1, m4 part, m5, n1-n4, T1, T2), fab07d2 (checkpoint),
+7d5d0ed (first person on the real body, pick stroke, issue #4), 60127ef (derived tilt, borrowed grips), ee99672 (strapped grips
+first, eyes ahead of the face, near 2 cm, sweep pace), c740b11 (comment), a2d4f68 (launch screen keeps its opening 48 deg lens).
+Final checks (all on the final code unless a file name says otherwise):
+- tsc clean, npm run build ok, logic3.log 83/83, 0 console/page errors.
+- clipscan3.log: 8 char/guitar pairs x 334 poses (pitch -65..+25, full yaw turn, walking, running, rock jump, strumming): 0 vertices
+  of body/strap/guitar/pick inside the view pyramid nearer than the near plane (0.02); nearest 0.0233 m (maya/strat walking, strap).
+- shown_e.log (4 chars x 7 guitars x 20 chords, first person): 558/560 chords held (2 idle: G5 (High) on the 12-string, devon and
+  chloe), fallback to the simpler fingering only on the bass (as strapped); hand off its place 0.0 mm standing/walking/running/
+  jumping in all 28 pairs; sight angle 15.4..25.0 deg; eye-nut 0.31..0.43, eye-f3 0.29..0.38, eye-bridge 0.54..0.70 m; fretting
+  reach <= 0.929, picking reach <= 0.975 (bass).
+- m_fp2.log (stage-1 fingertip measure in first person): pads on target 1563/1563 (worst 2.36 mm), in fret space, touching
+  (worst 0.58 mm), open strings untouched 190/190; wrist flexion > 65 deg in 469/560 (worst 96); barre gap alex/strat/F 1.02 mm.
+- m_tp.log (third person now): same profile as the predecessor's m_c3.log and live (fret-2/a1/m_now.log); differences: bass
+  fallbacks 13 (pred 11, live 7): alex/bass/Em and one more; barre gap alex/strat/F 1.02 mm (0.62). Cause: the thigh fix moves the
+  guitar in walk/run, which changes the sway shoulders the search keeps in reach, and the search is chaotic.
+- pick_fp3.log: down-stroke crosses strings at 0/18/36/54/72/92 ms (audio 0/18/36/54/72/90), up 0/15/30/44/58/72 (0/14/28/42/56/70);
+  first string 17 ms (down) / 40 ms (up) after the trigger; muted strings never touched at the string plane; tip never more than
+  0.47 mm under the string plane, >= 11.7 mm over the top; pluck reaches its string 23-48 ms after the trigger.
+- thigh_now.log: 0.0 mm (trunk 21.9). steady.log: eye against the body root while walking: 29-39 mm side to side (head 40-56),
+  1-2 mm up and down (head 2-4), 21-24 mm forward/back (not evened out, by design); jump followed exactly.
+- modes: 20 switches: geometries/textures/programs unchanged (165/211/94; shots8.log).
+- Pictures looked at: shots6/sheet_open.jpg, shots6/zoom_open.jpg (C, F, G, D, Am, E fingers on their frets), shots6/guitars_all.jpg,
+  shots3/combo2.jpg (power chords, other characters), shots6 views in shots7/all.jpg (venues, tiers, level, down, walking, jump),
+  shadow1/sheet.jpg (own shadow with head), final_tp.jpg (launch + third person now vs trunk), tp1/sheet.jpg, cmp_lender.jpg.
+Open: see the stage report (sight 15-25 deg not 30; wrist flexion; 2 idle; bass edge of frame; m2/m3/m6; string vibration; search
+time-slicing; wrist at the stop; finger overlap; not verified on a real GPU; per-frame cost not measured in this stage).

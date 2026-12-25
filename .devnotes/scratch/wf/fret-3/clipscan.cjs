@@ -28,7 +28,7 @@ const L = require('/tmp/claude-0/s/767637191183/scratchpad/tools/lib.cjs');
               v.applyMatrix4(m.matrixWorld).applyMatrix4(view);
               const d = -v.z; if (d <= 0) continue; // behind the eye
               if (Math.abs(v.x) > d * tanX || Math.abs(v.y) > d * tanY) continue; // outside the view pyramid
-              if (d < rec.minDepth) { rec.minDepth = d; rec.who = m.name || m.parent.name; }
+              if (d < rec.minDepth) { rec.minDepth = d; let o = m, nm = ''; while (o && !nm) { nm = o === g.strapRig.group ? 'STRAP' : o.name; o = o.parent; } rec.who = nm || (m.isSkinnedMesh ? 'skinned' : 'unnamed mesh'); }
               if (d < near) rec.offenders++;
             }
           }
@@ -50,9 +50,9 @@ const L = require('/tmp/claude-0/s/767637191183/scratchpad/tools/lib.cjs');
         for (const frets of [[0, 0, 1, 2, 2, 0], [1, 1, 2, 3, 3, 1], [3, 0, 0, 0, 2, 3], [0, 1, 0, 2, 3, -1]]) { s.lookPitch = -40 * Math.PI / 180; s.triggerGuitarHit('down', frets); for (let f = 0; f < 30; f++) { s.update(DT); if (f % 3 === 2) scan('strumming'); } }
         s.lookYaw = keepYaw; s.lookPitch = keepPitch; s.playerX = keepX; s.playerZ = keepZ; for (let f = 0; f < 30; f++) s.update(DT);
         for (const r of Object.values(out)) r.minDepth = +r.minDepth.toFixed(4);
-        return { near: cam.near, fov: cam.fov, out };
+        return { near: cam.near, fov: cam.fov, eyeOffset: g.eyeOffset.toArray().map((x) => +x.toFixed(3)), out };
       });
-      console.log(ch, g, JSON.stringify(res));
+      console.log(ch, g, 'eye offset', JSON.stringify(res.eyeOffset), Object.entries(res.out).map(([k, r]) => `${k}: ${r.offenders}/${r.poses} min ${r.minDepth} ${r.who}`).join(' | '));
     }
   }
   console.log('errors:', errors.filter((e) => !/404/.test(e)).slice(0, 6).join(' | ') || 'none');

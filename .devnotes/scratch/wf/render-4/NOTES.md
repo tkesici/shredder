@@ -82,3 +82,54 @@ S = /tmp/claude-0/s/767637191183/scratchpad. Brief: S/tools/brief_render.md. Fin
   walkperf.cjs (reviewer's script; its walk ran the lead into the wing at x = -8, fixed in my copy: calibrates the input sign, wraps).
 - MEM: decided NOT to shrink maps blind; shots part M compares stage map 2048 vs 1024 and hero 2048 vs 1024 on the same frame (see fin_mine.log).
 - Chain 2 running in background: fin/mine PWMC, fin/trunk C, perf4_after, mem, fin/base P -> then closing sheets, commit, publish.
+
+## From the orchestrator, Dec 25 21:10 UTC: second release is live (trunk = main = 4a04f67)
+
+An independent release gate passed the candidate (trunk f559519 + dda71cb + b12c31f + e3e9da1) and it was deployed. The
+branches of both tracks contain those commits already; `cat S/wf/TRUNK.txt` now gives 4a04f67. The gate found minor
+regressions against the old trunk (details, data and patched tools in S/wf/gate-2/NOTES.md and S/wf/gate-2/t/; the
+reviewers' original tools crash on the new hand internals, the patched copies run):
+- fret (a) after a guitar change the lead's chords are ready after 6 s or more instead of 3 s, because the first-person
+  hand takes every other preparation turn: on-demand searches on hit frames 4 -> 9 in a five-second burst;
+- fret (b) chord changes: a few fingers pass 1-3.6 mm below a string top or drag across the strings (5 of 200 changes);
+- fret (c) more idle fingers wait beside the neck or bent back (alex 13 -> 34 third person, devon 1 -> 12); alex/bass/Em
+  idle index 1.5 mm below the string tops;
+- fret (d) the first-person hand redoes all its searches on every guitar selection, also of the same guitar
+  (PovViewmodel.setGuitar sets stance = null; worst frame 45.7 ms against 4.4 ms);
+- fret (f) the frame of a guitar change costs about 10 ms more in third person (stance measurement, 36 rig poses);
+- look (e) ambient occlusion is a little weaker everywhere, not only near the camera (AO_NEAR_SOFTENING 0.004 -> 0.02:
+  mic stand base +5.6 %, shoes +2.9 %).
+Not checked by the gate: chloe (idle fingers), the jump sweep, the reduced tier, the general fingering rule, settle-on-show.
+Whoever owns the track: take these with your stage if they fit its scope, otherwise list them as known issues.
+- COMMITTED + PUBLISHED (see git log wf/look): W1 commit "Stop drawing the band and the work lights where nobody sees them".
+  Verified: out/sheet_cull.jpg (trunk | mine: tripod close-up identical after the float unpack; band view identical apart from the P1 pools) LOOKED AT.
+  Draw calls full tier hall (fin_mine.log vs p1_trunk.log): TPS 231 -> 192, POV 199 -> 160, Front 263 -> 231, Arena 275 -> 232; festival TPS 226 -> 187; club TPS 231 -> 192.
+  walkperf (out/walkperf_after2.json, machine heavily loaded by other agents, frames ~500 ms, 80 frames each, baseline vs minimal):
+    TPS stand x0.98 mean / x0.96 med / x0.97 fastQ, draws 137 vs 188; TPS walk x1.04 / x1.05 / x1.04, draws 181 (max 193) vs 188;
+    POV stand x1.02 / x1.06 / x0.98, draws 107 vs 155; POV walk x1.01 / x1.07 / x1.06, draws 149 (max 161) vs 160.
+    => draw calls now at or below the baseline in all four states; frame time while walking still ~4-5 % above on software GL (inside the ~10 % noise);
+    what is left is the fill and the 190k triangles of the 2048 stage map every walking frame. Next step if wanted: box shadow proxies for the 4 amps (75k of those tris).
+- MEM test (fin_mine.log part M, full tier, same frame): stage map 2048 -> 1024: amp close-up max diff 63/255, 1924 px > 8 (bassist's shadow on the grille goes soft);
+  hero 2048 -> 1024: lead_front max 44, 182 px > 8 (hardly visible at 3 m). out/sheet_mapsize.jpg LOOKED AT. NOT changed: the 2048 hero map is what the brief
+  reserves for the first-person view at 0.4 m (new view model of the fret track pending), and M2 measured 3x the edge crawl at 1024.
+
+## FINISHED Dec 25 ~22:30 UTC. Final commit on wf/look: 837ce1b (tsc clean, npm run build ok, merge-tree with trunk 4a04f67 and with wf/fret: no conflicts)
+- Closing sheets LOOKED AT: out/closing_tps.jpg, out/closing_pov.jpg (baseline 5173 | trunk f559519 | mine; hall, festival, club),
+  out/closing_wide.jpg (trunk | mine: hall front, festival arena, club front, floor at a grazing angle), out/sheet_cull.jpg, out/sheet_mapsize.jpg,
+  out/sheet_smoke.jpg (launch screen with 7 thumbnails, festival TPS + Arena with HUD on the live loop: 94 programs, glError 0, no errors).
+- Baseline deck chroma share (fin_base.log), palette steps 0..3: hall TPS 14.4 47.5 15.9 46.2, festival 15.6 11.2 2.0 22.2, club 44.2 41.1 44.9 36.1
+  -> mine 17.8 46.4 22.2 43.6 / 25.3 12.2 3.3 33.0 / 57.6 51.4 58.8 55.5: at or above the baseline except hall steps 1 and 3 (-1.1, -2.6 points).
+- perf4 (out/perf4_after.log; standing, hall, 16 frames per camera and page, machine heavily loaded, frames 450-700 ms): ratio of means to baseline
+  full 1.28/1.17/1.08/1.12, reduced 1.13/1.10/0.99/1.07, minimal 1.03/1.01/0.93/0.99 (TPS/POV/Front/Arena); medians minimal 1.09/1.06/0.98/0.99.
+- memory.cjs (out/mem.log): venues_3 == venues_12 == resizes_10 (tex 225, fb 30, rb 13, buf 913, prog 94, geometries 182), glError 0;
+  teardown geometries 0, rb 0, fb 3, tex 55, programs 18 (same script on the earlier trunk: 17). teardown.cjs (short identical sequence on both builds):
+  17 == 17, identical names (human templates). The 18th program of the long sequence is NOT attributed.
+- Left open (see final report): M1 (needs the jump height from GuitaristCharacter, a fret file), M2 (nine taps for the lead in minimal: one constant, but
+  dearer in the tier that must not exceed the baseline), M3, MEM (tested, not changed), Q2, H1; walking in minimal still ~4-5 % over baseline in frame time on software GL.
+- Servers stopped, ./trunk checkout removed.
+
+## From the orchestrator, Dec 25 23:05 UTC: third release is live (trunk = main = fa1ec34)
+
+The render stage (84974c9, 837ce1b) passed an independent gate (S/wf/gate-3/NOTES.md) and is deployed; TRUNK.txt = fa1ec34.
+Nits left by the gate for this track: the doc comment of cullCrowd is stranded above boundBandMember (StageScene.ts:859-866);
+the festival tower platform is coplanar with the leg faces (make it 1.72 m wide); the merged tripods hold float vertex data.

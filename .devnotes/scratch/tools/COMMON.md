@@ -81,6 +81,8 @@ Controls and selectors (default "WASD" scheme):
 
 ## Where the code stands (the trunk)
 
+**Update Dec 25 21:10 UTC:** the trunk and production are now 4a04f67 (second release: governor reset, ambient occlusion near the camera, fingerings worked out against the body at rest, gentler chord changes, idle fingers). The release gate that passed it left a list of minor regressions and unchecked points in `S/wf/gate-2/NOTES.md` (summary appended to `S/wf/fret-3/NOTES.md` and `S/wf/render-4/NOTES.md`); its patched copies of the reviewers' tools are in `S/wf/gate-2/t/`. Read that list if your stage touches the fretting hand or ambient occlusion.
+
 The trunk is the commit named in `S/wf/TRUNK.txt` (local branch `trunk`); both track branches,
 `wf/fret` and `wf/look`, started this round from it. Apart from comments it is what players have:
 it went live on Dec 25. It contains, on top of the pre-overhaul baseline `f29fe67`:

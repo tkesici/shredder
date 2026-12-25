@@ -15,8 +15,15 @@ Running (launched Dec 25 20:15 UTC):
 | fret lane (round-4 script RESUMED: review cached, implement:first-person runs as successor of stage fret-3 from wf/fret = fab07d2, then review fret-3-review, fix fret-5) | shredder-fret-lane-4-wf_ee6bf1b7-46c.js | wf_ee6bf1b7-46c | wpen2mfbj |
 | look lane (round-4 script RESUMED, fix:render prompt edited: P1 and V1 first, then W1/MEM if short, leave the tail; then load-1, load-review, load-3) | shredder-look-lane-4-wf_c62a2955-57f.js | wf_c62a2955-57f | wuarpbe8j |
 | release gate 2: DONE, ship=true (5 minor regressions, see below); rc/2 deployed | - | wf_addd371b-f0e | - |
+| release gate 3: DONE, ship=true (three nits); rc/3 deployed | - | wf_dcc6e965-eba | - |
 
-DEPLOYED Dec 25 21:38 UTC: production = origin/main = trunk = 4a04f67 (TRUNK.txt) = dd8a7d7 + e54a6cb + dda71cb (G3) +
+DEPLOYED Dec 25 23:02 UTC (third release): production = origin/main = trunk = fa1ec34 (TRUNK.txt) = 4a04f67 + 84974c9 (P1
+pools, V1 follow spot + festival tower) + 837ce1b (W1 band culling, merged tripods). Pages run 51861002351 ok, live serves
+index-C20HP9UJ.js, prodcheck on the live URL without errors (S/rc3/prod_live). Gate notes S/wf/gate-3/NOTES.md, sheets
+S/wf/gate-3/sheets/ (looked at play_hall_T_C.jpg, fest_pinned_T_C.jpg). Nits for the look lane: stranded cullCrowd comment
+(StageScene.ts:859), tower platform coplanar with legs (make it 1.72 m), merged tripods as floats (+0.45 MB).
+
+DEPLOYED Dec 25 21:09 UTC (second release; trunk was 4a04f67 then): production = origin/main = trunk = 4a04f67 (TRUNK.txt) = dd8a7d7 + e54a6cb + dda71cb (G3) +
 b12c31f (V2) + e3e9da1 (B1, M1, M2). Pages run 51848101223 ok, live serves index-BUhyYa8y.js, prodcheck on the live URL
 without errors (S/rc2/prod_live). Gate notes: S/wf/gate-2/NOTES.md, sheets S/wf/gate-2/sheets/ (looked at four).
 Minor regressions the gate found in what is now live (the fret lane's stages should take them: add to the fix stage):
@@ -200,4 +207,6 @@ about 110 minutes. The scheduled check-in (trig_01L7sjdrk8Ri3ynwvhd4eTaG, enable
   servers stopped, work saved (wf/fret fab07d2, wf/look b12c31f, merged into the dev branch 0dfa194), scheduled tasks
   set for the night run (start 00:00 UTC, check-ins, stop 05:00 UTC).
 - Dec 25 20:09 UTC: the user said "devam et". 20:15 UTC: both round-4 lanes resumed (resumeFromRunId), release gate 2 launched on rc/2 = 4a04f67; start one-shot deleted, check-in hourly until the 05:00 UTC stop.
-- Dec 25 21:10 UTC: gate 2 ship=true. 21:38 UTC: trunk = 4a04f67 pushed to main, live verified; trunk merged into the dev branch.
+- Dec 25 21:10 UTC: gate 2 ship=true. 21:09 UTC: trunk = 4a04f67 pushed to main, live verified; trunk merged into the dev branch.
+- Dec 25 22:05 UTC: look lane finished fix:render (837ce1b) and started implement:loading (load-1); fret lane in implement:first-person (published ee99672). Gate 3 launched on rc/3 = fa1ec34.
+- Dec 25 22:58 UTC: gate 3 ship=true. 23:02 UTC: trunk = fa1ec34 pushed to main, live verified, merged into the dev branch.

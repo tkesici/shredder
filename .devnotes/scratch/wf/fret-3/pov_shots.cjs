@@ -19,14 +19,15 @@ const KEYS = { E: 'KeyY', Em: 'KeyU', A: 'KeyI', Am: 'KeyP', D: 'KeyR', Dm: 'Key
     if (set === 'power') { await key('KeyB'); for (const [c, n] of [['E', 'p1'], ['A', 'p3'], ['G', 'p7']]) { await chord(c); files.push(await grab(`alex_strat_${n}`)); } await key('KeyB'); sheet('sheet_power', 3, files); }
     if (set.startsWith('guitars')) { const gs = set === 'guitars1' ? ['acoustic', 'classical', '12string'] : ['bass', 'ibanez', 'sunburst']; for (const g of gs) { await L.setGuitar(page, g, 1200); for (const c of ['E', 'C', 'F']) { await chord(c); files.push(await grab(`alex_${g}_${c}`)); } } await L.setGuitar(page, 'strat', 800); sheet('sheet_' + set, 3, files); }
     if (set === 'chars') { for (const c of ['devon', 'chloe', 'maya']) { await char(c); await chord('C', 1200); files.push(await grab(`${c}_strat_C`)); } await char('alex'); sheet('sheet_chars', 3, files); }
+    if (set === 'one') { const tag = (quality || 'auto') + '_' + (process.argv[6] || 'hall'); await chord('C', 1500); files.push(await grab('C_' + tag)); await chord('F', 1500); files.push(await grab('F_' + tag)); await gaze(-12); await page.waitForTimeout(700); files.push(await grab('ahead_' + tag)); await gaze(-46); sheet('sheet_one_' + tag, 3, files); }
     if (set === 'views') {
       await chord('G'); await gaze(0); await page.waitForTimeout(500); files.push(await grab('level'));
       await gaze(-65); await page.waitForTimeout(500); files.push(await grab('down'));
-      await gaze(-40); await page.keyboard.down('KeyW'); await page.waitForTimeout(1200); files.push(await grab('walking')); await page.keyboard.up('KeyW'); await page.waitForTimeout(600);
+      await gaze(-46); await page.keyboard.down('KeyW'); await page.waitForTimeout(1200); files.push(await grab('walking')); await page.keyboard.up('KeyW'); await page.waitForTimeout(600);
       await key(KEYS.G); await page.waitForTimeout(40); files.push(await grab('midstrum')); await page.waitForTimeout(800);
       await key('Digit3'); await page.waitForTimeout(30); files.push(await grab('pluck3')); await page.waitForTimeout(700);
       await key('Enter'); await page.waitForTimeout(250); files.push(await grab('jump'));
-      await page.waitForTimeout(1500); await gaze(-40);
+      await page.waitForTimeout(1500); await gaze(-46);
       sheet('sheet_views', 3, files);
     }
   }
