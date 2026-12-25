@@ -14,6 +14,8 @@ const AO_MAX_RADIUS_TEXELS = 28;
 /** Beyond this view distance occlusion fades out: the far arena is haze and silhouettes. */
 const AO_FADE_END_M = 45;
 const AO_SAMPLES = 8;
+/** Display code value (0..1, sRGB-encoded) of an 18 % grey card: the pivot the grade's contrast turns around. */
+const DISPLAY_MID_GREY = 0.46;
 
 /** How the linear scene is developed for the display. A venue sets it once; nothing here costs a program. */
 export interface FilmLook {
@@ -29,7 +31,10 @@ export interface FilmLook {
   grain: number;
   /** Colour saturation after the tone curve; 1 leaves it untouched. */
   saturation: number;
-  /** Contrast around mid grey after the tone curve; 1 leaves it untouched. */
+  /**
+   * Slope of the displayed tone scale at mid grey; 1 leaves it untouched. Black and white stay
+   * where they are (the curve eases into both), so this is meant for values near 1.
+   */
   contrast: number;
   /** Colour multipliers (hex) for the darkest and the brightest tones: split toning. */
   shadowTint: number;
@@ -254,6 +259,17 @@ const OUTPUT_FRAGMENT_SHADER = /* glsl */ `
     return fract((p3.x + p3.y) * p3.z);
   }
 
+  // Contrast as an S-curve over display code values. Its slope is uContrast at mid grey and eases
+  // back to 1 toward black and toward white, so the curve has a toe and a shoulder where a straight
+  // line through mid grey would cut off: whatever detail the tone curve left in the shadows and
+  // the highlights is still there afterwards.
+  vec3 applyContrast(vec3 code) {
+    const float MID_GREY = ${DISPLAY_MID_GREY.toFixed(2)};
+    vec3 toe = smoothstep(0.0, MID_GREY, code);
+    vec3 shoulder = 1.0 - smoothstep(MID_GREY, 1.0, code);
+    return code + (uContrast - 1.0) * toe * shoulder * (code - MID_GREY);
+  }
+
   void main() {
     vec3 color = texture2D(tScene, vUv).rgb;
     // An effect that is switched off costs no texture read
@@ -267,11 +283,12 @@ const OUTPUT_FRAGMENT_SHADER = /* glsl */ `
     color = acesFilmic(color);
     float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
     color = mix(vec3(luma), color, uSaturation);
-    color = (color - 0.18) * uContrast + 0.18;
     color *= mix(uShadowTint, uHighlightTint, smoothstep(0.0, 0.6, luma));
 
     gl_FragColor = vec4(max(color, 0.0), 1.0);
     #include <colorspace_fragment>
+    // Contrast is a property of the picture as displayed, so it is applied to the encoded values
+    gl_FragColor.rgb = applyContrast(gl_FragColor.rgb);
     // Triangular noise: at least one code value of dither, plus the grain, strongest in the mid tones
     float noise = hash(gl_FragCoord.xy + uSeed) + hash(gl_FragCoord.yx + uSeed * 1.7 + 11.0) - 1.0;
     gl_FragColor.rgb += noise * (1.0 / 255.0 + uGrain * (1.0 - luma * 0.6));
