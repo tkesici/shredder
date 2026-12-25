@@ -188,15 +188,20 @@ const STAGE_SHADOW_HEIGHT_M = 3.4;
 const STAGE_SHADOW_HALF_WIDTH_M = 9.0;
 const STAGE_SHADOW_HALF_DEPTH_M = 5.4;
 
-/** `shadow.radius` values that select the renderer's sixteen-tap soft filter or its four-tap one. */
+/** `shadow.radius` values that select the renderer's nine-tap shadow filter or its four-tap one. */
 const SOFT_SHADOW_FILTER = 1;
 const FOUR_TAP_SHADOW_FILTER = 0;
+
+/**
+ * Side of the key light's shadow map over the whole deck, in every tier. A cheaper tier redraws it
+ * less often and filters it with fewer taps; a coarser map would show through that filter as
+ * steps along every shadow on the backline.
+ */
+const STAGE_SHADOW_MAP_SIZE = 2048;
 
 interface ShadowQuality {
   /** Side of the follow spot's map, which covers some 3 m around the lead. */
   heroMapSize: number;
-  /** Side of the key light's map over the whole deck. */
-  stageMapSize: number;
   /** The lead's map is redrawn every this many frames. */
   heroInterval: number;
   /** The stage-wide map is redrawn every this many frames; the band and props barely move. */
@@ -205,11 +210,10 @@ interface ShadowQuality {
   stageFilter: number;
 }
 
-// The intervals are chosen so that the two maps never fall due in the same frame.
+// Where the lead's map is not redrawn every frame, the intervals keep the two maps from falling due together.
 const SHADOW_QUALITY: Record<QualityTier, ShadowQuality> = {
   full: {
     heroMapSize: 2048,
-    stageMapSize: 2048,
     heroInterval: 1,
     stageInterval: 2,
     heroFilter: SOFT_SHADOW_FILTER,
@@ -217,7 +221,6 @@ const SHADOW_QUALITY: Record<QualityTier, ShadowQuality> = {
   },
   reduced: {
     heroMapSize: 1024,
-    stageMapSize: 1024,
     heroInterval: 1,
     stageInterval: 2,
     heroFilter: SOFT_SHADOW_FILTER,
@@ -225,7 +228,6 @@ const SHADOW_QUALITY: Record<QualityTier, ShadowQuality> = {
   },
   minimal: {
     heroMapSize: 1024,
-    stageMapSize: 1024,
     heroInterval: 2,
     stageInterval: 4,
     heroFilter: FOUR_TAP_SHADOW_FILTER,
@@ -421,6 +423,7 @@ export class StageLightRig {
 
     this.key.castShadow = true;
     this.key.shadow.autoUpdate = false;
+    this.key.shadow.mapSize.set(STAGE_SHADOW_MAP_SIZE, STAGE_SHADOW_MAP_SIZE);
     this.key.shadow.bias = -0.0006;
     this.key.shadow.normalBias = 0.02;
     this.key.position.set(3.5, stageY + 12, 9);
@@ -625,23 +628,19 @@ export class StageLightRig {
     this.key.shadow.needsUpdate = true;
   }
 
-  /** Applies a quality tier's shadow budget. Only map sizes, filters and refresh rates change, never a shader. */
+  /** Applies a quality tier's shadow budget. Only the lead's map size, the filters and the refresh rates change, never a shader. */
   public setQuality(tier: QualityTier): void {
     const quality = SHADOW_QUALITY[tier];
     this.shadowQuality = quality;
     this.followSpot.shadow.radius = quality.heroFilter;
     this.key.shadow.radius = quality.stageFilter;
-    for (const [shadow, size] of [
-      [this.followSpot.shadow, quality.heroMapSize],
-      [this.key.shadow, quality.stageMapSize],
-    ] as const) {
-      if (shadow.mapSize.x === size) continue;
-      shadow.mapSize.set(size, size);
-      // The renderer allocates a map of the new size the next time this light's shadows are drawn
-      shadow.map?.dispose();
-      shadow.map = null;
-      shadow.needsUpdate = true;
-    }
+    const hero = this.followSpot.shadow;
+    if (hero.mapSize.x === quality.heroMapSize) return;
+    hero.mapSize.set(quality.heroMapSize, quality.heroMapSize);
+    // The renderer allocates a map of the new size the next time this light's shadows are drawn
+    hero.map?.dispose();
+    hero.map = null;
+    hero.needsUpdate = true;
   }
 
   /**

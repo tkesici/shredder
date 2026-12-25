@@ -51,44 +51,57 @@ export interface HazeUniforms {
 }
 
 /**
- * Gives every shadow-casting light a second, cheaper filter that is chosen at run time: a light
- * whose `shadow.radius` is below 0.5 resolves its shadow with four bilinear taps instead of the
- * sixteen of three.js' soft filter. The choice is a uniform, so quality tiers can trade shadow
- * softness for fill rate without a single program being rebuilt.
+ * Replaces three.js' soft shadow filter (sixteen taps per light, for every lit pixel) with a box
+ * filter over the shadow map's texels that a light picks the width of at run time: one texel and
+ * four taps when its `shadow.radius` is below 0.5, two texels and nine taps otherwise. Each tap is
+ * weighted by the share of its texel the box covers, so a shadow's edge is a smooth ramp at either
+ * width. The choice is a uniform: quality tiers trade softness for fill rate without a single
+ * program being rebuilt, and the lit shaders shrink, which is what boot time is spent compiling.
  */
 function installSelectableShadowFilter(): void {
   const SOFT_BRANCH = '#elif defined( SHADOWMAP_TYPE_PCF_SOFT )';
   const NEXT_BRANCH = '#elif defined( SHADOWMAP_TYPE_VSM )';
-  const FOUR_TAP_MARK = 'shadowRadius < 0.5';
+  const INSTALLED_MARK = 'shadowRadius < 0.5';
   const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
-  if (chunk.includes(FOUR_TAP_MARK)) return;
-  if (!chunk.includes(SOFT_BRANCH) || !chunk.includes(NEXT_BRANCH)) {
-    // A three.js that words its shadow chunk differently still renders, just always with the soft filter
+  if (chunk.includes(INSTALLED_MARK)) return;
+  const from = chunk.indexOf(SOFT_BRANCH);
+  const to = chunk.indexOf(NEXT_BRANCH, from);
+  if (from < 0 || to < 0) {
+    // A three.js that words its shadow chunk differently still renders, with its own soft filter
     if (import.meta.env.DEV) throw new Error('three.js shadow chunk changed: selectable shadow filter not installed');
     return;
   }
-  THREE.ShaderChunk.shadowmap_pars_fragment = chunk
-    .replace(
-      SOFT_BRANCH,
-      /* glsl */ `${SOFT_BRANCH}
+  const tap = (x: number, y: number): string =>
+    `texture2DCompare( shadowMap, uv + vec2( ${x.toFixed(1)}, ${y.toFixed(1)} ) * texel, shadowCoord.z )`;
+  const row = (y: number): string => `( weightX.x * ${tap(-1, y)} + weightX.y * ${tap(0, y)} + weightX.z * ${tap(1, y)} )`;
+  const filter = /* glsl */ `${SOFT_BRANCH}
 
-			if ( ${FOUR_TAP_MARK} ) {
+			vec2 texel = vec2( 1.0 ) / shadowMapSize;
+			vec2 position = shadowCoord.xy * shadowMapSize;
 
-				vec2 texel = vec2( 1.0 ) / shadowMapSize;
-				vec2 grid = shadowCoord.xy * shadowMapSize - 0.5;
-				vec2 corner = ( floor( grid ) + 0.5 ) * texel;
-				vec2 blend = fract( grid );
+			if ( ${INSTALLED_MARK} ) {
+
+				vec2 corner = floor( position - 0.5 );
+				vec2 blend = position - 0.5 - corner;
+				vec2 uv = ( corner + 0.5 ) * texel;
 				shadow = mix(
-					mix( texture2DCompare( shadowMap, corner, shadowCoord.z ),
-						 texture2DCompare( shadowMap, corner + vec2( texel.x, 0.0 ), shadowCoord.z ), blend.x ),
-					mix( texture2DCompare( shadowMap, corner + vec2( 0.0, texel.y ), shadowCoord.z ),
-						 texture2DCompare( shadowMap, corner + texel, shadowCoord.z ), blend.x ),
+					mix( ${tap(0, 0)}, ${tap(1, 0)}, blend.x ),
+					mix( ${tap(0, 1)}, ${tap(1, 1)}, blend.x ),
 					blend.y );
 
 			} else {
-`
-    )
-    .replace(NEXT_BRANCH, `\t\t\t}\n\n\t\t${NEXT_BRANCH}`);
+
+				vec2 centre = floor( position );
+				vec2 blend = position - centre;
+				vec2 uv = ( centre + 0.5 ) * texel;
+				vec3 weightX = vec3( 1.0 - blend.x, 1.0, blend.x );
+				vec3 weightY = vec3( 1.0 - blend.y, 1.0, blend.y ) * 0.25;
+				shadow = weightY.x * ${row(-1)} + weightY.y * ${row(0)} + weightY.z * ${row(1)};
+
+			}
+
+		`;
+  THREE.ShaderChunk.shadowmap_pars_fragment = chunk.slice(0, from) + filter + chunk.slice(to);
 }
 
 type Renderable = THREE.Mesh | THREE.Points | THREE.Line | THREE.Sprite;
@@ -563,6 +576,20 @@ export class ConcertRenderer {
     };
     for (const child of scene.children) reveal(child);
 
+    // Every batch redraws the shadow maps, and clearing them at their real size each time would
+    // outweigh the draws being warmed; a few texels ready the same pipeline state.
+    const shadowMapSizes = shadows.map((shadow) => shadow.mapSize.clone());
+    const resizeShadowMaps = (sizeOf: (index: number) => THREE.Vector2): void => {
+      shadows.forEach((shadow, index) => {
+        shadow.mapSize.copy(sizeOf(index));
+        shadow.map?.dispose();
+        shadow.map = null;
+        shadow.needsUpdate = true;
+      });
+    };
+    const warmShadowMapSize = new THREE.Vector2(WARM_TARGET_SIZE, WARM_TARGET_SIZE);
+    resizeShadowMaps(() => warmShadowMapSize);
+
     const renderer = this.renderer;
     const isStage = scene === this.scene;
     const target = isStage ? this.sceneWarmTarget : this.insetWarmTarget;
@@ -606,6 +633,7 @@ export class ConcertRenderer {
         obj.frustumCulled = culled;
         obj.layers.mask = layerMask;
       }
+      resizeShadowMaps((index) => shadowMapSizes[index]);
     }
 
     // Finally the passes that bring such a scene to the canvas. Something else may be on show
@@ -613,7 +641,14 @@ export class ConcertRenderer {
     await yieldToMain();
     if (isStage) {
       // One complete frame with every effect on: buffers get their real size and each pass its
-      // first-use state, whatever tier the game then starts in.
+      // first-use state, whatever tier the game then starts in. The scene and its light shafts are
+      // clipped to a pixel as well; nobody sees this frame, and its fill would only cost time.
+      this.syncBufferSizes();
+      const clipped = [this.sceneTarget, this.hazeTarget];
+      for (const buffer of clipped) {
+        buffer.scissor.set(0, 0, 1, 1);
+        buffer.scissorTest = true;
+      }
       renderer.getScissor(this.scratchScissor);
       const scissorTest = renderer.getScissorTest();
       renderer.setScissor(0, 0, 1, 1);
@@ -621,6 +656,10 @@ export class ConcertRenderer {
       this.renderFrame(camera, TIER_EFFECTS.full);
       renderer.setScissor(this.scratchScissor);
       renderer.setScissorTest(scissorTest);
+      for (const buffer of clipped) {
+        buffer.scissor.set(0, 0, buffer.width, buffer.height);
+        buffer.scissorTest = false;
+      }
     } else {
       this.drawInset(scene, camera, this.insetRect.set(0, 0, 1, 1), 1, this.insetWarmTarget);
     }
