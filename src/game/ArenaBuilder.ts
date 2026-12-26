@@ -823,7 +823,8 @@ export function buildConcertArena(
     }
     const towerSide = SPOT_TOWER_HALF_M * 2;
     const platformY = spotHang.y - SPOT_TOWER_PLATFORM_DROP_M;
-    kit.box(skirtMat, towerSide + 0.1, 0.08, towerSide + 0.1, 0, platformY, towerZ);
+    // A little wider than the legs' outer faces, which it would otherwise share a plane with
+    kit.box(skirtMat, towerSide + 0.12, 0.08, towerSide + 0.12, 0, platformY, towerZ);
     kit.box(skirtMat, towerSide + 0.3, 0.06, towerSide + 0.3, 0, spotHang.y + 0.1, towerZ);
     kit.box(skirtMat, towerSide, SPOT_TOWER_PLATFORM_DROP_M, 0.04, 0, platformY + SPOT_TOWER_PLATFORM_DROP_M / 2, towerZ + SPOT_TOWER_HALF_M);
     const towerClear = SPOT_TOWER_HALF_M + SPOT_TOWER_CLEARANCE_M;
