@@ -55,6 +55,8 @@ export interface GameControllerCallbacks {
   onCycleGuitar?: (dir: 1 | -1) => void;
   onToggleMinimalHud?: () => void;
   onToggleRigDrawer?: () => void;
+  /** Opens the settings drawer, which pauses a running song, unless a dialog is open already. */
+  onPauseSong?: () => void;
 }
 
 /** Lane keys per control scheme, as physical key codes so they survive any keyboard layout. */
@@ -802,8 +804,13 @@ export class GameController {
     this.highway.setLaneHeld(lane, false);
   };
 
+  /**
+   * Another window took the keyboard, though the tab may still be in view. A running song is
+   * paused behind the settings drawer: the player could not press anything until they are back.
+   */
   private readonly onWindowBlur = (): void => {
     this.releaseAllInput();
+    if (this.rhythmPlaying && this.playInputEnabled) this.callbacks.onPauseSong?.();
   };
 
   /**

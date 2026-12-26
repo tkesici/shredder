@@ -712,6 +712,7 @@ async function bootstrap(): Promise<void> {
     onCycleGuitar: cycleStageGuitar,
     onToggleMinimalHud: () => hud.toggleMinimal(),
     onToggleRigDrawer: () => hud.toggleDrawer(),
+    onPauseSong: () => hud.openDrawer(),
   });
 
   if (import.meta.env.DEV) {

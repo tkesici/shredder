@@ -119,6 +119,11 @@ export class GameHud {
     }
   }
 
+  /** Opens the settings drawer unless a dialog is already open. */
+  public openDrawer(): void {
+    if (!this.isOpen(this.recap)) this.setOpen(this.drawer, true);
+  }
+
   public showRecap(stats: SongFinishStats): void {
     this.recapSongTitle.textContent = stats.songTitle;
     this.recapStars.textContent = '★'.repeat(stats.stars) + '☆'.repeat(5 - stats.stars);
