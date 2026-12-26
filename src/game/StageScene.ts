@@ -529,7 +529,7 @@ export class StageScene {
 
     // Measured before the mixer first runs, while the clone is still in its bind pose.
     this.bassistHold = new StandingGuitarHold(bassist, [secondary.bassistClip], true);
-    this.bassistHold.prepareFingerings(Array.from({ length: BASS_NOTE_COUNT }, (_, pitchClass) => bassNoteFingering(pitchClass)));
+    this.bassistHold.prepareFingerings([Array.from({ length: BASS_NOTE_COUNT }, (_, pitchClass) => bassNoteFingering(pitchClass))]);
 
     const bassPivot = new THREE.Group();
     const bassMount = new THREE.Group();

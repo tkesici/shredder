@@ -780,9 +780,9 @@ export class StandingGuitarHold {
     return out.applyQuaternion(wear.attitude).add(this.hangPosition);
   }
 
-  /** Announces fingerings the player is likely to hold on the guitar in use (see FrettingHand.prepare). */
-  public prepareFingerings(fingerings: readonly Fingering[]): void {
-    this.frettingHand?.prepare(fingerings);
+  /** Announces fingerings the player is likely to hold on the guitar in use, in the groups they are used in (see FrettingHand.prepare). */
+  public prepareFingerings(groups: readonly (readonly Fingering[])[]): void {
+    this.frettingHand?.prepare(groups);
   }
 
   /**
