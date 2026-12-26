@@ -103,7 +103,7 @@ const SLEEVE_CLEARANCE = 0.004;
  * Elbow bend directions of a standing player with a strapped guitar, in character space (+X is
  * the player's left, +Z forward).
  */
-export const FRETTING_ELBOW_POLE = new THREE.Vector3(0.5, -0.8, -0.35);
+const FRETTING_ELBOW_POLE = new THREE.Vector3(0.5, -0.8, -0.35);
 const PICKING_ELBOW_POLE = new THREE.Vector3(-0.75, 0.2, -0.6);
 
 /**
@@ -142,6 +142,8 @@ const wristTarget = new THREE.Vector3();
 const shoulderPos = new THREE.Vector3();
 const elbowPos = new THREE.Vector3();
 const wristPos = new THREE.Vector3();
+const stoodAt = new THREE.Vector3();
+const stoodFacing = new THREE.Quaternion();
 const forearmDir = new THREE.Vector3();
 const bendFallback = new THREE.Vector3();
 const swivelPole = new THREE.Vector3();
@@ -540,13 +542,11 @@ export interface GuitarWear {
   readonly lift: number;
   /** Metres it is worn higher per metre its body is deeper than a thin one. */
   readonly raisePerBodyDepth: number;
-  /** Direction the fretting arm's elbow bends toward, in the wearer's own space. */
-  readonly frettingElbow: THREE.Vector3;
   /** A way of wearing whose grips the fretting hand takes where it finds none for this one (see FrettingStance.gripsFrom). */
   readonly gripsFrom: GuitarWear | null;
 }
 
-/** Where a way of wearing puts the guitar and the fretting elbow. */
+/** Where a way of wearing puts the guitar. */
 export type GuitarPlace = Omit<GuitarWear, 'gripsFrom'>;
 
 /** A way of wearing that can be set: for the moments between two ways. */
@@ -554,7 +554,6 @@ interface WearBetween {
   attitude: THREE.Quaternion;
   lift: number;
   raisePerBodyDepth: number;
-  frettingElbow: THREE.Vector3;
 }
 
 const NO_TURN = new THREE.Quaternion();
@@ -617,9 +616,7 @@ export class StandingGuitarHold {
   private readonly surface = new THREE.Vector3();
   private readonly anchorOffset = new THREE.Vector3();
   private readonly pole = new THREE.Vector3();
-  private readonly between: WearBetween = { attitude: new THREE.Quaternion(), lift: 0, raisePerBodyDepth: 0, frettingElbow: new THREE.Vector3() };
-  /** Direction the fretting elbow bends toward for the way the guitar was last hung, in the character root's space. */
-  private readonly frettingElbow = new THREE.Vector3().copy(FRETTING_ELBOW_POLE);
+  private readonly between: WearBetween = { attitude: new THREE.Quaternion(), lift: 0, raisePerBodyDepth: 0 };
 
   /**
    * `clips` are the animations the body will play, the one it rests in first: the fretting hand's
@@ -680,10 +677,8 @@ export class StandingGuitarHold {
       between.attitude.slerpQuaternions(wear.attitude, toward.attitude, share);
       between.lift = wear.lift + (toward.lift - wear.lift) * share;
       between.raisePerBodyDepth = wear.raisePerBodyDepth + (toward.raisePerBodyDepth - wear.raisePerBodyDepth) * share;
-      between.frettingElbow.lerpVectors(wear.frettingElbow, toward.frettingElbow, share);
       worn = between;
     }
-    this.frettingElbow.copy(worn.frettingElbow);
     mount.quaternion.copy(worn.attitude);
     this.readBody(characterRoot, this.hips, this.spine2);
     this.solveHang(spec, pivot.quaternion, worn, pivot.position);
@@ -778,9 +773,9 @@ export class StandingGuitarHold {
     return out.applyQuaternion(wear.attitude).add(this.hangPosition);
   }
 
-  /** Announces fingerings the player is likely to hold on the guitar in use (see FrettingHand.prepare). */
-  public prepareFingerings(fingerings: readonly Fingering[]): void {
-    this.frettingHand?.prepare(fingerings);
+  /** Announces fingerings the player is likely to hold on the guitar in use, in the groups they are used in (see FrettingHand.prepare). */
+  public prepareFingerings(groups: readonly (readonly Fingering[])[]): void {
+    this.frettingHand?.prepare(groups);
   }
 
   /**
@@ -816,8 +811,17 @@ export class StandingGuitarHold {
     let stance = worn.get(wear);
     if (stance) return stance;
 
+    // The search for a grip is sensitive to the last digits of what it starts from: a stance
+    // measured where the body happens to stand on the stage, or with the arm as the last frame
+    // left it, would give the same chord another grip from one session to the next. Everything is
+    // therefore measured with the body at the origin of its own space, in moments of its clips.
     const shoulders: THREE.Vector3[] = [];
     const poser = this.poser;
+    stoodAt.copy(characterRoot.position);
+    stoodFacing.copy(characterRoot.quaternion);
+    characterRoot.position.set(0, 0, 0);
+    characterRoot.quaternion.identity();
+    characterRoot.updateMatrixWorld(true);
     poser.hold();
     for (let clip = 0; clip < poser.clipCount; clip++) {
       for (let moment = 0; moment < STANCE_MOMENTS_PER_CLIP; moment++) {
@@ -826,24 +830,33 @@ export class StandingGuitarHold {
         shoulders.push(this.shoulderOverGuitar(characterRoot, arm, spec, wear, this.hips, this.spine2));
       }
     }
-    poser.release();
-    this.model.updateMatrixWorld(true);
+    if (poser.clipCount > 0) {
+      poser.pose(0, 0);
+      this.model.updateMatrixWorld(true);
+    }
     // A rig without clips stands as it is.
     if (shoulders.length === 0) shoulders.push(this.shoulderOverGuitar(characterRoot, arm, spec, wear, this.hips, this.spine2));
-
     // Bone lengths are the same in any pose; the guitar is as large as the character root makes it.
     const rootScale = worldScaleOf(characterRoot);
     arm.upper.getWorldPosition(shoulderPos);
     arm.fore.getWorldPosition(elbowPos);
     arm.hand.getWorldPosition(wristPos);
+    const upperArmLength = shoulderPos.distanceTo(elbowPos) / rootScale;
+    const forearmLength = elbowPos.distanceTo(wristPos) / rootScale;
+    const handUnit = worldScaleOf(arm.hand) / rootScale;
+    poser.release();
+    characterRoot.position.copy(stoodAt);
+    characterRoot.quaternion.copy(stoodFacing);
+    characterRoot.updateMatrixWorld(true);
+
     stance = {
       spec,
       shoulder: shoulders[0],
       sway: shoulders.slice(1),
-      pole: wear.frettingElbow.clone().applyQuaternion(this.guitarRotation.copy(wear.attitude).invert()).normalize(),
-      upperArmLength: shoulderPos.distanceTo(elbowPos) / rootScale,
-      forearmLength: elbowPos.distanceTo(wristPos) / rootScale,
-      handUnit: worldScaleOf(arm.hand) / rootScale,
+      pole: FRETTING_ELBOW_POLE.clone().applyQuaternion(this.guitarRotation.copy(wear.attitude).invert()).normalize(),
+      upperArmLength,
+      forearmLength,
+      handUnit,
       gripsFrom: wear.gripsFrom ? this.frettingStance(characterRoot, spec, wear.gripsFrom) : null,
     };
     worn.set(wear, stance);
@@ -881,7 +894,7 @@ export class StandingGuitarHold {
   ): void {
     characterRoot.getWorldQuaternion(this.rootRotation);
     if (this.frettingHand && stance) {
-      this.pole.copy(this.frettingElbow).applyQuaternion(this.rootRotation);
+      this.pole.copy(FRETTING_ELBOW_POLE).applyQuaternion(this.rootRotation);
       this.frettingHand.update(mount.matrixWorld, stance, state.fingering, state.restFret, this.pole, dt);
     }
     if (this.rightArm) {

@@ -171,6 +171,10 @@ export class GameHud {
       this.freeplayHint.classList.toggle('hidden', snap.mode === 'rhythm' || snap.cameraMode === 1);
     }
     if (!prev || prev.cameraMode !== snap.cameraMode) {
+      // And its lower middle is the guitar with both hands on it: the highway goes where the stage floor and the crowd are.
+      this.rhythmPanel.classList.toggle('rhythm-panel-aside', snap.cameraMode === 1);
+    }
+    if (!prev || prev.cameraMode !== snap.cameraMode) {
       this.btnView.textContent = CAMERA_SHORT_LABELS[snap.cameraMode];
       const active = String(snap.cameraMode);
       for (const btn of this.cameraButtons) setPressed(btn, btn.dataset.cam === active);
