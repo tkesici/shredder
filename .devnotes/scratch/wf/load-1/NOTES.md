@@ -161,3 +161,54 @@ Remove the worktree $L/before at the end (git worktree remove).
 ## Interrupted Dec 26 ~00:35 UTC by the usage limit (resumed 02:10 UTC)
 - Nothing uncommitted was lost. The last commit of the dead agent, 4973b12, had not been published; wf/look now points at it: treat it as unverified until you have checked it.
 - Dev servers are gone (machine restarted); worktrees removed, also the "before" checkout: recreate what you need.
+
+## Resumed Dec 26 02:06 UTC (successor)
+- Series 5 on 4973b12 had finished everything except acc hidden/abort/switching and mem: acc6 patient + eager PASS, logic5 83/83,
+  boot reveal cand 8.80 / 9.10 / 9.42 (median 9.10) vs before 15.17 / 13.63 / 13.72 (13.72) -> 34 % below, 47 programs before reveal,
+  long tasks before reveal max 263-414 ms (1-2 over 250) vs 1005-1221 (13-17); click: on stage 12.1 / 11.5 / 11.2 vs 14.5 / 14.8 / 13.7;
+  walkperf minimal x1.00-1.02, full x0.96-1.03 (median up to x1.06 in one state; noise).
+- Trunk is now fa1ec34 (third release = 837ce1b + the fret track's e3e9da1). Merged it into the branch (dfb88cb, clean), then a
+  comment-only commit so the only conflict with wf/fret (doc comment of warmupFullPipeline) resolves by taking this side.
+- Servers started by me: vite 5196 (worktree, dev.pid), vite 5297 (before = trunk fa1ec34 at load-1/before, dev_before.pid),
+  static 5296 (before/dist), 5298 (worktree dist), 5190 (baseline dist). STOP AT THE END; git worktree remove load-1/before.
+- series6.sh (pid in series6.pid) verifies the merged tree: acc7 patient/eager/hidden/abort/switching, logic6, mem6, looks_6 vs
+  looks_trunk, 3 rounds boot + click cand/before/base, throttled pair, spinner pair + boot shots, walkperf minimal/full.
+  Progress in out/series6.log. Do not edit the worktree while it runs. Publish wf/look when acc + logic are green.
+- 02:28 PUBLISHED wf/look = 5cf2e71 (4973b12 + merge of trunk fa1ec34 + comment-only commit) after, on the merged tree:
+  acc7 patient PASS (0 createProgram/linkProgram/compileShader on the stage, no request), eager / hidden / abort / switching PASS,
+  logic6 83/83, tsc clean, build ok. Rest of series6 (mem, looks, timing rounds, throttled, spinner, walkperf) still running.
+- series6 so far (merged tree 5cf2e71): mem6 geometries 193/193/193, textures 235/235/235, programs 66/66/66 over three rounds, glError 0.
+  looks_6 vs looks_trunk (trunk fa1ec34 dev 5297): 12 stage frames mean diff 1.11-1.73/255 (noise floor of two trunk runs 1.09-1.64),
+  > 24/255 on <= 0.05 % of pixels, all on the outlines of the animated lead / bassist / drummer (out/sheet6_front.jpg looked at:
+  hall and club Front, crowd culled, no pixel differs in the lower part of the frame). Mean luma within 0.0002, clip share equal.
+  Front view 231 -> 188 calls, 848k -> 521k triangles; other views equal.
+  Launch screen (out/sheet6_launch.jpg, out/strip6.png looked at): scene equal; the dock cards are still pictures of the guitars'
+  fronts filling the card instead of small spinning models (intended, allowed by the brief). Players will notice they do not spin.
+- mem.cjs "launchLook calls" is ONE frame of renderer.info and depends on whether that frame refreshed the stage shadow map
+  (138 without, 181 with). launchdraws.cjs counts GL draws per frame over 10 frames instead (series6b.sh, runs after series6).
+
+## FINAL (Dec 26 02:55 UTC) — wf/look = 5cf2e71, stage closed
+Series 6 on the merged tree (prod builds served statically, 1280x720, spinner dropped, alternating, loadavg 2.4-3.9; before = trunk fa1ec34, base = f29fe67):
+- reveal: cand 11.75 / 11.88 / 11.89 s (median 11.88) | trunk 19.05 / 18.34 / 17.59 (18.34) | baseline 14.57 / 14.62 / 12.54 (14.57)
+  -> 35 % below the trunk, 18 % below the baseline. (series 5, 4973b12 vs 837ce1b, loadavg 2.3-3.4: 9.10 vs 13.72 = 34 % below.)
+- programs before reveal 47 | 81 | 73 (target 42 + 7 post = 49); at enter-ready 53; everything prepared 66 | 94 | 85.
+- textures before reveal 163 / 200 MiB | 216 / 360 | 186 / 323.
+- long tasks before reveal: n 20-26, sum 3.7-3.9 s, max 366-541 ms, 5 over 250 | trunk sum 11.8-13.0 s, max 1351-1519, 19-21 over 250
+  | baseline sum 9.7-11.6 s, max 1116-2107, 13-17 over 250. All cand tasks > 200 ms lie in the warm-draw phase (3.5 s .. reveal).
+- wire before reveal 6.21 MB in 30 requests = 4.89 MB the reveal waits for + 1.32 MB crowd (low priority, during the warm-up) | trunk 9.38 | baseline 9.35.
+- Enter in the reveal task: on stage at 15.47 / 15.32 / 14.67 s (15.32) | trunk 19.02 / 19.03 / 16.96 (19.02) | baseline 14.95 / 15.76 / 13.20 (14.95);
+  wait after the click 3.3-3.5 s | 0.9-1.1 | 0.8-0.95; longest task reveal..stage 912-983 ms | 855-1023 | 724-899.
+- throttled 10 Mbit/s + 40 ms: reveal 15.0 s vs trunk 24.6 s. With the spinner: 10.0 vs 18.4 s, longest task 403 vs 1344 ms.
+- GL draws per launch frame, 10 frames (launchdraws.cjs): look 159.5 (181 / 138 alternating with the stage shadow map) | trunk 230.5 | baseline 222;
+  guitar close-up 130 | 158 | 147.
+- walkperf trunk dev vs cand dev (mean / median / fastest quarter): minimal TPS stand x0.98/0.98/1.00, walk x1.06/1.05/1.01, POV stand x1.02/1.01/1.00,
+  walk x1.04/1.05/1.03; full TPS stand x0.98/1.01/1.00, walk x1.02/1.03/1.01, POV stand x1.01/0.98/0.99, walk x1.00/1.00/1.00. Draw counts identical.
+- ?boot=1 on the prod build (out/bootreport6.log, .jpg looked at in out/sheet6_boot.jpg): table with driver, parallel compile, marks, programs.
+- Boot screen pair out/boot6_before.jpg / boot6_cand.jpg looked at (same screen; the guitar is at another phase of its spin).
+- Merge: trunk fa1ec34 is merged in. merge-tree with wf/fret 9e1096f: no conflict; the merged tree type-checks (not run).
+- Servers 5196/5297/5296/5298/5190 stopped, load-1/before worktree removed. tsc clean, build ok.
+
+Not done (small, each needs its own before/after): stage textures through ImageBitmap (plan 6.6.2), spinner layout read per frame (6.8b),
+club/festival procedural textures built with their venue (6.12), 256 px crowd textures (6.11). Not measurable here: any real GPU.
+For the next stage: after the tracks are merged, rerun acc.cjs patient on the merged tree (first person on the real body may draw
+programs the warm-up has not met); gate-3 nits for this lane still open (tower platform coplanar with its legs, merged tripods as floats).

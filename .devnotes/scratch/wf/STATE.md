@@ -12,10 +12,22 @@ was stopped and saved. Dec 25 20:09 UTC the user said "devam et" (with the workf
 Running (launched Dec 25 20:15 UTC):
 | what | script | run id | task id |
 |------|--------|--------|---------|
-| fret lane (round-4 script RESUMED: review cached, implement:first-person runs as successor of stage fret-3 from wf/fret = fab07d2, then review fret-3-review, fix fret-5) | shredder-fret-lane-4-wf_ee6bf1b7-46c.js | wf_ee6bf1b7-46c | whhp99l1a (resumed Dec 26 02:10 UTC; stage fix:first-person = fret-5 runs again as successor) |
+| fret lane: FINISHED Dec 26 02:58 UTC (fix:first-person report = last result in its journal; wf/fret = 9e1096f; author: "shipping first person is a judgement call": view opens looking 40-54 degrees down, fretboard at 22-33 degrees, bass framing; I looked at S/wf/fret-5/shotsF/sheet_open.jpg, shotsF2/sheet_views.jpg, sheet_chars.jpg: it is the guitarist-eye view the user asked for) (round-4 script RESUMED: review cached, implement:first-person runs as successor of stage fret-3 from wf/fret = fab07d2, then review fret-3-review, fix fret-5) | shredder-fret-lane-4-wf_ee6bf1b7-46c.js | wf_ee6bf1b7-46c | whhp99l1a (resumed Dec 26 02:10 UTC; stage fix:first-person = fret-5 runs again as successor) |
 | look lane (round-4 script RESUMED, fix:render prompt edited: P1 and V1 first, then W1/MEM if short, leave the tail; then load-1, load-review, load-3) | shredder-look-lane-4-wf_c62a2955-57f.js | wf_c62a2955-57f | w00hkl6h9 (resumed Dec 26 02:10 UTC; stage implement:loading = load-1 runs again as successor, then load-review, load-3) |
 | release gate 2: DONE, ship=true (5 minor regressions, see below); rc/2 deployed | - | wf_addd371b-f0e | - |
 | release gate 3: DONE, ship=true (three nits); rc/3 deployed | - | wf_dcc6e965-eba | - |
+| release gate 4: DONE, both agents ship=true; rc/4 deployed | - | wf_6d11ad31-4ab | - |
+
+DEPLOYED Dec 26 04:10 UTC (fourth release): production = origin/main = trunk = 9e1096f (TRUNK.txt) = the whole fret lane
+(first person through the lead's own eyes, picking hand, issue #4 thigh fix, view model deleted). Pages run 51894608157 ok,
+live serves index-DeKAv1Ac.js, prodcheck on the live URL without errors (S/rc4/prod_live). Gate notes S/wf/gate-4a/NOTES.md
+(first person) and S/wf/gate-4b/NOTES.md (regressions). Left open by the gates, for a later fret stage: 480 px wide
+window shows neither hand in first person (hold the horizontal FOV below aspect ~1.3); rhythm panel lies over the middle
+of the guitar; one 41-52 ms script frame on the first entry into first person; +13-18 % draw calls in first person;
+third-person fretting wrist moved on 105 of 560 poses for alex and maya (alex/bass/Am 8.9 mm index against thumb); guitar
+34-43 mm further forward at the top of maya's stride; look pitch reset on leaving first person; GuitarWear.frettingElbow
+always one value. Plus the fix stage's own list (bass framing, sight 22-27 degrees on five pairs, wrist flexion, strings
+do not vibrate). GitHub issue #4 is fixed in production: close it at the end with the measurement (not yet done).
 
 DEPLOYED Dec 25 23:02 UTC (third release): production = origin/main = trunk = fa1ec34 (TRUNK.txt) = 4a04f67 + 84974c9 (P1
 pools, V1 follow spot + festival tower) + 837ce1b (W1 band culling, merged tripods). Pages run 51861002351 ok, live serves
@@ -219,3 +231,6 @@ about 110 minutes. The scheduled check-in (trig_01L7sjdrk8Ri3ynwvhd4eTaG, enable
   Look lane is in implement:loading (load-1), published b36bb27 so far.
 - Dec 26 00:06 UTC: review:first-person done: NOT ready to ship (M1 picking arm misses the strings on 6 of 28 character/guitar pairs, M2 default gaze cuts the picking hand, M3 sight angle 16-25 degrees; m1-m9). The fix stage (fret-5) runs; deploy first person only after it, with a gate. wf/fret has merged the trunk (4f8a6e0). Look lane still in implement:loading (71a395c).
 - Dec 26 ~00:35 UTC: both lanes died on the usage limit (reset 02:00 UTC). 02:10 UTC: nothing uncommitted; wf/look moved to the unpublished 4973b12; worktrees removed; baseline restarted; both lanes resumed (fret: fix:first-person, look: implement:loading). Usage windows now 02-07 UTC; the stop one-shot fires 05:00 UTC.
+- Dec 26 02:20 UTC: dev branch holds wf/fret@c5b2104 (clean merge) and wf/look@4973b12 (merged with -X ours in StageScene.ts, mechanical, NOT a real merge: the lanes conflict in StageScene.ts and the real merge must be done before the loading work goes to the trunk; do it with the fret lane's fix merged first).
+- Dec 26 02:58 UTC: fret lane finished (9e1096f). 03:05 UTC: gate 4 launched on rc/4 = 9e1096f. Look lane: implement:loading finished?, see its journal; its worktree wf_c62a2955-57f-4 was at 5cf2e71 (review stage running).
+- Dec 26 04:05 UTC: gate 4 ship=true (both). 04:10 UTC: trunk = 9e1096f pushed to main, live verified, merged into the dev branch. NEXT for the look lane: its branch wf/look (loading) must be merged with the new trunk (fret) before a gate: StageScene.ts overlaps; the loading author says the merge with wf/fret type-checks.

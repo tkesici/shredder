@@ -1,0 +1,28 @@
+al strat  tip -0.86 sight  30.0 gaze -52.6 30.0 | pickerr 0.0/0.0/0.0 rT 0.894 | 20b 0o 0s 0i rL 0.804 flex 77 >80:0 [] | nut 0.06,0.33 f1 0.10,0.36 pick 0.80,0.90 rk 0.90,0.84 | d 0.35 0.30 0.54
+al sunbur tip -0.75 sight  33.1 gaze -54.0 30.0 | pickerr 0.0/0.0/0.0 rT 0.866 | 20b 0o 0s 0i rL 0.759 flex 72 >80:0 [] | nut 0.05,0.46 f1 0.09,0.49 pick 0.80,0.93 rk 0.89,0.85 | d 0.33 0.29 0.53
+al ibanez tip -0.81 sight  30.0 gaze -54.0 30.0 | pickerr 0.0/0.0/0.0 rT 0.878 | 20b 0o 0s 0i rL 0.788 flex 75 >80:0 [] | nut 0.06,0.35 f1 0.09,0.38 pick 0.79,0.91 rk 0.88,0.84 | d 0.34 0.30 0.52
+al acoust tip -0.75 sight  29.9 gaze -50.8 26.6 | pickerr 0.0/0.0/0.0 rT 0.903 | 20b 0o 0s 0i rL 0.819 flex 76 >80:0 [] | nut 0.14,0.53 f1 0.17,0.55 pick 0.79,0.89 rk 0.87,0.81 | d 0.32 0.29 0.57
+al 12stri tip -0.82 sight  30.0 gaze -44.7 21.5 | pickerr 0.0/0.0/0.0 rT 0.935 | 20b 0o 0s 0i rL 0.923 flex 87 >80:6 [] | nut 0.17,0.61 f1 0.20,0.62 pick 0.76,0.90 rk 0.84,0.82 | d 0.33 0.31 0.58
+al classi tip -0.79 sight  30.0 gaze -47.2 23.1 | pickerr 0.0/0.0/0.0 rT 0.923 | 20b 0o 0s 0i rL 0.876 flex 81 >80:1 [] | nut 0.16,0.59 f1 0.19,0.61 pick 0.77,0.90 rk 0.85,0.82 | d 0.32 0.30 0.59
+al bass   tip -0.94 sight  30.0 gaze -54.0 30.0 | pickerr 0.0/0.0/0.0 rT 0.935 | 18b 0o 2s 0i rL 0.823 flex 80 >80:0 [F:simpler F5:simpler] | nut -0.05,0.19 f1 -0.00,0.23 pick 0.88,0.92 rk 1.00,0.91 | d 0.39 0.32 0.64
+de strat  tip -0.95 sight  27.9 gaze -47.9 28.8 | pickerr 0.0/0.0/0.0 rT 0.851 | 20b 0o 0s 0i rL 0.808 flex 81 >80:3 [] | nut 0.09,0.31 f1 0.12,0.34 pick 0.84,0.90 rk 0.93,0.85 | d 0.34 0.29 0.54
+de sunbur tip -0.87 sight  30.0 gaze -48.3 27.3 | pickerr 0.0/0.0/0.0 rT 0.836 | 20b 0o 0s 0i rL 0.758 flex 78 >80:0 [] | nut 0.09,0.44 f1 0.12,0.46 pick 0.83,0.90 rk 0.92,0.83 | d 0.32 0.28 0.53
+de ibanez tip -0.95 sight  29.6 gaze -50.4 29.7 | pickerr 0.0/0.0/0.0 rT 0.829 | 20b 0o 0s 0i rL 0.767 flex 81 >80:1 [] | nut 0.09,0.30 f1 0.13,0.33 pick 0.83,0.90 rk 0.93,0.85 | d 0.32 0.28 0.52
+de acoust tip -0.90 sight  30.0 gaze -40.9 21.0 | pickerr 0.0/0.0/0.0 rT 0.870 | 20b 0o 0s 0i rL 0.840 flex 83 >80:4 [] | nut 0.14,0.59 f1 0.17,0.60 pick 0.79,0.90 rk 0.86,0.82 | d 0.33 0.30 0.58
+de 12stri tip -0.95 sight  28.2 gaze -40.0 17.8 | pickerr 0.0/0.0/0.0 rT 0.893 | 19b 1o 0s 0i rL 0.881 flex 93 >80:9 [G5 (High):own] | nut 0.17,0.57 f1 0.20,0.58 pick 0.76,0.85 rk 0.82,0.77 | d 0.33 0.31 0.58
+de classi tip -0.95 sight  29.8 gaze -40.0 18.3 | pickerr 0.0/0.0/0.0 rT 0.884 | 20b 0o 0s 0i rL 0.904 flex 92 >80:9 [] | nut 0.17,0.59 f1 0.20,0.60 pick 0.76,0.86 rk 0.83,0.79 | d 0.33 0.31 0.59
+de bass   tip -0.95 sight  23.3 gaze -52.3 30.0 | pickerr 0.0/0.0/0.0 rT 0.914 | 17b 0o 3s 0i rL 0.823 flex 85 >80:3 [F:simpler F5:simpler F#5:simpler] | nut -0.03,0.09 f1 0.02,0.13 pick 0.92,0.90 rk 1.04,0.88 | d 0.37 0.30 0.63
+ch strat  tip -0.95 sight  24.3 gaze -40.0 23.2 | pickerr 0.0/0.0/0.0 rT 0.916 | 20b 0o 0s 0i rL 0.900 flex 91 >80:12 [] | nut 0.17,0.45 f1 0.19,0.47 pick 0.77,0.86 rk 0.83,0.81 | d 0.40 0.36 0.60
+ch sunbur tip -0.88 sight  30.0 gaze -43.9 24.6 | pickerr 0.0/0.0/0.0 rT 0.841 | 20b 0o 0s 0i rL 0.796 flex 81 >80:1 [] | nut 0.14,0.53 f1 0.17,0.55 pick 0.79,0.90 rk 0.86,0.84 | d 0.36 0.33 0.56
+ch ibanez tip -0.95 sight  26.8 gaze -40.0 23.2 | pickerr 0.0/0.0/0.0 rT 0.886 | 20b 0o 0s 0i rL 0.865 flex 83 >80:5 [] | nut 0.17,0.49 f1 0.19,0.51 pick 0.77,0.89 rk 0.83,0.84 | d 0.39 0.36 0.57
+ch acoust tip -0.94 sight  30.0 gaze -40.0 19.4 | pickerr 0.0/0.0/0.0 rT 0.868 | 20b 0o 0s 0i rL 0.878 flex 89 >80:9 [] | nut 0.18,0.60 f1 0.21,0.61 pick 0.75,0.86 rk 0.81,0.80 | d 0.36 0.34 0.61
+ch 12stri tip -0.95 sight  27.3 gaze -40.0 16.9 | pickerr 0.0/0.0/0.0 rT 0.886 | 20b 0o 0s 0i rL 0.917 flex 93 >80:11 [] | nut 0.20,0.58 f1 0.23,0.59 pick 0.73,0.82 rk 0.79,0.76 | d 0.36 0.34 0.60
+ch classi tip -0.95 sight  27.5 gaze -40.0 17.1 | pickerr 0.0/0.0/0.0 rT 0.891 | 19b 1o 0s 0i rL 0.875 flex 86 >80:9 [G5 (High):own] | nut 0.21,0.58 f1 0.23,0.60 pick 0.73,0.82 rk 0.79,0.76 | d 0.36 0.34 0.62
+ch bass   tip -0.95 sight  22.3 gaze -40.6 23.6 | pickerr 0.0/10.1/0.0 rT 0.942 | 19b 0o 1s 0i rL 0.915 flex 92 >80:11 [F:simpler] | nut 0.10,0.37 f1 0.13,0.40 pick 0.84,0.90 rk 0.92,0.87 | d 0.43 0.38 0.69
+ma strat  tip -0.95 sight  29.8 gaze -48.4 29.3 | pickerr 0.0/0.0/0.0 rT 0.809 | 20b 0o 0s 0i rL 0.826 flex 86 >80:7 [] | nut 0.11,0.34 f1 0.14,0.37 pick 0.82,0.90 rk 0.90,0.87 | d 0.35 0.31 0.55
+ma sunbur tip -0.75 sight  31.6 gaze -54.0 30.0 | pickerr 0.0/0.0/0.0 rT 0.748 | 20b 0o 0s 0i rL 0.674 flex 72 >80:0 [] | nut 0.03,0.43 f1 0.06,0.45 pick 0.82,0.92 rk 0.90,0.88 | d 0.32 0.28 0.51
+ma ibanez tip -0.91 sight  30.0 gaze -51.1 30.0 | pickerr 0.0/0.0/0.0 rT 0.788 | 20b 0o 0s 0i rL 0.755 flex 80 >80:0 [] | nut 0.10,0.33 f1 0.13,0.36 pick 0.81,0.90 rk 0.89,0.87 | d 0.34 0.30 0.52
+ma acoust tip -0.78 sight  30.0 gaze -49.3 26.2 | pickerr 0.0/0.0/0.0 rT 0.788 | 20b 0o 0s 0i rL 0.774 flex 79 >80:0 [] | nut 0.13,0.52 f1 0.16,0.54 pick 0.80,0.90 rk 0.88,0.85 | d 0.31 0.28 0.56
+ma 12stri tip -0.84 sight  30.1 gaze -45.0 22.0 | pickerr 0.0/0.0/0.0 rT 0.806 | 20b 0o 0s 0i rL 0.820 flex 88 >80:15 [] | nut 0.16,0.58 f1 0.19,0.60 pick 0.77,0.90 rk 0.84,0.85 | d 0.32 0.29 0.57
+ma classi tip -0.82 sight  30.0 gaze -45.9 22.7 | pickerr 0.0/0.0/0.0 rT 0.804 | 20b 0o 0s 0i rL 0.833 flex 83 >80:1 [] | nut 0.15,0.58 f1 0.18,0.60 pick 0.78,0.90 rk 0.85,0.85 | d 0.32 0.29 0.58
+ma bass   tip -0.95 sight  25.4 gaze -52.0 30.0 | pickerr 0.0/0.0/0.0 rT 0.874 | 17b 0o 3s 0i rL 0.807 flex 84 >80:4 [F:simpler F5:simpler G5:simpler] | nut 0.00,0.15 f1 0.05,0.19 pick 0.90,0.90 rk 1.00,0.90 | d 0.39 0.32 0.64
