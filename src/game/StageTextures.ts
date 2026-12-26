@@ -44,6 +44,15 @@ function finalizeTexture(
   return tex;
 }
 
+/**
+ * For surfaces that are small in every picture or whose pattern has no direction to keep sharp:
+ * anisotropic filtering buys them nothing, and a software rasteriser pays for every extra tap.
+ */
+function withoutAnisotropy(maps: PbrMaterialMaps): PbrMaterialMaps {
+  for (const texture of [maps.map, maps.normalMap, maps.roughnessMap]) texture.anisotropy = 1;
+  return maps;
+}
+
 function makeTileable(tex: THREE.CanvasTexture): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -508,11 +517,11 @@ export function getWireMeshTextures(): PbrMaterialMaps {
 
   const REPEAT_AROUND = 9;
   const REPEAT_ACROSS = 5;
-  const maps: PbrMaterialMaps = {
+  const maps = withoutAnisotropy({
     map: finalizeTexture(colC, true, REPEAT_AROUND, REPEAT_ACROSS),
     normalMap: buildNormalFromHeight(height.data, S, S, 1.4, true, REPEAT_AROUND, REPEAT_ACROSS),
     roughnessMap: finalizeTexture(rC, false, REPEAT_AROUND, REPEAT_ACROSS),
-  };
+  });
   cache.set(key, maps);
   return maps;
 }
@@ -562,14 +571,16 @@ export function getCabinetCoatingTextures(): PbrMaterialMaps {
   rCtx.putImageData(rough, 0, 0);
 
   const COATING_REPEAT = 5;
-  const maps: PbrMaterialMaps = {
+  const maps = withoutAnisotropy({
     map: finalizeTexture(colC, true, COATING_REPEAT, COATING_REPEAT),
     normalMap: buildNormalFromHeight(height.data, S, S, 2.2, true, COATING_REPEAT, COATING_REPEAT),
     roughnessMap: finalizeTexture(rC, false, COATING_REPEAT, COATING_REPEAT),
-  };
+  });
   cache.set(key, maps);
   return maps;
 }
+
+const STOMPBOX_PRINT_ANISOTROPY = 4;
 
 /**
  * Where the parts of a stompbox lie on its atlas ({@link getStompboxTextures}), in rows from the
@@ -869,6 +880,9 @@ export function getStompboxTextures(): PbrMaterialMaps {
     normalMap: buildNormalFromHeight(hgt.getImageData(0, 0, W, H).data, W, H, 1.6),
     roughnessMap: finalizeTexture(rC, false),
   };
+  // A pedal on the floor is seen at a slant, but only its print needs to stay sharp
+  maps.map.anisotropy = STOMPBOX_PRINT_ANISOTROPY;
+  maps.normalMap.anisotropy = maps.roughnessMap.anisotropy = 1;
   cache.set(key, maps);
   return maps;
 }
