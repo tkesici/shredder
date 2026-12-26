@@ -522,6 +522,8 @@ export class GameController {
   }
 
   private playBackingStep(step: BackingStep, when: number): void {
+    // Switched off, the band stays silent and still in a song as it does in freeplay
+    if (!this.backingBandOn) return;
     if (step.kick) this.bandAudio.playKick(when);
     if (step.snare) this.bandAudio.playSnare(when);
     if (step.hat) this.bandAudio.playHiHat(false, when);
