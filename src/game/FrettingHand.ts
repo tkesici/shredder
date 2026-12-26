@@ -130,8 +130,11 @@ const BOARD_SURFACE_MARGIN = 0.001;
 const HOVER_HEIGHT_MIN = 0.006;
 /** Least flexion of an unused finger's middle joint. */
 const IDLE_MIDDLE_JOINT_MIN = 40 * DEG;
-/** Ways an unused finger may deviate from its waiting pose to keep clear of its neighbours: sideways and by curling. */
-const IDLE_SPREAD_SHIFTS: readonly number[] = [0, -6 * DEG, 6 * DEG, -12 * DEG, 12 * DEG];
+/**
+ * Ways an unused finger may deviate from its waiting pose to keep clear of its neighbours and to
+ * find a way over the fretboard: sideways, as far as its joint goes, and by curling.
+ */
+const IDLE_SPREAD_SHIFTS: readonly number[] = [0, -6 * DEG, 6 * DEG, -12 * DEG, 12 * DEG, -20 * DEG, 20 * DEG, -30 * DEG, 30 * DEG];
 const IDLE_MIDDLE_JOINTS: readonly number[] = [0, 60 * DEG, 85 * DEG, 105 * DEG];
 /**
  * Knuckle flexions tried for an unused finger that cannot hover over the strings and waits beside
@@ -148,6 +151,22 @@ const IDLE_BLOCKED_WEIGHT = 30;
 const IDLE_OVERLAP_WEIGHT = 10;
 /** Cost of being held at a flexion of its own, beside the neck or curled up, rather than hovering over the strings. */
 const IDLE_HELD_COST = 3;
+/**
+ * A fingertip set to hover counts as hovering if it ends within this of the height asked for, over
+ * the fretboard: where the neck is in its finger's way no flexion of the knuckle takes it there.
+ */
+const HOVER_HEIGHT_TOLERANCE = 0.0015;
+/**
+ * Cost of an unused finger's knuckle bending back: one unit per IDLE_UNIT_BENT_BACK short of
+ * IDLE_KNUCKLE_EASY. A resting finger curls; one held open against its stop looks strained.
+ */
+const IDLE_KNUCKLE_EASY = 5 * DEG;
+const IDLE_UNIT_BENT_BACK = 5 * DEG;
+/**
+ * Shares of the way from a pose an unused finger is held in to open and bent back, at which it is
+ * looked at for passing through the neck (see hoverFinger).
+ */
+const IDLE_WAY_OUT_SHARES: readonly number[] = [0.25, 0.5, 0.75];
 /**
  * Cost of an unused finger's height above the strings: of hovering at HOVER_HEIGHT_MAX instead of
  * HOVER_HEIGHT, then per millimetre up to IDLE_HEIGHT_LIMIT, then per millimetre it stands up
@@ -1189,8 +1208,13 @@ export class FrettingHand {
         for (let other = FINGER_COUNT - 1; other >= 0; other--) {
           if (tasks[other].kind === 0 || tasks[other].fret !== task.fret) continue;
           if (previous >= 0) {
-            // Whatever strings they are on, two fingers reach into the fret space side by side.
-            const stagger = ((hand.fingers[other].halfWidths[2] + hand.fingers[previous].halfWidths[2]) * this.unit * PAD_SQUEEZE) / space;
+            // Whatever strings they are on, two fingers reach into the fret space side by side:
+            // their tips may squeeze together, their middle phalanges, which are wider and run
+            // next to each other above the strings, need their whole width. The little finger
+            // comes to its fret from further down the neck and leans away from its neighbour.
+            const tips = (hand.fingers[other].halfWidths[2] + hand.fingers[previous].halfWidths[2]) * PAD_SQUEEZE;
+            const middles = previous === FINGER_COUNT - 1 ? 0 : hand.fingers[other].halfWidths[1] + hand.fingers[previous].halfWidths[1];
+            const stagger = (Math.max(tips, middles) * this.unit) / space;
             total += stagger;
             if (other >= f) behind += stagger;
           }
@@ -1570,7 +1594,10 @@ export class FrettingHand {
       if (task.kind === 0) {
         // An unused finger asks one thing of the hand's place: room for its root to come over the
         // edge of the fretboard without lying on a string that sounds there.
-        this.pushPreference(Math.max(0, STRING_CLEARANCE - this.rootClearance(spec, f)) / UNIT_STRING_CLEARANCE);
+        // Some room is preferred; a string running through the root is not to be.
+        const rootClearance = this.rootClearance(spec, f);
+        this.pushPreference(Math.max(0, STRING_CLEARANCE - rootClearance) / UNIT_STRING_CLEARANCE);
+        this.pushRequirement(Math.max(0, -rootClearance) / UNIT_CLEARANCE);
         continue;
       }
 
@@ -1652,6 +1679,19 @@ export class FrettingHand {
     if (this.wholeSkin) {
       for (let f = 0; f < FINGER_COUNT; f++) {
         if (this.tasks[f].kind === 1) this.pushRequirement(Math.max(0, STRING_CLEARANCE_MIN - this.skinClearanceOverStrings(spec, f, this.tasks[f].course)) / UNIT_CLEARANCE);
+      }
+      // An unused finger must have a way of keeping off the strings that sound: bent back as far
+      // as it goes, its root may not lie on one. Where it then waits is settled later (hoverFinger).
+      for (let f = 0; f < FINGER_COUNT; f++) {
+        if (this.tasks[f].kind !== 0) continue;
+        const o = f * DIGIT_ANGLE_COUNT;
+        const knuckle = this.angles[o + 1];
+        this.angles[o + 1] = KNUCKLE_MIN;
+        this.computeDigit(hand.fingers[f], o);
+        this.poseSkin(hand.fingers[f].skinTriangleVertices);
+        this.pushRequirement(Math.max(0, STRING_CLEARANCE_MIN - this.skinClearanceOverStrings(spec, f, -1)) / UNIT_CLEARANCE);
+        this.angles[o + 1] = knuckle;
+        this.computeDigit(hand.fingers[f], o);
       }
     }
 
@@ -2423,6 +2463,15 @@ export class FrettingHand {
     // A resting finger stays curled even where its waiting place would have it stretch out.
     const waitingMiddle = Math.max(this.angles[o + 2], IDLE_MIDDLE_JOINT_MIN);
 
+    // Where the hand lies against the neck, the root of a finger can rest on the outermost string
+    // however the finger is held: what it cannot get out of by bending back as far as it goes is
+    // not held against any of its poses.
+    this.angles[o + 1] = KNUCKLE_MIN;
+    this.angles[o + 2] = waitingMiddle;
+    this.angles[o + 3] = Math.min(waitingMiddle * END_JOINT_COUPLING, END_JOINT_MAX);
+    this.computeDigit(finger, o);
+    const rootOnString = this.idleStringMiss(spec, f);
+
     let best = Infinity;
     let bestSpread = waitingSpread;
     let bestMiddle = waitingMiddle;
@@ -2444,17 +2493,47 @@ export class FrettingHand {
           const knuckle = hovering ? this.knuckleForHeight(spec, f, height, false) : IDLE_KNUCKLES[option - HOVER_HEIGHTS.length];
           this.angles[o + 1] = knuckle;
           this.computeDigit(finger, o);
+          if (hovering) {
+            // No knuckle flexion may bring the tip to that height over the fretboard: such a finger
+            // does not hover, whatever it is called, and is judged among the held poses instead.
+            const tip = this.joints[f * 4 + 3];
+            const overBoard = Math.abs(tip.y - spec.neckCenterY) <= neckHalfWidth(spec, tip.x);
+            if (!overBoard || Math.abs(this.tipHeight(spec, f) - height) > HOVER_HEIGHT_TOLERANCE) continue;
+          }
 
           let cost = Math.abs(spread - waitingSpread) / IDLE_UNIT_SPREAD + Math.abs(middle - waitingMiddle) / IDLE_UNIT_MIDDLE_JOINT;
-          if (!hovering) cost += IDLE_HELD_COST;
+          cost += Math.max(0, IDLE_KNUCKLE_EASY - knuckle) / IDLE_UNIT_BENT_BACK;
+          if (!hovering) {
+            cost += IDLE_HELD_COST;
+            // A finger curled in under the neck has to come out again for the next chord: the way
+            // from there to open and bent back, where it is clear of everything, must not lead
+            // through the neck.
+            let through = 0;
+            for (const share of IDLE_WAY_OUT_SHARES) {
+              this.angles[o + 1] = knuckle + (KNUCKLE_MIN - knuckle) * share;
+              this.angles[o + 2] = middle + (waitingMiddle - middle) * share;
+              this.angles[o + 3] = Math.min(this.angles[o + 2] * END_JOINT_COUPLING, END_JOINT_MAX);
+              this.computeDigit(finger, o);
+              for (let joint = 1; joint <= 3; joint++) {
+                const at = this.joints[f * 4 + joint];
+                through = Math.max(through, depthInNeck(spec, at.x, at.y, at.z));
+              }
+            }
+            cost += (through / MILLIMETRE) * IDLE_BLOCKED_WEIGHT;
+            this.angles[o + 1] = knuckle;
+            this.angles[o + 2] = middle;
+            this.angles[o + 3] = Math.min(middle * END_JOINT_COUPLING, END_JOINT_MAX);
+            this.computeDigit(finger, o);
+          }
 
           // What it must keep out of: the strings, the neck, and its neighbours that are busy, or
-          // idle and placed already (lower fingers come first).
+          // idle and placed already (lower fingers come first). A finger with nothing to press
+          // has no reason to squeeze against one.
           const clearance = this.skinClearance(spec, f);
-          const blocked = Math.max(0, HOVER_HEIGHT_MIN - clearance, this.skinDepthInNeck(spec, finger), this.idleStringMiss(spec, f));
+          const blocked = Math.max(0, HOVER_HEIGHT_MIN - clearance, this.skinDepthInNeck(spec, finger), this.idleStringMiss(spec, f) - rootOnString);
           let overlap = 0;
-          if (f > 0) overlap = Math.max(overlap, this.fingerOverlap(f, f - 1) - FINGER_SQUEEZE);
-          if (f + 1 < FINGER_COUNT && this.tasks[f + 1].kind !== 0) overlap = Math.max(overlap, this.fingerOverlap(f, f + 1) - FINGER_SQUEEZE);
+          if (f > 0) overlap = Math.max(overlap, this.fingerOverlap(f, f - 1));
+          if (f + 1 < FINGER_COUNT && this.tasks[f + 1].kind !== 0) overlap = Math.max(overlap, this.fingerOverlap(f, f + 1));
           cost += (blocked / MILLIMETRE) * IDLE_BLOCKED_WEIGHT + (overlap / MILLIMETRE) * IDLE_OVERLAP_WEIGHT;
           cost += raisedFingerCost(Math.max(Number.isFinite(clearance) ? clearance : 0, this.tipHeight(spec, f)));
           if (cost < best) {
@@ -2479,7 +2558,7 @@ export class FrettingHand {
       this.angles[o + 1] = this.knuckleForHeight(spec, f, bestHeight, true);
       this.computeDigit(finger, o);
       const clearance = this.skinClearance(spec, f);
-      const blocked = Math.max(HOVER_HEIGHT_MIN - clearance, this.skinDepthInNeck(spec, finger), this.idleStringMiss(spec, f));
+      const blocked = Math.max(HOVER_HEIGHT_MIN - clearance, this.skinDepthInNeck(spec, finger), this.idleStringMiss(spec, f) - rootOnString);
       const height = Math.max(Number.isFinite(clearance) ? clearance : 0, this.tipHeight(spec, f));
       if (blocked > bestBlocked || height > Math.max(bestHeight, IDLE_HEIGHT_LIMIT)) this.angles[o + 1] = bestKnuckle;
     }

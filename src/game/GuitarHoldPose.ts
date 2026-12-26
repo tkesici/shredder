@@ -142,6 +142,8 @@ const wristTarget = new THREE.Vector3();
 const shoulderPos = new THREE.Vector3();
 const elbowPos = new THREE.Vector3();
 const wristPos = new THREE.Vector3();
+const stoodAt = new THREE.Vector3();
+const stoodFacing = new THREE.Quaternion();
 const forearmDir = new THREE.Vector3();
 const bendFallback = new THREE.Vector3();
 const swivelPole = new THREE.Vector3();
@@ -816,8 +818,17 @@ export class StandingGuitarHold {
     let stance = worn.get(wear);
     if (stance) return stance;
 
+    // The search for a grip is sensitive to the last digits of what it starts from: a stance
+    // measured where the body happens to stand on the stage, or with the arm as the last frame
+    // left it, would give the same chord another grip from one session to the next. Everything is
+    // therefore measured with the body at the origin of its own space, in moments of its clips.
     const shoulders: THREE.Vector3[] = [];
     const poser = this.poser;
+    stoodAt.copy(characterRoot.position);
+    stoodFacing.copy(characterRoot.quaternion);
+    characterRoot.position.set(0, 0, 0);
+    characterRoot.quaternion.identity();
+    characterRoot.updateMatrixWorld(true);
     poser.hold();
     for (let clip = 0; clip < poser.clipCount; clip++) {
       for (let moment = 0; moment < STANCE_MOMENTS_PER_CLIP; moment++) {
@@ -826,24 +837,33 @@ export class StandingGuitarHold {
         shoulders.push(this.shoulderOverGuitar(characterRoot, arm, spec, wear, this.hips, this.spine2));
       }
     }
-    poser.release();
-    this.model.updateMatrixWorld(true);
+    if (poser.clipCount > 0) {
+      poser.pose(0, 0);
+      this.model.updateMatrixWorld(true);
+    }
     // A rig without clips stands as it is.
     if (shoulders.length === 0) shoulders.push(this.shoulderOverGuitar(characterRoot, arm, spec, wear, this.hips, this.spine2));
-
     // Bone lengths are the same in any pose; the guitar is as large as the character root makes it.
     const rootScale = worldScaleOf(characterRoot);
     arm.upper.getWorldPosition(shoulderPos);
     arm.fore.getWorldPosition(elbowPos);
     arm.hand.getWorldPosition(wristPos);
+    const upperArmLength = shoulderPos.distanceTo(elbowPos) / rootScale;
+    const forearmLength = elbowPos.distanceTo(wristPos) / rootScale;
+    const handUnit = worldScaleOf(arm.hand) / rootScale;
+    poser.release();
+    characterRoot.position.copy(stoodAt);
+    characterRoot.quaternion.copy(stoodFacing);
+    characterRoot.updateMatrixWorld(true);
+
     stance = {
       spec,
       shoulder: shoulders[0],
       sway: shoulders.slice(1),
       pole: wear.frettingElbow.clone().applyQuaternion(this.guitarRotation.copy(wear.attitude).invert()).normalize(),
-      upperArmLength: shoulderPos.distanceTo(elbowPos) / rootScale,
-      forearmLength: elbowPos.distanceTo(wristPos) / rootScale,
-      handUnit: worldScaleOf(arm.hand) / rootScale,
+      upperArmLength,
+      forearmLength,
+      handUnit,
       gripsFrom: wear.gripsFrom ? this.frettingStance(characterRoot, spec, wear.gripsFrom) : null,
     };
     worn.set(wear, stance);
