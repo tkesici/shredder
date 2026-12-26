@@ -5,6 +5,7 @@ import {
   createArmRig,
   curlDigit,
   orientBoneAxes,
+  SOFT_REACH_START,
   solveDigitChain,
   solveTwoBoneArmIK,
   type ArmRig,
@@ -112,10 +113,20 @@ const PICKING_ELBOW_POLE = new THREE.Vector3(-0.75, 0.2, -0.6);
 const ELBOW_SETTLED_AT_STRINGS_SHARE = 0.25;
 /** Radians the hand turns at the wrist, toward the side the pick is on, per metre the pick is from the middle of the strings. */
 const WRIST_TURN_PER_METRE = 5;
+/**
+ * Share of the stretched picking arm within which its wrist is kept: the arm follows a wrist
+ * exactly up to SOFT_REACH_START, and this is just short of it. Where the pick is further from
+ * the shoulder than that leaves room for, the hand falls into line with the arm (see posePickingArm).
+ */
+const PICKING_REACH_SHARE = SOFT_REACH_START - 0.005;
+/** Halvings in the search for how far the hand has to fall into line with a stretched arm. */
+const IN_LINE_HALVINGS = 7;
 
 const frame = new GuitarFrame();
 
 const handForward = new THREE.Vector3();
+const relaxedForward = new THREE.Vector3();
+const inLineForward = new THREE.Vector3();
 const handPalm = new THREE.Vector3();
 const handThumbSide = new THREE.Vector3();
 const handRotation = new THREE.Quaternion();
@@ -305,6 +316,27 @@ export function posePickingArm(
   handForward.lerp(forearmDir, WRIST_FOLLOW).normalize();
   handForward.applyAxisAngle(handPalm, -pickAcross * WRIST_TURN_PER_METRE);
   aimPickingHand(arm, scale);
+
+  // A hand held like that has its wrist well to the side of the line from the shoulder to the
+  // pick. Where the guitar is too far off for it (a stride pushes it forward, a stroke ends on the
+  // far string), the hand falls into line with the arm just far enough for the wrist to stay within
+  // the arm's reach: the pick stays on the strings and the wrist straightens, as a stretched arm's does.
+  const reach = (armLengths.upper + armLengths.fore) * PICKING_REACH_SHARE;
+  if (wristTarget.distanceToSquared(shoulderPos) > reach * reach) {
+    relaxedForward.copy(handForward);
+    inLineForward.copy(anchorPoint).sub(shoulderPos).normalize();
+    let low = 0;
+    let high = 1;
+    for (let i = 0; i < IN_LINE_HALVINGS; i++) {
+      const mid = (low + high) / 2;
+      handForward.copy(relaxedForward).lerp(inLineForward, mid).normalize();
+      aimPickingHand(arm, scale);
+      if (wristTarget.distanceToSquared(shoulderPos) > reach * reach) low = mid;
+      else high = mid;
+    }
+    handForward.copy(relaxedForward).lerp(inLineForward, high).normalize();
+    aimPickingHand(arm, scale);
+  }
   placeHand(arm, swivelPole);
 
   index.joints[0].getWorldPosition(knucklePos);
@@ -498,8 +530,6 @@ export interface GuitarWear {
   readonly attitude: THREE.Quaternion;
   /** Metres the guitar is held above where its strap leaves it hanging. */
   readonly lift: number;
-  /** Metres it is held out from the body, on top of the gap it always keeps. */
-  readonly away: number;
   /** Metres it is worn higher per metre its body is deeper than a thin one. */
   readonly raisePerBodyDepth: number;
   /** Direction the fretting arm's elbow bends toward, in the wearer's own space. */
@@ -515,7 +545,6 @@ export type GuitarPlace = Omit<GuitarWear, 'gripsFrom'>;
 interface WearBetween {
   attitude: THREE.Quaternion;
   lift: number;
-  away: number;
   raisePerBodyDepth: number;
   frettingElbow: THREE.Vector3;
 }
@@ -580,7 +609,7 @@ export class StandingGuitarHold {
   private readonly surface = new THREE.Vector3();
   private readonly anchorOffset = new THREE.Vector3();
   private readonly pole = new THREE.Vector3();
-  private readonly between: WearBetween = { attitude: new THREE.Quaternion(), lift: 0, away: 0, raisePerBodyDepth: 0, frettingElbow: new THREE.Vector3() };
+  private readonly between: WearBetween = { attitude: new THREE.Quaternion(), lift: 0, raisePerBodyDepth: 0, frettingElbow: new THREE.Vector3() };
   /** Direction the fretting elbow bends toward for the way the guitar was last hung, in the character root's space. */
   private readonly frettingElbow = new THREE.Vector3().copy(FRETTING_ELBOW_POLE);
 
@@ -642,7 +671,6 @@ export class StandingGuitarHold {
       const between = this.between;
       between.attitude.slerpQuaternions(wear.attitude, toward.attitude, share);
       between.lift = wear.lift + (toward.lift - wear.lift) * share;
-      between.away = wear.away + (toward.away - wear.away) * share;
       between.raisePerBodyDepth = wear.raisePerBodyDepth + (toward.raisePerBodyDepth - wear.raisePerBodyDepth) * share;
       between.frettingElbow.lerpVectors(wear.frettingElbow, toward.frettingElbow, share);
       worn = between;
@@ -689,7 +717,7 @@ export class StandingGuitarHold {
       this.hipsPos.y + this.hangHeight + deepBodyRaise + wear.lift - this.anchorOffset.y,
       this.hipsPos.z
     );
-    out.z += this.measureForwardShift(spec, out) + wear.away;
+    out.z += this.measureForwardShift(spec, out);
   }
 
   /**
@@ -720,6 +748,26 @@ export class StandingGuitarHold {
     toEye.subVectors(eye, toEye).normalize();
     const faces = this.surface.set(0, 0, 1).applyQuaternion(wear.attitude);
     return Math.asin(THREE.MathUtils.clamp(faces.dot(toEye), -1, 1));
+  }
+
+  /**
+   * Where the point (x, y, z) of guitar `spec` is, in the character root's space (into `out`), with
+   * the guitar worn as `wear` on the body as it stands.
+   */
+  public pointOnBody(
+    characterRoot: THREE.Object3D,
+    spec: GuitarGeometrySpec,
+    wear: GuitarPlace,
+    x: number,
+    y: number,
+    z: number,
+    out: THREE.Vector3
+  ): THREE.Vector3 {
+    out.set(x, y, z);
+    if (!this.hips || !this.spine2) return out;
+    this.readBody(characterRoot, this.hips, this.spine2);
+    this.solveHang(spec, NO_TURN, wear, this.hangPosition);
+    return out.applyQuaternion(wear.attitude).add(this.hangPosition);
   }
 
   /** Announces fingerings the player is likely to hold on the guitar in use (see FrettingHand.prepare). */

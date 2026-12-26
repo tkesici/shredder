@@ -21,35 +21,63 @@ const ROCK_POSE_TILT = 0.18;
 const STRAPPED: GuitarWear = {
   attitude: new THREE.Quaternion().setFromEuler(new THREE.Euler(MOUNT_FACE_UP, MOUNT_NECK_FORWARD, MOUNT_NECK_RISE, 'ZYX')),
   lift: 0,
-  away: 0,
   raisePerBodyDepth: STRAPPED_RAISE_PER_BODY_DEPTH,
   frettingElbow: FRETTING_ELBOW_POLE,
   gripsFrom: null,
 };
 
 /**
- * Where the player's eyes rest on the guitar in first person, relative to the way the body faces:
- * radians up (down is negative) and to the player's left, toward the fretting hand.
+ * A gaze relative to the way the body faces: radians up (down is negative) and to the player's
+ * left, toward the fretting hand.
  */
-export const WATCHING_GAZE = { pitch: THREE.MathUtils.degToRad(-46), turn: THREE.MathUtils.degToRad(25) } as const;
+export interface Gaze {
+  readonly pitch: number;
+  readonly turn: number;
+}
+
+/**
+ * Where a player's eyes usually rest on the guitar in first person: where the search for the
+ * resting gaze on one body and guitar starts from (see GuitaristCharacter.watched).
+ */
+const USUAL_WATCHING_GAZE: Gaze = { pitch: THREE.MathUtils.degToRad(-46), turn: THREE.MathUtils.degToRad(25) };
+/**
+ * Limits of where the eyes rest on a guitar. Lower than the first pitch the crowd in front of the
+ * stage leaves the top of the first-person picture; the others keep the view from opening on the
+ * floor ahead, on the headstock alone or on the body alone.
+ */
+const WATCHING_PITCH_LOWEST = THREE.MathUtils.degToRad(-54);
+const WATCHING_PITCH_HIGHEST = THREE.MathUtils.degToRad(-40);
+const WATCHING_TURN_LEAST = THREE.MathUtils.degToRad(10);
+const WATCHING_TURN_MOST = THREE.MathUtils.degToRad(30);
+/**
+ * Angle below the line of sight at which the resting eyes have the pick: through the first-person
+ * lens of the stage that is a tenth of the picture's height above its lower edge, so the picking
+ * hand is in it whole.
+ */
+const PICK_BELOW_SIGHT = THREE.MathUtils.degToRad(32);
+/** Metres behind the pick, toward the bridge, that the picking hand takes up: the nut is as far left of the line of sight as this is right of it. */
+const PICKING_HAND_BEHIND_PICK = 0.08;
+/** Halvings in the search for the pitch and for the turn of the resting gaze, and times the two are worked out in turn: each moves the eyes the other was found for. */
+const WATCHING_GAZE_HALVINGS = 10;
+const WATCHING_GAZE_ROUNDS = 3;
 
 /**
  * How the lead holds the guitar while the player looks down at it through the lead's own eyes: as a
  * guitarist does to watch the hands, the top is tipped back toward the face, the neck is raised and
- * swung in toward the fretting shoulder, and the whole instrument comes up and a little out from
- * the body. A strapped guitar's fretboard faces the audience; seen from above it is no more than
- * its edge.
+ * swung in toward the fretting shoulder, and the whole instrument comes up. A strapped guitar's
+ * fretboard faces the audience; seen from above it is no more than its edge.
  *
  * The top is tipped back as far as it takes for the eyes to see the fretboard at WATCHED_SIGHT,
  * between two limits: heads are not all as far forward of their bodies and guitars not all as
  * deep, and what is seen should not depend on either. The further it is tipped, the harder the
- * fretting wrist has to bend to come round the neck, which is what the upper limit is for.
+ * fretting wrist has to bend to come round the neck, which is what the upper limit is for. The
+ * guitar is not held out from the body at all: every centimetre out takes more than a degree off
+ * the sight of the fretboard and stretches the picking arm.
  */
 const WATCHED_NECK_FORWARD = 0.2;
 const WATCHED_NECK_RISE = 0.45;
 const WATCHED_LIFT = 0.09;
-const WATCHED_AWAY = 0.04;
-const WATCHED_SIGHT = THREE.MathUtils.degToRad(25);
+const WATCHED_SIGHT = THREE.MathUtils.degToRad(30);
 const WATCHED_FACE_UP_LEAST = -0.75;
 const WATCHED_FACE_UP_MOST = -0.95;
 /** Fret at which the sight of the fretboard is judged: where the hand is for most chords. */
@@ -58,6 +86,12 @@ const WATCHED_FRET = 2.5;
 const WATCHED_FACE_UP_HALVINGS = 7;
 /** Seconds the guitar takes from one way of being worn to the other. */
 const WEAR_CHANGE_S = 0.3;
+
+/** How one body holds one guitar up to be watched, and where its eyes then rest on it. */
+interface WatchedHold {
+  readonly wear: GuitarWear;
+  readonly gaze: Gaze;
+}
 
 /** Share of a look down or aside that the neck takes; the head takes all of it. */
 const NECK_SHARE_OF_GAZE = 0.4;
@@ -85,8 +119,9 @@ const NOT_FACE_PATTERN = /hair|ponytail|brow|lash|beard/i;
  */
 const BEFORE_EYES_HALF_WIDTH = 0.06;
 const BEFORE_EYES_ABOVE = 0.035;
-/** Eyes above and ahead of the head's joint for a rig whose face cannot be measured. */
+/** Eyes above and ahead of the head's joint for a rig whose face cannot be measured, and the height of that joint above the feet for one without it. */
 const DEFAULT_EYE_OFFSET = new THREE.Vector3(0, 0.08, 0.17);
+const DEFAULT_HEAD_HEIGHT = 1.5;
 /** Skin weight on the head from which a vertex counts as part of it. */
 const HEAD_WEIGHT_THRESHOLD = 0.5;
 
@@ -99,6 +134,37 @@ const rootRotation = new THREE.Quaternion();
 const parentRotation = new THREE.Quaternion();
 const headPosition = new THREE.Vector3();
 const eyeAhead = new THREE.Vector3();
+const restingEyes = new THREE.Vector3();
+const sightForward = new THREE.Vector3();
+const sightRight = new THREE.Vector3();
+const sightUp = new THREE.Vector3();
+const fromEyes = new THREE.Vector3();
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Sets the frame of eyes that look along `pitch` and `turn` (see Gaze) in the space of a body that
+ * faces +Z with its left toward +X: the line of sight, and the picture's right and up.
+ */
+function setSightFrame(pitch: number, turn: number): void {
+  const level = Math.cos(pitch);
+  sightForward.set(Math.sin(turn) * level, Math.sin(pitch), Math.cos(turn) * level);
+  sightRight.crossVectors(sightForward, WORLD_UP).normalize();
+  sightUp.crossVectors(sightRight, sightForward);
+}
+
+/**
+ * Tangents of the angles at which eyes at `eyes`, looking along the frame setSightFrame last set,
+ * have `point` above and to the right of their line of sight. A point behind them counts as far
+ * below and far to the left.
+ */
+function aboveSight(eyes: THREE.Vector3, point: THREE.Vector3): number {
+  const ahead = fromEyes.subVectors(point, eyes).dot(sightForward);
+  return ahead > 1e-4 ? fromEyes.dot(sightUp) / ahead : -Infinity;
+}
+function rightOfSight(eyes: THREE.Vector3, point: THREE.Vector3): number {
+  const ahead = fromEyes.subVectors(point, eyes).dot(sightForward);
+  return ahead > 1e-4 ? fromEyes.dot(sightRight) / ahead : -Infinity;
+}
 
 /** Turns `bone` so that its world rotation is `rotation`; its parent's world matrix must be current. */
 function setWorldRotation(bone: THREE.Object3D, rotation: THREE.Quaternion): void {
@@ -191,8 +257,8 @@ export class GuitaristCharacter {
   private readonly eyeOffset = new THREE.Vector3();
   /** The head's joint from the neck's with both upright, in the root's space. */
   private readonly headFromNeck = new THREE.Vector3();
-  /** How this body holds each guitar up to be watched (see watchedWear). */
-  private readonly watchedWears = new Map<GuitarGeometrySpec, GuitarWear>();
+  /** How this body holds each guitar up to be watched (see watched). */
+  private readonly watchedHolds = new Map<GuitarGeometrySpec, WatchedHold>();
 
   /**
    * Where the player's eyes are while the stage is seen through them (world space; see setFirstPerson).
@@ -286,7 +352,7 @@ export class GuitaristCharacter {
   /** Reads, from the rig in its bind pose, how its head and neck sit when upright and where its eyes are. */
   private measureHead(): void {
     this.headIsSteady = false;
-    this.watchedWears.clear();
+    this.watchedHolds.clear();
     this.headFromNeck.set(0, 0, 0);
     const head = this.headBone;
     if (!head) {
@@ -304,29 +370,76 @@ export class GuitaristCharacter {
   }
 
   /**
-   * How this body holds guitar `spec` up to be watched: tipped back as far as its eyes, resting on
-   * the guitar as WATCHING_GAZE has them, need to see the fretboard at WATCHED_SIGHT. Worked out
-   * once per guitar, on the body at rest. The root's world matrix must be current.
+   * Where the eyes of the body as it stands are, in the root's space, when they look along `pitch`
+   * and `turn`: as poseGaze puts them, without the head being turned for it.
    */
-  private watchedWear(spec: GuitarGeometrySpec): GuitarWear {
-    let wear = this.watchedWears.get(spec);
-    if (wear) return wear;
+  private eyesFor(joint: THREE.Object3D, pitch: number, turn: number, out: THREE.Vector3): THREE.Vector3 {
+    gazeRotation.setFromEuler(gazeEuler.set(-pitch, turn, 0));
+    neckGaze.slerpQuaternions(IDENTITY_ROTATION, gazeRotation, NECK_SHARE_OF_GAZE);
+    this.root.worldToLocal(joint.getWorldPosition(out));
+    return out.add(eyeAhead.copy(this.headFromNeck).applyQuaternion(neckGaze)).add(eyeAhead.copy(this.eyeOffset).applyQuaternion(gazeRotation));
+  }
+
+  /**
+   * How this body holds guitar `spec` up to be watched, and where its eyes rest on it then. The
+   * eyes rest so that the pick is PICK_BELOW_SIGHT under the line of sight and the nut as far to
+   * its left as the picking hand reaches to its right: both hands and the neck between them are in
+   * the picture, on whatever body and guitar. The guitar is tipped back as far as eyes that rest
+   * on it so need to see the fretboard at WATCHED_SIGHT. Worked out once per guitar, on the body
+   * at rest, when it is first watched. The root's world matrix must be current.
+   */
+  private watched(spec: GuitarGeometrySpec): WatchedHold {
+    let held = this.watchedHolds.get(spec);
+    if (held) return held;
     const attitude = new THREE.Quaternion();
-    const place = { attitude, lift: WATCHED_LIFT, away: WATCHED_AWAY, raisePerBodyDepth: 0, frettingElbow: FRETTING_ELBOW_POLE };
+    const place = { attitude, lift: WATCHED_LIFT, raisePerBodyDepth: 0, frettingElbow: FRETTING_ELBOW_POLE };
     const tip = (faceUp: number): void => {
       attitude.setFromEuler(wearEuler.set(faceUp, WATCHED_NECK_FORWARD, WATCHED_NECK_RISE));
     };
+    let pitch = USUAL_WATCHING_GAZE.pitch;
+    let turn = USUAL_WATCHING_GAZE.turn;
     const joint = this.neckBone ?? this.headBone;
     tip((WATCHED_FACE_UP_LEAST + WATCHED_FACE_UP_MOST) / 2);
     if (joint) {
       this.hold.atRest(() => {
-        // The eyes as poseGaze would put them, in the root's space.
-        gazeRotation.setFromEuler(gazeEuler.set(-WATCHING_GAZE.pitch, WATCHING_GAZE.turn, 0));
-        neckGaze.slerpQuaternions(IDENTITY_ROTATION, gazeRotation, NECK_SHARE_OF_GAZE);
-        const eyes = this.root.worldToLocal(joint.getWorldPosition(new THREE.Vector3()));
-        eyes.add(eyeAhead.copy(this.headFromNeck).applyQuaternion(neckGaze)).add(eyeAhead.copy(this.eyeOffset).applyQuaternion(gazeRotation));
+        const eyes = restingEyes;
+        const pickBelow = Math.tan(PICK_BELOW_SIGHT);
+        const nut = new THREE.Vector3();
+        const pick = new THREE.Vector3();
+        const pickingHand = new THREE.Vector3();
+        // Where the eyes rest on the guitar tipped as it is, and where they are then. Looking
+        // further down or aside moves the eyes, hence the rounds.
+        const rest = (): void => {
+          this.hold.pointOnBody(this.root, spec, place, spec.nutX, spec.neckCenterY, spec.stringZNut, nut);
+          this.hold.pointOnBody(this.root, spec, place, spec.pickupX, spec.neckCenterY, spec.stringZ, pick);
+          this.hold.pointOnBody(this.root, spec, place, spec.pickupX - PICKING_HAND_BEHIND_PICK, spec.neckCenterY, spec.stringZ, pickingHand);
+          for (let round = 0; round < WATCHING_GAZE_ROUNDS; round++) {
+            this.eyesFor(joint, pitch, turn, eyes);
+            // The further down the eyes look, the higher the pick is in what they see.
+            let low = WATCHING_PITCH_LOWEST;
+            let high = WATCHING_PITCH_HIGHEST;
+            for (let halving = 0; halving < WATCHING_GAZE_HALVINGS; halving++) {
+              pitch = (low + high) / 2;
+              setSightFrame(pitch, turn);
+              if (aboveSight(eyes, pick) < -pickBelow) high = pitch;
+              else low = pitch;
+            }
+            // The further left they look, the further right both hands are.
+            low = WATCHING_TURN_LEAST;
+            high = WATCHING_TURN_MOST;
+            for (let halving = 0; halving < WATCHING_GAZE_HALVINGS; halving++) {
+              turn = (low + high) / 2;
+              setSightFrame(pitch, turn);
+              if (rightOfSight(eyes, nut) + rightOfSight(eyes, pickingHand) > 0) high = turn;
+              else low = turn;
+            }
+          }
+          this.eyesFor(joint, pitch, turn, eyes);
+        };
+        // The sight of the fretboard is judged from where the eyes rest on the guitar tipped that far.
         const sight = (faceUp: number): number => {
           tip(faceUp);
+          rest();
           return this.hold.fretboardSight(this.root, spec, place, eyes, WATCHED_FRET);
         };
         let least = WATCHED_FACE_UP_LEAST;
@@ -339,11 +452,20 @@ export class GuitaristCharacter {
           else most = middle;
         }
         tip(most);
+        rest();
       });
     }
-    wear = { ...place, gripsFrom: STRAPPED };
-    this.watchedWears.set(spec, wear);
-    return wear;
+    held = { wear: { ...place, gripsFrom: STRAPPED }, gaze: { pitch, turn } };
+    this.watchedHolds.set(spec, held);
+    return held;
+  }
+
+  /**
+   * Where the player's eyes rest on the guitar in hand in first person: the gaze that view opens
+   * with, and the turn of the head toward the fretting hand that goes with looking down at it.
+   */
+  public get watchingGaze(): Gaze {
+    return this.watched(this.guitarSpec).gaze;
   }
 
   /**
@@ -370,7 +492,7 @@ export class GuitaristCharacter {
   private poseGaze(dt: number): void {
     const head = this.headBone;
     if (!head) {
-      this.eye.copy(DEFAULT_EYE_OFFSET).setY(DEFAULT_EYE_OFFSET.y + 1.5 + this.jumpHeight);
+      this.eye.copy(DEFAULT_EYE_OFFSET).setY(DEFAULT_EYE_OFFSET.y + DEFAULT_HEAD_HEIGHT + this.jumpHeight);
       this.root.localToWorld(this.eye);
       return;
     }
@@ -496,18 +618,20 @@ export class GuitaristCharacter {
     this.root.updateMatrixWorld(true);
     if (this.firstPerson) this.poseGaze(dt);
 
-    // The fretting hand holds what it has worked out for the nearer of the two ways of wearing the
-    // guitar, and uses its spare moments on the other, so that changing the view finds it ready.
+    // Only a guitar that is or was just being watched is held any other way than strapped; how
+    // this body holds it up is not worked out before the player first looks through its eyes.
     const share = THREE.MathUtils.smoothstep(this.wearShare, 0, 1);
-    const watched = this.watchedWear(spec);
-    const worn = share < 0.5 ? STRAPPED : watched;
+    const watched = share > 0 ? this.watched(spec).wear : null;
+    // The fretting hand holds what it has worked out for the nearer of the two ways of wearing the
+    // guitar. Watched, it uses its spare moments on the strapped one, which it takes its grips from.
+    const worn = watched && share >= 0.5 ? watched : STRAPPED;
     const stance = this.hold.frettingStance(this.root, spec, worn);
-    this.hold.hangGuitar(this.root, this.guitarPivot, this.guitarMount, spec, STRAPPED, watched, share);
+    this.hold.hangGuitar(this.root, this.guitarPivot, this.guitarMount, spec, STRAPPED, watched ?? STRAPPED, share);
 
     this.holdState.pickAcross = this.pickStroke.across;
     this.holdState.pickLift = this.pickStroke.lift;
     this.hold.poseArms(this.root, this.guitarMount, spec, stance, this.holdState, dt, this.pickMesh);
-    this.hold.prepareFrettingStance(this.root, spec, worn === STRAPPED ? watched : STRAPPED, this.holdState.restFret);
+    if (worn !== STRAPPED) this.hold.prepareFrettingStance(this.root, spec, STRAPPED, this.holdState.restFret);
 
     this.strapRig.update(this.root, this.model, this.guitarMount, spec);
   }
