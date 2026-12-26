@@ -904,6 +904,26 @@ export interface GuitarDetailMaps {
 
 let detailMaterial: THREE.MeshStandardMaterial | null = null;
 
+/** Anisotropic taps of the detail atlas: a fretboard is looked along from the player's own eyes. */
+const DETAIL_ANISOTROPY = 8;
+/** In the lowest quality tier a weak GPU keeps the taps; the board turns a little softer toward the headstock. */
+const DETAIL_ANISOTROPY_MINIMAL = 2;
+let detailAnisotropy = DETAIL_ANISOTROPY;
+
+/**
+ * Filters the detail atlas for a quality tier. A texture takes a new anisotropy only with its next
+ * upload, so a change uploads the three maps again (no shader is compiled); called when the tier changes.
+ */
+export function setGuitarDetailMinimalTier(minimal: boolean): void {
+  detailAnisotropy = minimal ? DETAIL_ANISOTROPY_MINIMAL : DETAIL_ANISOTROPY;
+  if (!detailMaterial) return;
+  for (const texture of [detailMaterial.map, detailMaterial.normalMap, detailMaterial.roughnessMap]) {
+    if (!texture || texture.anisotropy === detailAnisotropy) continue;
+    texture.anisotropy = detailAnisotropy;
+    texture.needsUpdate = true;
+  }
+}
+
 /**
  * Hands over the atlas the procedural boards, frets, nuts and strings are drawn with. Must be
  * called before the first guitar is analysed.
@@ -917,8 +937,7 @@ export function provideGuitarDetailMaps(maps: GuitarDetailMaps): void {
   for (const texture of [maps.map, maps.normalMap, maps.roughnessMetalnessMap]) {
     texture.wrapS = THREE.RepeatWrapping;
     texture.wrapT = THREE.ClampToEdgeWrapping;
-    // A fretboard is looked along from the player's own eyes
-    texture.anisotropy = 8;
+    texture.anisotropy = detailAnisotropy;
   }
   detailMaterial = new THREE.MeshStandardMaterial({
     map: maps.map,
