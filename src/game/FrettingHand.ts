@@ -396,6 +396,8 @@ const CHANGE_CHECKPOINTS: readonly number[] = [0.15, 0.3, 0.5, 0.7, 0.85];
  * below their tops (see detourFor).
  */
 const CHANGE_CLEARANCE = 0.002;
+/** The same for a finger that swings out round the edge of the neck (see GENTLE_FINGER_DETOURS): it comes up close past the outermost string. */
+const CHANGE_CLEARANCE_ROUND_EDGE = 0.001;
 /** How many of FINGER_DETOURS, from the first, only lift the fingertip: the ones a finger takes over the fretboard. */
 const GENTLE_FINGER_DETOURS = 5;
 /** Depth by which a finger may miss its room on the way, strings or neck, before a detour counts as failing it. */
@@ -1079,8 +1081,8 @@ export class FrettingHand {
     const count = isFinger ? FINGER_DETOURS.length : THUMB_DETOURS.length;
     // What the finger clears the strings by where it starts and where it ends: no more can be
     // asked of it on the way there than a lift from the one to the other.
-    const startClearance = isFinger ? Math.min(this.changeClearance(spec, d, to, -1, 0), CHANGE_CLEARANCE) : 0;
-    const endClearance = isFinger ? Math.min(this.changeClearance(spec, d, to, -1, 1), CHANGE_CLEARANCE) : 0;
+    const startClearance = isFinger ? this.changeClearance(spec, d, to, -1, 0) : 0;
+    const endClearance = isFinger ? this.changeClearance(spec, d, to, -1, 1) : 0;
     let best = 0;
     let bestRoom = -Infinity;
     let bestDepth = 0;
@@ -1091,12 +1093,15 @@ export class FrettingHand {
       let room = Infinity;
       let depth = 0;
       let rise = -Infinity;
+      const clearance = detour < GENTLE_FINGER_DETOURS ? CHANGE_CLEARANCE : CHANGE_CLEARANCE_ROUND_EDGE;
+      const startAsked = Math.min(startClearance, clearance);
+      const endAsked = Math.min(endClearance, clearance);
       for (const progress of CHANGE_CHECKPOINTS) {
         const swell = Math.sin(Math.PI * progress);
         // A finger also has to pass over the strings; the thumb is behind the neck.
         if (isFinger) {
-          const ends = startClearance + (endClearance - startClearance) * smoothstep(progress);
-          const asked = ends + (CHANGE_CLEARANCE - ends) * swell;
+          const ends = startAsked + (endAsked - startAsked) * smoothstep(progress);
+          const asked = ends + (clearance - ends) * swell;
           room = Math.min(room, this.changeClearance(spec, d, to, detour, progress) - asked);
           rise = Math.max(rise, this.tipHeight(spec, d));
         } else {
