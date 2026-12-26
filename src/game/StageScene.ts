@@ -19,7 +19,7 @@ import {
 import type { CharacterAppearance } from './CharacterCustomizer';
 import { buildDetailedDrumKit, type DrumKitTargets } from './DrumKitBuilder';
 import { notePlayerHit, REST_FRET } from './FrettingHand';
-import { createGuitarPickMesh, FRETTING_ELBOW_POLE, STRAPPED_RAISE_PER_BODY_DEPTH, StandingGuitarHold, type GuitarHoldState, type GuitarWear } from './GuitarHoldPose';
+import { createGuitarPickMesh, STRAPPED_RAISE_PER_BODY_DEPTH, StandingGuitarHold, type GuitarHoldState, type GuitarWear } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter, type WatchingLens } from './GuitaristCharacter';
 import { RealisticCrowd } from './RealisticCrowd';
@@ -131,7 +131,7 @@ const POV_LENS: WatchingLens = { fov: POV_FOV, lowestEdge: POV_LOWEST_EDGE };
 const POV_HEAD_TURN_FROM_PITCH = THREE.MathUtils.degToRad(-10);
 /** Rate (1/s) at which that turn takes up another guitar's, which sits differently before the eyes. */
 const POV_HEAD_TURN_EASE = 6;
-/** Look pitch range of the other views (radians), and where the third-person view looks on coming back from first person. */
+/** Look pitch range of the other views (radians), and where they look when the stage is entered. */
 const STAGE_PITCH_LIMIT = 0.55;
 const STAGE_PITCH_AT_ENTRY = -0.05;
 
@@ -152,7 +152,6 @@ const BASSIST_WEAR: GuitarWear = {
   attitude: new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.1, -0.2, 0.42, 'ZYX')),
   lift: 0,
   raisePerBodyDepth: STRAPPED_RAISE_PER_BODY_DEPTH,
-  frettingElbow: FRETTING_ELBOW_POLE,
   gripsFrom: null,
 };
 
@@ -219,6 +218,8 @@ export class StageScene {
   /** The pitch at which the eyes rest on the guitar in hand, and how far the head is turned toward the fretting hand there (radians). */
   private povRestPitch = 0;
   private povHeadTurn = 0;
+  /** Where the player was looking before the view went into first person: the view comes back there. */
+  private pitchBeforeFirstPerson = STAGE_PITCH_AT_ENTRY;
   /** Field of view of the first-person lens in force, in degrees from top to bottom. */
   private povFov = POV_FOV;
   private zoomOffset = 0;
@@ -791,14 +792,15 @@ export class StageScene {
     this.guitarist.setVisible(!closeUp);
     this.previewCloseUpSlot.visible = closeUp;
 
-    // Going into first person the eyes drop to the guitar; coming out of it the view levels again.
+    // Going into first person the eyes drop to the guitar; coming out of it the view looks where it did before.
     if (firstPerson && !this.inFirstPerson) {
       const view = this.guitarist.watchingView(this.camera.aspect, POV_LENS);
+      this.pitchBeforeFirstPerson = this.lookPitch;
       this.lookPitch = view.pitch;
       this.povRestPitch = view.pitch;
       this.povHeadTurn = view.turn;
       this.povFov = view.fov;
-    } else if (!firstPerson && this.inFirstPerson) this.lookPitch = STAGE_PITCH_AT_ENTRY;
+    } else if (!firstPerson && this.inFirstPerson) this.lookPitch = this.pitchBeforeFirstPerson;
     this.inFirstPerson = firstPerson;
     this.guitarist.setFirstPerson(firstPerson);
   }

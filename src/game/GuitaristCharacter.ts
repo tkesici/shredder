@@ -5,7 +5,7 @@ import { applyCharacterAppearance, DEFAULT_APPEARANCE, removeHeadAccessories, ty
 import { disposeSkeletons } from '../engine/HumanIK';
 import type { FretShape } from '../theory/tunings';
 import { chordBankFingerings, fingeringOn, REST_FRET } from './FrettingHand';
-import { createGuitarPickMesh, FRETTING_ELBOW_POLE, STRAPPED_RAISE_PER_BODY_DEPTH, StandingGuitarHold, type GuitarHoldState, type GuitarWear } from './GuitarHoldPose';
+import { createGuitarPickMesh, STRAPPED_RAISE_PER_BODY_DEPTH, StandingGuitarHold, type GuitarHoldState, type GuitarWear } from './GuitarHoldPose';
 import { DynamicGuitarStrap } from './GuitarStrap';
 import { PickStroke } from './PickStroke';
 
@@ -22,7 +22,6 @@ const STRAPPED: GuitarWear = {
   attitude: new THREE.Quaternion().setFromEuler(new THREE.Euler(MOUNT_FACE_UP, MOUNT_NECK_FORWARD, MOUNT_NECK_RISE, 'ZYX')),
   lift: 0,
   raisePerBodyDepth: STRAPPED_RAISE_PER_BODY_DEPTH,
-  frettingElbow: FRETTING_ELBOW_POLE,
   gripsFrom: null,
 };
 
@@ -522,7 +521,7 @@ export class GuitaristCharacter {
     let held = this.watchedHolds.get(spec);
     if (held) return held;
     const attitude = new THREE.Quaternion();
-    const place = { attitude, lift: WATCHED_LIFT, raisePerBodyDepth: 0, frettingElbow: FRETTING_ELBOW_POLE };
+    const place = { attitude, lift: WATCHED_LIFT, raisePerBodyDepth: 0 };
     const tip = (faceUp: number): void => {
       attitude.setFromEuler(wearEuler.set(faceUp, WATCHED_NECK_FORWARD, WATCHED_NECK_RISE));
     };
