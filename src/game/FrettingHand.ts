@@ -309,6 +309,13 @@ const SEED_KNUCKLE_DROPS: readonly number[] = [0.1, 0.28, 0.5];
 const SEED_KNUCKLE_DEPTHS: readonly number[] = [-0.3, -0.1, 0.1];
 /** Number of the best starting grips that are each searched to the end. */
 const SEED_FINALISTS = 3;
+/**
+ * Starts refined in a quick search, for a grip the player is waiting on, and its iterations of
+ * each refinement; it is not finished on the whole skin. The hand sets off toward that grip while
+ * the full search goes on, and takes the better grip that search finds on the way.
+ */
+const QUICK_SEED_FINALISTS = 1;
+const QUICK_SEARCH_ITERATIONS = 14;
 /** Weight of unmet requirements when the refined grips are compared. */
 const UNMET_PENALTY = 20;
 /**
@@ -421,6 +428,12 @@ const CHANGE_CLEARANCE_ROUND_EDGE = 0.001;
 const GENTLE_FINGER_DETOURS = 5;
 /** Depth by which a finger may miss its room on the way, strings or neck, before a detour counts as failing it. */
 const DETOUR_TOLERANCE = 0.001;
+/**
+ * Most a finger that keeps to the detours that only lift its tip may miss its room over the
+ * strings by, clear of the neck: in the middle of the change that leaves it brushing the top of a
+ * string. One that would pass further down cuts through the string and swings out instead.
+ */
+const DETOUR_STRING_BRUSH = CHANGE_CLEARANCE + 0.001;
 /** Change of a digit's joint angles, or distance the hand travels, from which the digit counts as moving to another place. */
 const MOVING_DIGIT_ANGLE = 6 * DEG;
 const MOVING_HAND_DISTANCE = 0.004;
@@ -878,7 +891,7 @@ export class FrettingHand {
     let searches = this.target === null ? Infinity : 1;
     if (this.yieldsToPlayer && this.target !== null && now - lastHitAt < PREPARE_QUIET_AFTER_HIT_MS && now - this.askedAt < YIELD_TO_PLAYER_MS) searches = 0;
     this.searched = false;
-    const placement = this.placementFor(stance, memory, fingering, restKey, searches) ?? this.target;
+    const placement = this.placementFor(stance, memory, fingering, restKey, searches, this.target !== null) ?? this.target;
     if (!placement) return;
     // A hand that is neither asked for another fingering nor on its way to one has the frame to
     // spare for what prepare announced.
@@ -1096,7 +1109,8 @@ export class FrettingHand {
    * A finger keeps to the detours that only lift its tip for as long as one of them nearly does,
    * or misses only by brushing a string: the others swing the whole finger out, which shows far
    * more than a fingertip a hair too low does, and are for a finger that would otherwise pass
-   * through the neck itself. Of those, it takes the one that passes with its tip rising least.
+   * through the neck itself or through a string. Of those, it takes the one that passes with its
+   * tip rising least.
    */
   private detourFor(spec: GuitarGeometrySpec, d: number, to: HandPlacement): number {
     const from = this.from;
@@ -1118,7 +1132,7 @@ export class FrettingHand {
     let lowest = -1;
     let lowestRise = Infinity;
     for (let detour = 0; detour < count; detour++) {
-      if (isFinger && detour === GENTLE_FINGER_DETOURS && (bestRoom >= -DETOUR_TOLERANCE || bestDepth <= DETOUR_TOLERANCE)) break;
+      if (isFinger && detour === GENTLE_FINGER_DETOURS && (bestRoom >= -DETOUR_TOLERANCE || (bestDepth <= DETOUR_TOLERANCE && bestRoom >= -DETOUR_STRING_BRUSH))) break;
       let room = Infinity;
       let depth = 0;
       let rise = -Infinity;
@@ -1194,7 +1208,8 @@ export class FrettingHand {
     memory: StanceMemory,
     fingering: Fingering | null,
     restFret: number,
-    searches: number
+    searches: number,
+    quickly = false
   ): HandPlacement | null {
     let wanted = fingering !== null && fingering.placements.length > 0 ? fingering : null;
     for (;;) {
@@ -1248,6 +1263,16 @@ export class FrettingHand {
       if (wrist.distanceTo(shoulder) > arm * ARM_FOLLOW_SHARE) return false;
     }
     return true;
+  }
+
+  /**
+   * Whether the grip just searched for holds `wanted` well enough to be shown, rather than the
+   * simpler fingering it names. Something simpler that leaves the hand idle is nothing to fall
+   * back on.
+   */
+  private manages(spec: GuitarGeometrySpec, wanted: Fingering): boolean {
+    const hasSimpler = wanted.simpler !== null && wanted.simpler.placements.length > 0;
+    return this.unmet <= (hasSimpler ? UNMET_LIMIT : UNMET_GIVE_UP) && this.pressGap(spec) <= PRESS_GAP_GIVE_UP;
   }
 
   // --- Solving a fingering ----------------------------------------------------------------------
@@ -1503,7 +1528,9 @@ export class FrettingHand {
     let best = Infinity;
     const bestWrist = this.finalistWrists[SEED_FINALISTS];
     const bestRotation = this.finalistRotations[SEED_FINALISTS];
-    for (let k = 0; k < SEED_FINALISTS; k++) {
+    const finalists = quick ? QUICK_SEED_FINALISTS : SEED_FINALISTS;
+    const iterations = quick ? QUICK_SEARCH_ITERATIONS : SEARCH_ITERATIONS;
+    for (let k = 0; k < finalists; k++) {
       this.wrist.copy(this.finalistWrists[k]);
       this.rotation.copy(this.finalistRotations[k]);
       this.elbowSwing = this.finalistSwings[k];
@@ -1530,6 +1557,10 @@ export class FrettingHand {
     this.rotation.copy(bestRotation);
     this.elbowSwing = this.finalistSwings[SEED_FINALISTS];
     for (let f = 0; f < FINGER_COUNT; f++) this.tasks[f].goal.copy(this.bestGoals[f]);
+    if (quick) {
+      this.evaluate(spec);
+      return;
+    }
     // The winner is finished with its whole skin kept out of the neck, unless that only makes it worse.
     this.wholeSkin = true;
     const before = this.evaluate(spec) + this.unmet * UNMET_PENALTY;
@@ -2770,6 +2801,29 @@ export class FrettingHand {
           if (f + 1 < FINGER_COUNT && this.tasks[f + 1].kind !== 0) overlap = Math.max(overlap, this.fingerOverlap(f, f + 1));
           cost += (blocked / MILLIMETRE) * IDLE_BLOCKED_WEIGHT + (overlap / MILLIMETRE) * IDLE_OVERLAP_WEIGHT;
           cost += raisedFingerCost(Math.max(Number.isFinite(clearance) ? clearance : 0, this.tipHeight(spec, f)));
+          if (cost >= best) continue;
+
+          if (!hovering || beyondEdge > 0) {
+            // A finger beside the neck, or curled in under it, has to come out again for the next
+            // chord: the way from there to open and bent back, where it is clear of everything,
+            // must not lead its skin through the neck. Every chord change it takes part in starts
+            // or ends along that way, and no detour gets round the edge from a place that blocks it.
+            let through = 0;
+            for (const share of IDLE_WAY_OUT_SHARES) {
+              this.angles[o + 1] = knuckle + (KNUCKLE_MIN - knuckle) * share;
+              this.angles[o + 2] = middle + (waitingMiddle - middle) * share;
+              this.angles[o + 3] = Math.min(this.angles[o + 2] * END_JOINT_COUPLING, END_JOINT_MAX);
+              this.computeDigit(finger, o);
+              this.poseSkin(finger.skinVertices);
+              through = Math.max(through, this.skinDepthInNeck(spec, finger));
+            }
+            cost += (through / MILLIMETRE) * IDLE_BLOCKED_WEIGHT;
+            this.angles[o + 1] = knuckle;
+            this.angles[o + 2] = middle;
+            this.angles[o + 3] = Math.min(middle * END_JOINT_COUPLING, END_JOINT_MAX);
+            this.computeDigit(finger, o);
+          }
+
           if (cost < best) {
             best = cost;
             bestSpread = spread;

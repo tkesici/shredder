@@ -753,6 +753,7 @@ export class StageScene {
         this.camera.aspect = w / h;
         this.camera.updateProjectionMatrix();
         this.engine.resize(w, h);
+        this.followWatchedGuitar();
       },
       listenerOptions
     );
