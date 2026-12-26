@@ -122,17 +122,18 @@ window.RV = (() => {
 
   // --- near plane: triangles of the lead (body, hair, headwear, strap, guitar, pick) that cross the near plane inside the view rectangle ---
   const meshList = () => { const g = H().stageScene.guitarist; const out = []; g.root.traverse((m) => { if ((m.isMesh || m.isSkinnedMesh) && m.geometry && m.geometry.attributes.position) { let vis = true; for (let o = m; o; o = o.parent) if (!o.visible) vis = false; if (vis) out.push(m); } }); return out; };
-  const label = (m) => { const g = H().stageScene.guitarist; for (let o = m; o; o = o.parent) { if (o === g.strapRig.group || o === g.strapRig.root) return 'STRAP'; if (o === g.guitarModelSlot) return 'GUITAR'; if (o === g.pickMesh) return 'PICK'; } return m.name || 'mesh'; };
+  const label = (m) => { const g = H().stageScene.guitarist; for (let o = m; o; o = o.parent) { if (o === g.strapRig.group || o === g.strapRig.root) return 'STRAP'; if (o === g.guitarModelSlot) return 'GUITAR'; if (o === g.pickMesh) return 'PICK'; } for (let o = m; o; o = o.parent) if (/^Custom/.test(o.name)) return o.name.replace('Custom','').replace('Attachment',''); return m.name || 'mesh'; };
   api.nearScan = () => {
     const s = H().stageScene, g = s.guitarist, THREE = T(); const cam = s.camera;
     g.root.updateMatrixWorld(true); cam.updateMatrixWorld(true); const view = cam.matrixWorldInverse.clone();
     const near = cam.near, ty = Math.tan(cam.fov * Math.PI / 360) * near, tx = ty * cam.aspect;
-    const v = new THREE.Vector3(); const res = { cut: 0, who: {}, minDepthInView: 9, minWho: '' };
+    const v = new THREE.Vector3(); const res = { cut: 0, who: {}, minDepthInView: 9, minWho: '', seen: {} };
     for (const m of meshList()) {
       const pos = m.geometry.attributes.position, n = pos.count; const P = new Float32Array(n * 3);
       if (m.isSkinnedMesh) m.skeleton.update();
-      const mv = view.clone().multiply(m.matrixWorld);
-      for (let i = 0; i < n; i++) { if (m.isSkinnedMesh) m.getVertexPosition(i, v); else v.fromBufferAttribute(pos, i); v.applyMatrix4(mv); P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = -v.z; const d = -v.z; if (d > 0 && Math.abs(v.x) <= d * tx / near && Math.abs(v.y) <= d * ty / near && d < res.minDepthInView) { res.minDepthInView = d; res.minWho = label(m); } }
+      const mv = view.clone().multiply(m.matrixWorld); let seenHere = 0;
+      for (let i = 0; i < n; i++) { if (m.isSkinnedMesh) m.getVertexPosition(i, v); else v.fromBufferAttribute(pos, i); v.applyMatrix4(mv); P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = -v.z; const d = -v.z; if (d > 0 && Math.abs(v.x) <= d * tx / near && Math.abs(v.y) <= d * ty / near && d < res.minDepthInView) { res.minDepthInView = d; res.minWho = label(m); } if (d > near && Math.abs(v.x) <= d * tx / near && Math.abs(v.y) <= d * ty / near) seenHere++; }
+      if (seenHere) { const k = label(m); res.seen[k] = (res.seen[k] || 0) + seenHere; }
       const idx = m.geometry.index; const tn = idx ? idx.count / 3 : n / 3; let cuts = 0;
       for (let t = 0; t < tn; t++) {
         const a = idx ? idx.getX(t * 3) : t * 3, b = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, c = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;

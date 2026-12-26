@@ -12,8 +12,8 @@ was stopped and saved. Dec 25 20:09 UTC the user said "devam et" (with the workf
 Running (launched Dec 25 20:15 UTC):
 | what | script | run id | task id |
 |------|--------|--------|---------|
-| fret lane (round-4 script RESUMED: review cached, implement:first-person runs as successor of stage fret-3 from wf/fret = fab07d2, then review fret-3-review, fix fret-5) | shredder-fret-lane-4-wf_ee6bf1b7-46c.js | wf_ee6bf1b7-46c | wpen2mfbj |
-| look lane (round-4 script RESUMED, fix:render prompt edited: P1 and V1 first, then W1/MEM if short, leave the tail; then load-1, load-review, load-3) | shredder-look-lane-4-wf_c62a2955-57f.js | wf_c62a2955-57f | wuarpbe8j |
+| fret lane (round-4 script RESUMED: review cached, implement:first-person runs as successor of stage fret-3 from wf/fret = fab07d2, then review fret-3-review, fix fret-5) | shredder-fret-lane-4-wf_ee6bf1b7-46c.js | wf_ee6bf1b7-46c | whhp99l1a (resumed Dec 26 02:10 UTC; stage fix:first-person = fret-5 runs again as successor) |
+| look lane (round-4 script RESUMED, fix:render prompt edited: P1 and V1 first, then W1/MEM if short, leave the tail; then load-1, load-review, load-3) | shredder-look-lane-4-wf_c62a2955-57f.js | wf_c62a2955-57f | w00hkl6h9 (resumed Dec 26 02:10 UTC; stage implement:loading = load-1 runs again as successor, then load-review, load-3) |
 | release gate 2: DONE, ship=true (5 minor regressions, see below); rc/2 deployed | - | wf_addd371b-f0e | - |
 | release gate 3: DONE, ship=true (three nits); rc/3 deployed | - | wf_dcc6e965-eba | - |
 
@@ -210,3 +210,12 @@ about 110 minutes. The scheduled check-in (trig_01L7sjdrk8Ri3ynwvhd4eTaG, enable
 - Dec 25 21:10 UTC: gate 2 ship=true. 21:09 UTC: trunk = 4a04f67 pushed to main, live verified; trunk merged into the dev branch.
 - Dec 25 22:05 UTC: look lane finished fix:render (837ce1b) and started implement:loading (load-1); fret lane in implement:first-person (published ee99672). Gate 3 launched on rc/3 = fa1ec34.
 - Dec 25 22:58 UTC: gate 3 ship=true. 23:02 UTC: trunk = fa1ec34 pushed to main, live verified, merged into the dev branch.
+- Dec 25 23:10 UTC: fret lane finished implement:first-person (wf/fret = a2d4f68; report in the journal, second result) and
+  is in review:first-person (fret-3-review). DECISION: no separate gate for it now; the lane's own independent review covers
+  it and the change is large (view model deleted, camera at the real eyes, sight angle 15-25 degrees instead of the old flat
+  layout, default gaze -46 degrees shows floor and pedals more than the crowd). When the review result is in the journal
+  (third result): no blocker/major -> gate rc = trunk + wf/fret@a2d4f68 and deploy before the fix stage ends; otherwise wait
+  for the fix stage (lane end), then gate and deploy. Showed the user a preview sheet (S/wf/fret-3/shots7/all.jpg).
+  Look lane is in implement:loading (load-1), published b36bb27 so far.
+- Dec 26 00:06 UTC: review:first-person done: NOT ready to ship (M1 picking arm misses the strings on 6 of 28 character/guitar pairs, M2 default gaze cuts the picking hand, M3 sight angle 16-25 degrees; m1-m9). The fix stage (fret-5) runs; deploy first person only after it, with a gate. wf/fret has merged the trunk (4f8a6e0). Look lane still in implement:loading (71a395c).
+- Dec 26 ~00:35 UTC: both lanes died on the usage limit (reset 02:00 UTC). 02:10 UTC: nothing uncommitted; wf/look moved to the unpublished 4973b12; worktrees removed; baseline restarted; both lanes resumed (fret: fix:first-person, look: implement:loading). Usage windows now 02-07 UTC; the stop one-shot fires 05:00 UTC.

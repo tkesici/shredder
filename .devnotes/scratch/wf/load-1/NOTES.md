@@ -102,3 +102,62 @@ Remove the worktree $L/before at the end (git worktree remove).
 - no launch frames (1 per 16 frame costs) while the player waits after clicking Enter.
 - PMREM in its own task, yield after the StageScene constructor.
 - caps on paced frame cost (1 s stage, 250 ms spinner), reset on visibilitychange, optional chaining in bootReport.
+
+## Series 2 results (build 3 = b36bb27 + warm batch sizing, awaited pacing, PMREM task; loadavg 3.0-4.0)
+- click (Enter in the reveal task): on stage at cand 17.1 / 14.4 / 14.4 s (median 14.4) | before 21.3 / 19.8 / 19.2 (19.8) | baseline 15.5 / 16.4 / 16.5 (16.4)
+  reveal in those runs: cand 12.5 / 10.6 / 10.9 | before 20.1 / 18.7 / 18.1 | baseline 14.7 / 15.4 / 15.5. (out/c2_*.json)
+- boot: reveal cand 10.94 / 11.50 / 10.77 (10.94) | before 18.88 / 17.49 / 16.86 (17.49) -> 37 % below. (out/s2_*.json)
+- mem.cjs (dev, 1280x720): launch "look" frame 138 draws / 329k triangles (before 204 / 658k), guitar close-up 147 (before see below);
+  renderer.info.memory after rounds 1/2/3 of 3 venues + 7 guitars + 4 characters: geometries 193/193/193, textures 235/235/235,
+  programs 63/63/63, glError 0. (out/mem_cand.json, out/mem_before.json)
+- acc2 switching screenshot out/acc2_switching.jpg looked at: Maya, Ibanez, festival, crowd present.
+- FINDING: the > 250 ms tasks before reveal all lie after the last program was created: the first (450-700 ms) at the end of the
+  texture upload phase (a hundred mip chains queued behind 7 ms of calls), the rest 260-340 ms = warm batches with a first use.
+  Upload slices are now sized by the fence time (commit b24de50). series3.sh measures b24de50 (final candidate):
+  acc patient/eager/hidden/abort, logic, 3 rounds boot+click cand/before, one boot each WITH the spinner, looks_3.
+- 23:32 b24de50 PUBLISHED (acc3 patient/eager/hidden/abort PASS, logic3 83/83). Worktree has uncommitted merge-friendliness edits (imports moved, drawNextFrame() instead of lines in the setters, attachCrowd moved): only remaining conflict with wf/fret a2d4f68 is the 4-line doc comment of StageScene.warmupFullPipeline; merge with trunk fa1ec34 is clean.
+
+## Series 3 results (b24de50; loadavg 2.0-3.7)
+- boot: reveal cand 9.91 / 10.13 / 10.44 (median 10.13) | before 15.48 / 14.52 / 15.75 (15.48) -> 35 % below.
+  long tasks before reveal: n 23-25, sum 3.2-3.4 s, max 275-426 ms, over 250 ms: 2-3 | before sum 9.7-11.5 s, max 1114-1362, over 250: 15-18.
+  The upload-phase stall is gone in 2 of 3 runs; what is left over 250 ms are warm batches with a first use.
+  before reveal: textures 163 / 200 MiB allocated (before 216 / 360), 122 MB uploaded (242), renderbuffers 66 MiB (66),
+  GLSL 2.73 M chars (6.04 M), wire 6.21 MB = 4.89 holding the reveal + 1.32 crowd (before 9.38).
+- click: on stage cand 16.6 / 13.6 / 13.3 (13.6) | before 19.0 / 14.8 / 15.3 (15.3); lower in every pair. Wait after click 4.0-4.4 s.
+  long tasks reveal..stage: cand 3-4, max 747-854 ms | before 1-2, max 835-903.
+- with the spinner (one pair): reveal 9.26 vs 17.93 s; longest task before reveal 237 ms (0 over 250) vs 1197 ms (19 over 250).
+- looks_3 (HDR 512 etc.) vs looks_before: 12 stage frames mean diff 1.14-1.74/255 (noise floor 1.09-1.64), mean luma within 0.0002,
+  > 24/255 on <= 0.08 % of pixels (outlines of the animated lead / drummer). Sheet out/sheet_final.jpg (boot screen, launch look,
+  guitar close-up; before left, now right) looked at.
+- prod sanity with ?boot=1 on the final dist: reveal 9.6 s (spinner on), enter-ready 12.8 s, background-idle 17.8 s, 44 / 50 / 63 programs.
+- 71a395c (merge-friendly refactor) published after acc4 patient + eager PASS.
+
+## Frame cost check (walkperf.cjs copy in this dir: before 5297 vs candidate 5196, same tier, one browser, interleaved)
+- minimal tier, 71a395c: TPS stand x1.00 mean / x1.02 median / x1.01 fastest quarter; TPS walk x0.99 / x1.05 / x1.02;
+  POV stand x0.99 / x1.02 / x1.02; POV walk x1.01 / x1.01 / x1.01 (out/walk_minimal.json) -> about +1-2 %.
+- ablation without the prop slot fills: TPS stand x1.01 / x1.00 / x1.00, walk x1.00 / x0.99 / x0.99 (out/walk_minimal_noprop.json).
+- variant kept (5b7f06f): props get albedo/normal/roughness filled but NOT metalness (floors and walls): TPS stand x1.01/x1.01/x1.01,
+  walk x1.00/x1.00/x1.00 (out/walk_minimal_d.json). Costs one program (45 before reveal instead of 44).
+- series4.sh running: acc5 patient + eager on 5b7f06f, 3 boot pairs, looks_4, walkperf full tier, logic. Servers restarted for it:
+  vite 5196 (worktree), vite 5297 + static 5296 (before worktree re-added at load-1/before), static 5298 (dist). STOP THEM AT THE END
+  (pkill by command line; the pid files are stale) and remove the before worktree.
+
+## Series 4 results (5b7f06f = props without metalness fill; loadavg 1.7-2.4) — superseded by 4973b12 below
+- boot: reveal cand 8.40 / 8.20 / 8.17 (8.20) | before 12.98 / 13.83 / 12.53 (12.98) -> 37 % below; 45 programs before reveal.
+  long before reveal: sum 2.6-2.9 s, max 332-371 ms, over 250: 1-2 | before sum 9.1-10.0 s, max 994-1529, over 250: 13-17.
+- acc5 patient + eager PASS, logic4 83/83, looks_4 within the noise floor.
+- walkperf FULL tier (out/walk_full.log): TPS stand x1.01/x1.01/x1.01, walk x1.02/x1.01/x1.02, POV stand x1.01/x1.01/x1.01,
+  walk x1.01/x1.00/x1.01 -> still about +1 %, consistent sign.
+- acc5 eager showed stage-entered 1 s after enter-ready: a launch frame slipped in at the task boundary inside
+  StagePreparation.stopPreparingAhead (yieldToMain). Removed.
+
+## Final candidate 4973b12 (amended, replaces 5b7f06f; NOT published until series5 passes)
+- props: only the albedo fill of vertex-coloured guitar parts; no normal/roughness/metalness fills on stage dressing
+  (variant "a" of the ablation: frame cost at parity). Expect 47 programs before reveal.
+- stopPreparingAhead without a task boundary.
+- series5.sh: acc6 patient + eager, 3 rounds boot + click cand/before, walkperf minimal + full, looks_5, logic5,
+  acc6 hidden/abort/switching, mem5. When ALL DONE and green: git branch -f wf/look HEAD, stop servers, remove before worktree.
+
+## Interrupted Dec 26 ~00:35 UTC by the usage limit (resumed 02:10 UTC)
+- Nothing uncommitted was lost. The last commit of the dead agent, 4973b12, had not been published; wf/look now points at it: treat it as unverified until you have checked it.
+- Dev servers are gone (machine restarted); worktrees removed, also the "before" checkout: recreate what you need.
