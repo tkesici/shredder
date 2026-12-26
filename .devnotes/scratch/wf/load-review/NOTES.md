@@ -87,3 +87,16 @@ OK ?boot=1 readout (prod): panel + console; driver string, "shaders linked off t
 OK thumbnails regenerated through /?thumbs (dev) vs public/thumbs: same size 324x156, mean diff 0.33-0.66 / 255, <= 0.10 % of pixels differ by > 16.
 OK venue picked at the reveal at 10 Mbit/s: festival_512.hdr requested once (rb_venuedup.json).
 Throttled: 10 Mbit/s reveal cand 15.07 s | trunk 29.60 s; 1.5 Mbit/s 46.6 s | 84.0 s (one run each).
+F6 (minor) A venue's HDR is downloaded twice when the player picks it before the background prefetch reaches it: prefetch() tests rawGltfCache (models only) and
+   loadVenueHdr deletes its bytes from pendingBytes after parsing (AssetLoader.ts: prefetch `missing` filter, loadVenueHdr). robust.cjs venuedup2 (sunburst response held 12 s,
+   festival picked at the reveal): /env/festival_512.hdr requested 2x (out/rb_venuedup2.json). The second copy (0.43 MB) is also kept in pendingBytes for the session.
+OK draws per drawn launch frame (prod, per-frame log of my probe, 20 frames): cand look 138/181 alternating = 159.5, close-up 113/147 = 130 | trunk 209/252 = 230, 141/175 = 158.
+   (every second frame 181 > 160; the average meets the target.)
+OK frame cost, minimal tier, ONE browser two tabs, loops stopped, both shadow maps redrawn each frame, read-back sync, 32 frames each interleaved (perf.cjs):
+   third person cand 623.3 / 622.3 / 620.4 ms (mean / median / q1) vs trunk 622.0 / 622.8 / 619.6 -> x1.002 / 0.999 / 1.001; first person 605.1 / 605.4 / 601.3 vs 602.5 / 602.6 / 599.9 -> x1.004 / 1.005 / 1.002.
+   Draw calls and triangles identical (181 / 723200, 149 / 654426). The author's "0-5 % cannot be excluded" is <= 0.5 % here.
+OK adapted logic test (author's 3 added waits only, diffed against S/logic_test.cjs; run by me on 5197): 83/83, 0 console/page errors.
+
+## State at the end (Dec 26 ~04:25 UTC): review complete. All my servers stopped (5197, 5297, 5397, 5198, 5298, 5199), trunk checkout removed, worktree clean at 5cf2e71.
+Findings: F1 (major) silent failed pick + mismatched stage; F5 (major, slow connections) preloads starve the scripts; F7 (minor) spinner-less reveal only 16-24 % below trunk
+(author's 35 % is a with-spinner figure in effect), immediate-click stage time level with trunk without spinner; F2, F3, F4, F6 (minor); literal bytes 6.21 MB, 200 MiB textures, 181-draw frames (known to the author).

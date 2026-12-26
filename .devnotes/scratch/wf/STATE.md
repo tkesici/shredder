@@ -1,13 +1,39 @@
 # Shredder job state (kept by the orchestrator; read this first on every check-in)
 
-## >>> NOW: RUNNING again since Dec 25 20:15 UTC (the user said "devam et" at 23:09 Turkey time); stops Dec 26 05:00 UTC
+## >>> NOW: STOPPED since Dec 26 05:00 UTC (08:00 Turkey time). NOTHING runs. Next run only when the user says when.
 
-History of the pause: Dec 25 14:11 UTC the user said "tamam durdur kredilerimi bitirme gece devam edersin 3te"; everything
-was stopped and saved. Dec 25 20:09 UTC the user said "devam et" (with the workflow command; token cost not a constraint).
-- The run stops at Dec 26 05:00 UTC (08:00 Turkey time): one-shot trig_01Fu5jzCn7Jp8jpW94h11TyC (stop, save, deploy only
-  what is verified, disable the check-in, report in Turkish, ask when the next run may happen). Told the user.
-- Check-in trig_01L7sjdrk8Ri3ynwvhd4eTaG: hourly at :05, 00:05-07:05 Turkey time (21:05-04:05 UTC); resume after a limit death.
-- Usage windows are probably 16-21, 21-02, 02-07 UTC (other sessions of the account keep them continuous).
+The user was told (Dec 25) that the run ends at 08:00 Turkey time so that they start the day with a full allowance, and was
+asked in the morning report when the next run may happen. Do NOT start lanes, check-ins or verification runs on your own.
+Scheduled tasks: check-in trig_01L7sjdrk8Ri3ynwvhd4eTaG DISABLED; the stop one-shot has fired; no other task of this job.
+The user is cost-sensitive ("kredilerimi bitirme"): two lanes at most, short orchestrator turns.
+
+Production = origin/main = trunk = 9e1096f (fourth release, Dec 26 04:10 UTC). Four releases went live in this run:
+4a04f67 (review fixes), fa1ec34 (deck pools, follow spot, tower, band culling), 9e1096f (first person through the
+lead's own eyes, picking hand, issue #4). See the DEPLOYED paragraphs below for each one's contents and open points.
+
+NOT live yet: the loading work, branch wf/look = 516ad01 (on the dev branch through a mechanical -X ours merge):
+- implement:loading done (5cf2e71; author's report = third result in the look journal, S/wf/journals/): reveal 11.9 s
+  against 18.3 s on the trunk with the spinner, 47 against 81 programs before the reveal, 4.9 against 9.4 MB holding it.
+- review:loading done (S/wf/load-review/NOTES.md; fourth result in the journal): F1 major (a failed pick is silent and the
+  stage can mismatch the selection), F5 major on slow connections (preloads starve the scripts), F7 minor (without the
+  spinner the reveal is only 16-24 % below the trunk), F2, F3, F4, F6 minor. Frame cost equal to the trunk (x1.00).
+- fix:loading (stage load-3, S/wf/load-3/NOTES.md) was stopped at 05:00 UTC after publishing 516ad01 (F5). F1 and the
+  minors are open.
+NEXT RUN, in order:
+1. Resume the look lane: `Workflow({scriptPath: <scripts dir>/shredder-look-lane-4-wf_c62a2955-57f.js, resumeFromRunId:
+   "wf_c62a2955-57f"})` (journal on disk; if the container was replaced, write a single-stage script for stage load-3
+   from the round-4 script's fix:loading prompt, findings from S/wf/load-review/NOTES.md). Baseline server first.
+2. When it ends: REAL merge of wf/look into the trunk (StageScene.ts overlaps with the first-person work; the loading
+   author and reviewer both ran the merged tree: it type-checks and their tour passes), then a release gate like gates
+   2-4 (scripts in the scripts dir / .devnotes/workflows) with two agents: loading as a player meets it (fresh profile,
+   slow network, picks during loads, Enter early) and regressions (12 views, first person, logic test, prodcheck).
+   Deploy if both pass.
+3. Still owed for the user's request after that: materials stage (guitar lacquer and hardware, amps, drum shells,
+   trusses, PA: untouched), hand quality (finger against finger; the gates' lists), audit lane (gameplay, audio,
+   engine), integration (issue #6: now solved in part by the loading work: thumbnails are pictures), characters
+   (issues #2 #3 #5), final whole-tree review. At the very end: remove .devnotes from the dev branch, update or close
+   issues (#4 is fixed in production: thigh 0 mm in 48 measured cases; #6 when loading is live), owner actions
+   (Cloudflare cache rule for /models/ /env/ /thumbs/ /textures/, Brotli, ?boot=1 readout, real-GPU check).
 
 Running (launched Dec 25 20:15 UTC):
 | what | script | run id | task id |
@@ -234,3 +260,4 @@ about 110 minutes. The scheduled check-in (trig_01L7sjdrk8Ri3ynwvhd4eTaG, enable
 - Dec 26 02:20 UTC: dev branch holds wf/fret@c5b2104 (clean merge) and wf/look@4973b12 (merged with -X ours in StageScene.ts, mechanical, NOT a real merge: the lanes conflict in StageScene.ts and the real merge must be done before the loading work goes to the trunk; do it with the fret lane's fix merged first).
 - Dec 26 02:58 UTC: fret lane finished (9e1096f). 03:05 UTC: gate 4 launched on rc/4 = 9e1096f. Look lane: implement:loading finished?, see its journal; its worktree wf_c62a2955-57f-4 was at 5cf2e71 (review stage running).
 - Dec 26 04:05 UTC: gate 4 ship=true (both). 04:10 UTC: trunk = 9e1096f pushed to main, live verified, merged into the dev branch. NEXT for the look lane: its branch wf/look (loading) must be merged with the new trunk (fret) before a gate: StageScene.ts overlaps; the loading author says the merge with wf/fret type-checks.
+- Dec 26 05:00 UTC: stop turn. Look lane stopped in fix:loading (516ad01), servers and leftover script chains killed, worktrees removed, journals copied to S/wf/journals, wf/look merged into the dev branch (-X ours), check-in disabled, notes pushed. Reported to the user and asked when the next run may happen.
