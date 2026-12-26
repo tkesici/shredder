@@ -81,6 +81,8 @@ Controls and selectors (default "WASD" scheme):
 
 ## Where the code stands (the trunk)
 
+**Update Dec 26 05:40 UTC:** the trunk and production are now 9e1096f (fourth release). It contains everything above plus: the deck's coloured pools from the stage side, the follow spot as a lamp with a tower at the festival, band culling and merged work-light tripods (fa1ec34), and the first-person view through the lead guitarist's own eyes with a picking hand that plays what sounds; `PovViewmodel.ts` is deleted (9e1096f). `cat S/wf/TRUNK.txt` gives the trunk. The loading work (branch `wf/look`, stages load-1, load-review, load-3) is NOT in the trunk yet; `wf/look` and the trunk overlap in `src/game/StageScene.ts`. Release gates left notes in `S/wf/gate-2/`, `gate-3/`, `gate-4a/`, `gate-4b/` (NOTES.md each). The browser semaphore starves a second waiter: run your browser jobs as ONE serial chain with a pause of a few seconds between jobs, and stop every chain you started before you finish (a chain left running keeps starting browsers).
+
 **Update Dec 25 21:10 UTC:** the trunk and production are now 4a04f67 (second release: governor reset, ambient occlusion near the camera, fingerings worked out against the body at rest, gentler chord changes, idle fingers). The release gate that passed it left a list of minor regressions and unchecked points in `S/wf/gate-2/NOTES.md` (summary appended to `S/wf/fret-3/NOTES.md` and `S/wf/render-4/NOTES.md`); its patched copies of the reviewers' tools are in `S/wf/gate-2/t/`. Read that list if your stage touches the fretting hand or ambient occlusion.
 
 The trunk is the commit named in `S/wf/TRUNK.txt` (local branch `trunk`); both track branches,

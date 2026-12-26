@@ -4,7 +4,7 @@ import os, shutil
 S = '/tmp/claude-0/s/767637191183/scratchpad'
 D = '/home/user/shredder/.devnotes'
 W = '/root/.claude/projects/-home-user-shredder/290ca719-265f-573b-9f7f-15c4f2ecbfb8/workflows/scripts'
-KEEP_WF = ('shredder-release-gate-4-wf_6d11ad31-4ab.js', 'shredder-release-gate-3-wf_dcc6e965-eba.js', 'shredder-release-gate-2-wf_addd371b-f0e.js', 'shredder-fret-lane-4-wf_ee6bf1b7-46c.js', 'shredder-look-lane-4-wf_c62a2955-57f.js', 'shredder-audit-lane-wf_ba76ec9c-a0f.js', 'shredder-release-fixes-wf_fb0f3c37-a3f.js')
+KEEP_WF = ('shredder-fret-lane-6-wf_c7b1c7dc-751.js', 'shredder-release-gate-4-wf_6d11ad31-4ab.js', 'shredder-release-gate-3-wf_dcc6e965-eba.js', 'shredder-release-gate-2-wf_addd371b-f0e.js', 'shredder-fret-lane-4-wf_ee6bf1b7-46c.js', 'shredder-look-lane-4-wf_c62a2955-57f.js', 'shredder-audit-lane-wf_ba76ec9c-a0f.js', 'shredder-release-fixes-wf_fb0f3c37-a3f.js')
 EXT = {'.md', '.cjs', '.js', '.mjs', '.mts', '.py', '.sh', '.txt'}
 SKIP = ('/dist/', '/basebuild/', '/rel/', '/node_modules/', '/live/', '/hdr/', '/.vite', '/out/', '/trunk/', '/before/', '/after/')
 readme = open(os.path.join(D, 'README.md')).read() if os.path.exists(os.path.join(D, 'README.md')) else ''

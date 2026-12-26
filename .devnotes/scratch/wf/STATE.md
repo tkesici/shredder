@@ -1,11 +1,26 @@
 # Shredder job state (kept by the orchestrator; read this first on every check-in)
 
-## >>> NOW: STOPPED since Dec 26 05:00 UTC (08:00 Turkey time). NOTHING runs. Next run only when the user says when.
+## >>> NOW: RUNNING again since Dec 26 05:40 UTC (the user said "Devam et" at 08:35 Turkey time, asked "tonight or now?"). No end hour set.
 
-The user was told (Dec 25) that the run ends at 08:00 Turkey time so that they start the day with a full allowance, and was
-asked in the morning report when the next run may happen. Do NOT start lanes, check-ins or verification runs on your own.
-Scheduled tasks: check-in trig_01L7sjdrk8Ri3ynwvhd4eTaG DISABLED; the stop one-shot has fired; no other task of this job.
-The user is cost-sensitive ("kredilerimi bitirme"): two lanes at most, short orchestrator turns.
+Check-in trig_01L7sjdrk8Ri3ynwvhd4eTaG enabled, hourly at :05 (resume after a limit death; disable when the job is done or
+the user says stop). Two lanes at most (the user is cost-sensitive). Usage windows seen: 02-07 UTC, next 07-12, 12-17.
+
+Running (launched Dec 26 05:40 UTC):
+| what | script | run id | task id |
+|------|--------|--------|---------|
+| look lane RESUMED: fix:loading (stage load-3, from wf/look = 516ad01; F1 major and minors open) | shredder-look-lane-4-wf_c62a2955-57f.js | wf_c62a2955-57f | wmlk5w37f |
+| fret lane 6 (new): implement:polish (stage fret-6, brief S/tools/brief_fret3.md, port 5184) -> review:polish (fret-6-review, 5185) -> fix:polish (fret-7, 5187) | shredder-fret-lane-6-wf_c7b1c7dc-751.js | wf_c7b1c7dc-751 | w3bd5fqex |
+
+When the look lane ends: REAL merge of wf/look into a candidate on top of the trunk (`git branch -f rc/5 trunk`, worktree,
+`git merge wf/look`; StageScene.ts overlaps: the loading author and reviewer ran the merged tree; resolve by hand or give
+the merge to an agent with both NOTES), type check, then a two-agent release gate like gate 4 (script
+shredder-release-gate-4-*.js as the model): (a) loading as a player meets it: fresh profile, slow network, picks during
+loads, Enter early, failed requests; (b) regressions: 12 views against the trunk, first person, logic test, prodcheck,
+frame cost. Both ship=true and sheets agree -> deploy as before. Then the look track's next stage: materials
+(guitar lacquer and hardware, amps, drum shells, trusses, PA; write brief from brief_render.md's material list and the
+render review's verdict), reviewed and fixed.
+When the fret lane ends (or publishes a finished item worth releasing): gate on trunk + wf/fret, deploy if it passes.
+After both: audit lane (gameplay, audio, engine), characters (issues #2 #3 #5), final whole-tree review, clean-up.
 
 Production = origin/main = trunk = 9e1096f (fourth release, Dec 26 04:10 UTC). Four releases went live in this run:
 4a04f67 (review fixes), fa1ec34 (deck pools, follow spot, tower, band culling), 9e1096f (first person through the
@@ -261,3 +276,4 @@ about 110 minutes. The scheduled check-in (trig_01L7sjdrk8Ri3ynwvhd4eTaG, enable
 - Dec 26 02:58 UTC: fret lane finished (9e1096f). 03:05 UTC: gate 4 launched on rc/4 = 9e1096f. Look lane: implement:loading finished?, see its journal; its worktree wf_c62a2955-57f-4 was at 5cf2e71 (review stage running).
 - Dec 26 04:05 UTC: gate 4 ship=true (both). 04:10 UTC: trunk = 9e1096f pushed to main, live verified, merged into the dev branch. NEXT for the look lane: its branch wf/look (loading) must be merged with the new trunk (fret) before a gate: StageScene.ts overlaps; the loading author says the merge with wf/fret type-checks.
 - Dec 26 05:00 UTC: stop turn. Look lane stopped in fix:loading (516ad01), servers and leftover script chains killed, worktrees removed, journals copied to S/wf/journals, wf/look merged into the dev branch (-X ours), check-in disabled, notes pushed. Reported to the user and asked when the next run may happen.
+- Dec 26 05:35 UTC: the user said "Devam et". 05:40 UTC: look lane resumed (fix:loading), fret lane 6 launched (polish list), check-in hourly.
