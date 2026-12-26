@@ -38,7 +38,7 @@ function buttons(selector: string): HTMLButtonElement[] {
 }
 
 /** Marks a toggle/option button as selected, for both styling and assistive technology. */
-function setPressed(btn: HTMLElement, pressed: boolean): void {
+export function setPressed(btn: HTMLElement, pressed: boolean): void {
   btn.classList.toggle('active', pressed);
   btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
 }

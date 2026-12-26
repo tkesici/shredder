@@ -30,7 +30,7 @@ import { StagePreparation } from './game/StagePreparation';
 import { StageScene } from './game/StageScene';
 import { bootReport } from './ui/bootReport';
 import { reportBootFailure } from './ui/fatalError';
-import { GameHud } from './ui/GameHud';
+import { GameHud, setPressed } from './ui/GameHud';
 import { RhythmHighway } from './ui/RhythmHighway';
 import { WheelStepper } from './ui/WheelStepper';
 
@@ -516,7 +516,7 @@ async function bootstrap(): Promise<void> {
   const selectGuitar = (id: GuitarId): void => {
     selectedGuitarId = id;
     for (const b of guitarPickButtons) {
-      b.classList.toggle('active', b.dataset.guitar === id);
+      setPressed(b, b.dataset.guitar === id);
     }
   };
   const showGuitar = (id: GuitarId): void => {
@@ -553,8 +553,8 @@ async function bootstrap(): Promise<void> {
 
   // Wire Launch Customization Controls
   const setPreviewTab = (mode: 'look' | 'guitar'): void => {
-    btnPreviewLook.classList.toggle('active', mode === 'look');
-    btnPreviewGuitar.classList.toggle('active', mode === 'guitar');
+    setPressed(btnPreviewLook, mode === 'look');
+    setPressed(btnPreviewGuitar, mode === 'guitar');
     stageScene.setPreviewMode(mode);
     stageScene.drawNextFrame();
   };
@@ -586,7 +586,7 @@ async function bootstrap(): Promise<void> {
   const selectVenue = (id: VenueId): void => {
     selectedVenueId = id;
     for (const b of venuePickButtons) {
-      b.classList.toggle('active', b.dataset.venue === id);
+      setPressed(b, b.dataset.venue === id);
     }
   };
   const showVenue = (id: VenueId): void => {
@@ -626,7 +626,7 @@ async function bootstrap(): Promise<void> {
   let activeCharId: CharacterId = appearance.charId;
   const selectCharacter = (id: CharacterId): void => {
     appearance.charId = id;
-    for (const b of charPickButtons) b.classList.toggle('active', b.dataset.char === id);
+    for (const b of charPickButtons) setPressed(b, b.dataset.char === id);
   };
   /** Brings the lead in line with `appearance`, whose character must be resident. */
   const showAppearance = (): void => {
@@ -664,14 +664,14 @@ async function bootstrap(): Promise<void> {
       const hw = btn.dataset.headwear as HeadwearId | undefined;
       if (!hw) return;
       appearance.headwear = hw;
-      for (const b of headwearButtons) b.classList.toggle('active', b.dataset.headwear === hw);
+      for (const b of headwearButtons) setPressed(b, b.dataset.headwear === hw);
       void refreshLookPreview();
     });
   }
 
   btnToggleShades.addEventListener('click', () => {
     appearance.eyewear = appearance.eyewear === 'shades' ? 'none' : 'shades';
-    btnToggleShades.classList.toggle('active', appearance.eyewear === 'shades');
+    setPressed(btnToggleShades, appearance.eyewear === 'shades');
     void refreshLookPreview();
   });
 
@@ -686,11 +686,11 @@ async function bootstrap(): Promise<void> {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.title = c.label;
-      btn.className = `swatch-dot${c.id === initial ? ' active' : ''}`;
+      btn.className = 'swatch-dot';
+      setPressed(btn, c.id === initial);
       btn.style.backgroundColor = `#${c.hex.toString(16).padStart(6, '0')}`;
       btn.addEventListener('click', () => {
-        for (const d of dots) d.classList.remove('active');
-        btn.classList.add('active');
+        for (const d of dots) setPressed(d, d === btn);
         onSelect(c.id);
       });
       container.appendChild(btn);
@@ -707,6 +707,11 @@ async function bootstrap(): Promise<void> {
     appearance.outfitColor = id;
     void refreshLookPreview();
   });
+
+  // The markup marks the starting choices with the class alone; assistive technology hears them as pressed too
+  for (const b of [...guitarPickButtons, ...venuePickButtons, ...charPickButtons, ...headwearButtons, btnToggleShades, btnPreviewLook, btnPreviewGuitar]) {
+    setPressed(b, b.classList.contains('active'));
+  }
 
   // In-game HUD and controller wiring
   const hud = new GameHud();
