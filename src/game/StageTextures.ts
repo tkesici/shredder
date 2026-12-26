@@ -705,15 +705,26 @@ export function getStompboxTextures(): PbrMaterialMaps {
     rgh.stroke();
   }
 
+  // Drawn from arcs: the canvas's own rounded rectangle is missing in browsers only a few years old
+  const frame = (ctx: CanvasRenderingContext2D, inset: number, radius: number): void => {
+    const x0 = inset;
+    const y0 = top.from + inset;
+    const x1 = W - inset;
+    const y1 = top.to - inset;
+    ctx.beginPath();
+    ctx.moveTo(x0 + radius, y0);
+    ctx.arcTo(x1, y0, x1, y1, radius);
+    ctx.arcTo(x1, y1, x0, y1, radius);
+    ctx.arcTo(x0, y1, x0, y0, radius);
+    ctx.arcTo(x0, y0, x1, y0, radius);
+    ctx.closePath();
+    ctx.stroke();
+  };
   print((ctx) => {
     ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.roundRect(30, top.from + 30, W - 60, topRows - 60, 26);
-    ctx.stroke();
+    frame(ctx, 30, 26);
     ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(39, top.from + 39, W - 78, topRows - 78, 19);
-    ctx.stroke();
+    frame(ctx, 39, 19);
   });
 
   const knobPx = L.knobRadius * pxPerM;
