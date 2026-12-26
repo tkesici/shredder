@@ -572,8 +572,6 @@ export interface HandSkin {
   readonly locals: Float32Array;
   /** Per vertex, the slot of the bone that moves it most. */
   readonly parts: Uint8Array;
-  /** Vertex index triples. */
-  readonly triangles: Uint16Array;
   /** An even selection of the vertices on the palm's side of the hand, which is the side that meets what the hand holds. */
   readonly palmSide: Uint16Array;
 }
@@ -584,9 +582,6 @@ export interface HandModel {
   readonly fingers: readonly DigitModel[];
   readonly thumb: DigitModel;
   readonly skin: HandSkin;
-  /** Half the thickness of the palm and how far its mid-plane lies palmward of the hand bone's knuckle plane. */
-  readonly palmHalfThickness: number;
-  readonly palmOffset: number;
 }
 
 /** Smallest bend between two thumb bones in the bind pose from which the thumb's hinge axis can be read. */
@@ -882,7 +877,9 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
       // Skin that moves rigidly with a phalanx gives its thickness and the shape of its pad.
       const o = (skinParts.length - 1) * SKIN_INFLUENCES;
       for (let k = 0; k < SKIN_INFLUENCES; k++) {
-        if (skinWeights[o + k] > 0 && skinSlots[o + k] === part) phalanxSkin[Math.floor(part / 3)][part % 3].points.push(skinLocals[(o + k) * 3], skinLocals[(o + k) * 3 + 1], skinLocals[(o + k) * 3 + 2]);
+        if (skinWeights[o + k] <= 0 || skinSlots[o + k] !== part) continue;
+        const at = (o + k) * 3;
+        phalanxSkin[Math.floor(part / 3)][part % 3].points.push(skinLocals[at], skinLocals[at + 1], skinLocals[at + 2]);
       }
     }
 
@@ -967,6 +964,7 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
   const digits = chains.map((chain, d) =>
     createDigitModel(chain, frames[d].forward, frames[d].palmward, frames[d].side, handInverse, phalanxSkin[d], lists[d])
   );
+  // Half the thickness of the palm, and how far its mid-plane lies palmward of the hand bone's knuckle plane.
   const hasPalm = palm.high > palm.low;
   const palmHalfThickness = hasPalm ? (palm.high - palm.low) / (2 * worldScale) : digits[1].radii[0];
   const palmOffset = hasPalm ? (palm.high + palm.low) / (2 * worldScale) : 0;
@@ -998,11 +996,8 @@ export function createHandModel(model: THREE.Object3D, arm: ArmRig): HandModel |
       weights: Float32Array.from(skinWeights),
       locals: Float32Array.from(skinLocals),
       parts: Uint8Array.from(skinParts),
-      triangles: Uint16Array.from(skinTriangles),
       palmSide: spreadSelection(candidates, skinWorld, PALM_SIDE_SAMPLES),
     },
-    palmHalfThickness,
-    palmOffset,
   };
 }
 
