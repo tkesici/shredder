@@ -248,10 +248,10 @@ export function buildDetailedDrumKit(stageRiserGroup: THREE.Group): DrumKitTarge
   const cymbalMat = new THREE.MeshStandardMaterial({
     map: cymMaps.map,
     normalMap: cymMaps.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
+    normalScale: new THREE.Vector2(1, 1),
     roughnessMap: cymMaps.roughnessMap,
-    metalness: 0.92,
-    roughness: 0.3,
+    metalness: 1,
+    roughness: 1,
     side: THREE.DoubleSide,
   });
 

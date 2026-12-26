@@ -44,6 +44,15 @@ function finalizeTexture(
   return tex;
 }
 
+/**
+ * For surfaces that are small in every picture or whose pattern has no direction to keep sharp:
+ * anisotropic filtering buys them nothing, and a software rasteriser pays for every extra tap.
+ */
+function withoutAnisotropy(maps: PbrMaterialMaps): PbrMaterialMaps {
+  for (const texture of [maps.map, maps.normalMap, maps.roughnessMap]) texture.anisotropy = 1;
+  return maps;
+}
+
 function makeTileable(tex: THREE.CanvasTexture): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -88,8 +97,17 @@ function buildNormalFromHeight(
   return finalizeTexture(c, false, repeatX, repeatY);
 }
 
+/** Smallest and largest roughness of a lathed cymbal; see {@link getCymbalTextures}. */
+const CYMBAL_ROUGHNESS = { groove: 0.36, land: 0.2 } as const;
+
 /**
- * Cast B20 bronze cymbal textures with fine concentric lathing rings & hammered bell.
+ * Cast bronze cymbal seen from above: concentric lathing in bands of different depth, a smoother
+ * hammered bell, a little tarnish.
+ *
+ * The grooves are what gives a cymbal its look: each tilts the surface a few degrees toward and
+ * away from the centre, so a lamp's reflection is drawn out into a streak that points at the bell.
+ * That only works while a groove is wider than a pixel and the metal between is not a mirror.
+ * Finer and glossier, every groove catches the lamp on its own and the cymbal glitters like sequins.
  */
 export function getCymbalTextures(): PbrMaterialMaps {
   const key = 'cymbal';
@@ -97,68 +115,97 @@ export function getCymbalTextures(): PbrMaterialMaps {
   if (hit) return hit;
 
   const S = 512;
-  const cx = S / 2;
+  const half = S / 2;
+  const random = seededRandom(2203);
   const [colC, colCtx] = makeCanvas(S, S);
   const [, hCtx] = makeCanvas(S, S);
   const [rC, rCtx] = makeCanvas(S, S);
 
-  const grad = colCtx.createRadialGradient(cx, cx, 8, cx, cx, cx);
-  grad.addColorStop(0.0, '#c29248');
-  grad.addColorStop(0.22, '#ddb368');
-  grad.addColorStop(0.35, '#cfa054');
-  grad.addColorStop(0.78, '#dfb96e');
-  grad.addColorStop(1.0, '#b5843c');
-  colCtx.fillStyle = grad;
-  colCtx.fillRect(0, 0, S, S);
-
-  hCtx.fillStyle = '#808080';
-  hCtx.fillRect(0, 0, S, S);
-  rCtx.fillStyle = '#484848';
-  rCtx.fillRect(0, 0, S, S);
-
-  // Fine concentric lathe tonal grooves
-  for (let rad = 14; rad < cx - 2; rad += 2.2) {
-    const groov = 0.5 + 0.5 * Math.sin(rad * 1.45);
-    colCtx.strokeStyle = `rgba(${groov > 0.5 ? 255 : 95}, ${groov > 0.5 ? 230 : 65}, ${groov > 0.5 ? 165 : 25}, ${0.08 + groov * 0.08})`;
-    colCtx.lineWidth = 1.1;
-    colCtx.beginPath();
-    colCtx.arc(cx, cx, rad, 0, Math.PI * 2);
-    colCtx.stroke();
-
-    const hv = Math.round(96 + groov * 80);
-    hCtx.strokeStyle = `rgb(${hv},${hv},${hv})`;
-    hCtx.lineWidth = 1.2;
-    hCtx.beginPath();
-    hCtx.arc(cx, cx, rad, 0, Math.PI * 2);
-    hCtx.stroke();
-
-    const rv = Math.round(52 + (1 - groov) * 44);
-    rCtx.strokeStyle = `rgb(${rv},${rv},${rv})`;
-    rCtx.lineWidth = 1.2;
-    rCtx.beginPath();
-    rCtx.arc(cx, cx, rad, 0, Math.PI * 2);
-    rCtx.stroke();
+  // What the lathe left, along a radius: where the tool cut deep, and how the pass tinted the bronze
+  const GROOVE_PITCH_PX = 3.4;
+  const BELL_PX = half * 0.22;
+  const depth = new Float32Array(half + 2);
+  const tone = new Float32Array(half + 2);
+  let bandDepth = 0.6;
+  let bandTone = 0;
+  let bandEnd = 0;
+  for (let r = 0; r < depth.length; r++) {
+    if (r >= bandEnd) {
+      bandEnd = r + 4 + random() * 22;
+      bandDepth = 0.35 + random() * 0.65;
+      bandTone = (random() - 0.5) * 0.16;
+    }
+    // The bell is turned finer than the bow
+    depth[r] = bandDepth * (r < BELL_PX ? 0.45 : 1);
+    tone[r] = bandTone;
   }
+  const tarnish = new Float32Array(S * S);
+  addValueNoise(
+    tarnish,
+    S,
+    S,
+    [
+      { cellsX: 5, cellsY: 5, weight: 0.6 },
+      { cellsX: 17, cellsY: 17, weight: 0.4 },
+    ],
+    random
+  );
 
-  // Subtle hand-hammered radial dimples
-  for (let i = 0; i < 160; i++) {
-    const ang = (i * 2.39996) % (Math.PI * 2);
-    const rr = 34 + (i / 160) * (cx - 56);
-    const hx = cx + Math.cos(ang) * rr;
-    const hy = cx + Math.sin(ang) * rr;
-    const dg = hCtx.createRadialGradient(hx, hy, 0, hx, hy, 7);
-    dg.addColorStop(0, 'rgba(55,55,55,0.45)');
-    dg.addColorStop(1, 'rgba(128,128,128,0)');
-    hCtx.fillStyle = dg;
+  const col = colCtx.createImageData(S, S);
+  const height = hCtx.createImageData(S, S);
+  const rough = rCtx.createImageData(S, S);
+  const BRONZE = [0.86, 0.68, 0.38];
+  const WOBBLE_PX = 0.8;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const dx = x + 0.5 - half;
+      const dy = y + 0.5 - half;
+      // A hand-guided tool does not cut perfect circles
+      const r = Math.min(half, Math.hypot(dx, dy) + WOBBLE_PX * Math.sin(Math.atan2(dy, dx) * 3 + 0.7));
+      const ri = Math.floor(r);
+      const fr = r - ri;
+      const cut = depth[ri] * (1 - fr) + depth[ri + 1] * fr;
+      const groove = 0.5 + 0.5 * Math.cos((r / GROOVE_PITCH_PX) * Math.PI * 2);
+      const stain = Math.max(0, tarnish[y * S + x] - 0.5);
+      // Brighter toward the edge, where sticks keep the bronze polished
+      const shade = 0.84 + 0.16 * (r / half) + tone[ri] - 0.09 * (1 - groove) * cut - 0.35 * stain;
+      const i = (y * S + x) * 4;
+      col.data[i] = BRONZE[0] * shade * 255;
+      col.data[i + 1] = BRONZE[1] * shade * (1 - 0.25 * stain) * 255;
+      col.data[i + 2] = BRONZE[2] * shade * (1 - 0.5 * stain) * 255;
+      const h = 128 + (groove - 0.5) * 30 * cut;
+      const roughness = THREE.MathUtils.lerp(CYMBAL_ROUGHNESS.land, CYMBAL_ROUGHNESS.groove, (1 - groove) * cut) + 0.3 * stain;
+      for (let c = 0; c < 3; c++) {
+        height.data[i + c] = h;
+        rough.data[i + c] = roughness * 255;
+      }
+      col.data[i + 3] = height.data[i + 3] = rough.data[i + 3] = 255;
+    }
+  }
+  colCtx.putImageData(col, 0, 0);
+  hCtx.putImageData(height, 0, 0);
+  rCtx.putImageData(rough, 0, 0);
+
+  // Hammer marks: shallow dishes scattered over the bow
+  const HAMMER_MARKS = 150;
+  for (let i = 0; i < HAMMER_MARKS; i++) {
+    const angle = random() * Math.PI * 2;
+    const radius = BELL_PX + 14 + random() * (half - BELL_PX - 34);
+    const hx = half + Math.cos(angle) * radius;
+    const hy = half + Math.sin(angle) * radius;
+    const size = 7 + random() * 7;
+    const dish = hCtx.createRadialGradient(hx, hy, 0, hx, hy, size);
+    dish.addColorStop(0, 'rgba(96,96,96,0.5)');
+    dish.addColorStop(1, 'rgba(128,128,128,0)');
+    hCtx.fillStyle = dish;
     hCtx.beginPath();
-    hCtx.arc(hx, hy, 7, 0, Math.PI * 2);
+    hCtx.arc(hx, hy, size, 0, Math.PI * 2);
     hCtx.fill();
   }
 
-  const hPixels = hCtx.getImageData(0, 0, S, S).data;
   const maps: PbrMaterialMaps = {
     map: finalizeTexture(colC, true),
-    normalMap: buildNormalFromHeight(hPixels, S, S, 2.8),
+    normalMap: buildNormalFromHeight(hCtx.getImageData(0, 0, S, S).data, S, S, 2),
     roughnessMap: finalizeTexture(rC, false),
   };
   cache.set(key, maps);
@@ -419,6 +466,441 @@ export function getSpeakerGrilleTextures(): PbrMaterialMaps {
     normalMap: buildNormalFromHeight(hCtx.getImageData(0, 0, S, S).data, S, S, 2.5, true, 5, 3),
     roughnessMap: finalizeTexture(rC, false, 5, 3),
   };
+  cache.set(key, maps);
+  return maps;
+}
+
+/**
+ * Woven steel mesh of a vocal microphone's ball grille: bright wires crossing over dark foam.
+ */
+export function getWireMeshTextures(): PbrMaterialMaps {
+  const key = 'wire_mesh';
+  const hit = cache.get(key) as PbrMaterialMaps | undefined;
+  if (hit) return hit;
+
+  const S = 64;
+  const CELLS = 8;
+  const [colC, colCtx] = makeCanvas(S, S);
+  const [, hCtx] = makeCanvas(S, S);
+  const [rC, rCtx] = makeCanvas(S, S);
+  const col = colCtx.createImageData(S, S);
+  const height = hCtx.createImageData(S, S);
+  const rough = rCtx.createImageData(S, S);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      // Round wires along both axes; over and under alternate from crossing to crossing
+      const u = (x / S) * CELLS;
+      const v = (y / S) * CELLS;
+      const acrossU = Math.abs((u % 1) - 0.5) * 2;
+      const acrossV = Math.abs((v % 1) - 0.5) * 2;
+      const WIRE = 0.62;
+      const wireU = acrossU < WIRE ? Math.sqrt(1 - (acrossU / WIRE) ** 2) : 0;
+      const wireV = acrossV < WIRE ? Math.sqrt(1 - (acrossV / WIRE) ** 2) : 0;
+      const over = (Math.floor(u) + Math.floor(v)) % 2 === 0;
+      const liftU = wireU * (0.75 + 0.25 * (over ? 1 : -1) * Math.cos(v * Math.PI));
+      const liftV = wireV * (0.75 - 0.25 * (over ? 1 : -1) * Math.cos(u * Math.PI));
+      const lift = Math.max(liftU, liftV);
+      const i = (y * S + x) * 4;
+      const shade = lift > 0 ? 150 + lift * 90 : 16;
+      col.data[i] = shade;
+      col.data[i + 1] = shade;
+      col.data[i + 2] = shade * 1.03;
+      for (let c = 0; c < 3; c++) {
+        height.data[i + c] = lift * 255;
+        rough.data[i + c] = lift > 0 ? 90 : 235;
+      }
+      col.data[i + 3] = height.data[i + 3] = rough.data[i + 3] = 255;
+    }
+  }
+  colCtx.putImageData(col, 0, 0);
+  rCtx.putImageData(rough, 0, 0);
+
+  const REPEAT_AROUND = 9;
+  const REPEAT_ACROSS = 5;
+  const maps = withoutAnisotropy({
+    map: finalizeTexture(colC, true, REPEAT_AROUND, REPEAT_ACROSS),
+    normalMap: buildNormalFromHeight(height.data, S, S, 1.4, true, REPEAT_AROUND, REPEAT_ACROSS),
+    roughnessMap: finalizeTexture(rC, false, REPEAT_AROUND, REPEAT_ACROSS),
+  });
+  cache.set(key, maps);
+  return maps;
+}
+
+/**
+ * Sprayed polyurea coat of touring cabinets: a fine tileable stipple that scatters a stage light
+ * into a grainy sheen instead of the even gloss of a painted box.
+ */
+export function getCabinetCoatingTextures(): PbrMaterialMaps {
+  const key = 'cabinet_coating';
+  const hit = cache.get(key) as PbrMaterialMaps | undefined;
+  if (hit) return hit;
+
+  const S = 256;
+  const random = seededRandom(4127);
+  const stipple = new Float32Array(S * S);
+  addValueNoise(
+    stipple,
+    S,
+    S,
+    [
+      { cellsX: 96, cellsY: 96, weight: 0.6 },
+      { cellsX: 48, cellsY: 48, weight: 0.3 },
+      { cellsX: 6, cellsY: 6, weight: 0.1 },
+    ],
+    random
+  );
+  const [colC, colCtx] = makeCanvas(S, S);
+  const [, hCtx] = makeCanvas(S, S);
+  const [rC, rCtx] = makeCanvas(S, S);
+  const col = colCtx.createImageData(S, S);
+  const height = hCtx.createImageData(S, S);
+  const rough = rCtx.createImageData(S, S);
+  for (let i = 0; i < S * S; i++) {
+    const bump = stipple[i];
+    // Crests are rubbed a little lighter and smoother than the pits between them
+    const shade = 200 + bump * 55;
+    const r = 205 - bump * 70;
+    for (let c = 0; c < 3; c++) {
+      col.data[i * 4 + c] = shade;
+      height.data[i * 4 + c] = bump * 255;
+      rough.data[i * 4 + c] = r;
+    }
+    col.data[i * 4 + 3] = height.data[i * 4 + 3] = rough.data[i * 4 + 3] = 255;
+  }
+  colCtx.putImageData(col, 0, 0);
+  rCtx.putImageData(rough, 0, 0);
+
+  const COATING_REPEAT = 5;
+  const maps = withoutAnisotropy({
+    map: finalizeTexture(colC, true, COATING_REPEAT, COATING_REPEAT),
+    normalMap: buildNormalFromHeight(height.data, S, S, 2.2, true, COATING_REPEAT, COATING_REPEAT),
+    roughnessMap: finalizeTexture(rC, false, COATING_REPEAT, COATING_REPEAT),
+  });
+  cache.set(key, maps);
+  return maps;
+}
+
+/** Anisotropic taps of the pedal print, which lies on the floor at a slant from every play camera. */
+const STOMPBOX_PRINT_ANISOTROPY = 4;
+/** In the lowest quality tier the print is allowed to blur a little sooner. */
+const STOMPBOX_PRINT_ANISOTROPY_MINIMAL = 1;
+let stompboxPrintAnisotropy = STOMPBOX_PRINT_ANISOTROPY;
+const STOMPBOX_KEY = 'stompbox';
+
+/**
+ * Filters the pedal print for a quality tier. A texture takes a new anisotropy only with its next
+ * upload, so a change uploads the print again (no shader is compiled); called when the tier changes.
+ */
+export function setStompboxMinimalTier(minimal: boolean): void {
+  stompboxPrintAnisotropy = minimal ? STOMPBOX_PRINT_ANISOTROPY_MINIMAL : STOMPBOX_PRINT_ANISOTROPY;
+  const maps = cache.get(STOMPBOX_KEY) as PbrMaterialMaps | undefined;
+  const print = maps?.map;
+  if (!print || print.anisotropy === stompboxPrintAnisotropy) return;
+  print.anisotropy = stompboxPrintAnisotropy;
+  print.needsUpdate = true;
+}
+
+/**
+ * Where the parts of a stompbox lie on its atlas ({@link getStompboxTextures}), in rows from the
+ * top of the picture: the view from above (far edge up), then the strips its walls and the skirts
+ * of its knobs are wrapped with.
+ */
+export const STOMPBOX_ATLAS = {
+  width: 512,
+  height: 1024,
+  top: { from: 0, to: 768 },
+  jackWall: { from: 768, to: 896 },
+  plainWall: { from: 896, to: 960 },
+  knobSkirt: { from: 960, to: 1024 },
+} as const;
+
+/** What the atlas is drawn for: a 200 x 300 mm enclosure seen from above, knobs far, footswitch near. */
+export const STOMPBOX_LAYOUT = {
+  halfWidth: 0.1,
+  halfDepth: 0.15,
+  height: 0.046,
+  /** Width of the chamfer round the top face; the walls end this far below it. */
+  bevel: 0.007,
+  /** Knob centres across the box and their distance from its middle toward the far edge. */
+  knobXs: [-0.055, 0, 0.055],
+  knobZ: 0.1,
+  knobRadius: 0.017,
+  ledZ: 0.015,
+  ledRadius: 0.011,
+  footswitchZ: -0.1,
+  footswitchRadius: 0.02,
+  /** Height of the jack sockets above the base and their place along the side walls. */
+  jackY: 0.021,
+  jackZ: 0.035,
+} as const;
+
+/**
+ * Painted die-cast effect pedal. Everything is drawn in black and white: the enclosure is white
+ * and takes its enamel colour from the instance, the screen print, knobs and sockets stay black.
+ */
+export function getStompboxTextures(): PbrMaterialMaps {
+  const key = STOMPBOX_KEY;
+  const hit = cache.get(key) as PbrMaterialMaps | undefined;
+  if (hit) return hit;
+
+  const { width: W, height: H, top, jackWall, knobSkirt } = STOMPBOX_ATLAS;
+  const L = STOMPBOX_LAYOUT;
+  const random = seededRandom(9031);
+  const [colC, col] = makeCanvas(W, H);
+  const [, hgt] = makeCanvas(W, H);
+  const [rC, rgh] = makeCanvas(W, H);
+
+  const ENAMEL_ROUGHNESS = 0.24;
+  const INK_ROUGHNESS = 0.5;
+  const KNOB_ROUGHNESS = 0.38;
+  const grey = (value: number): string => {
+    const v = Math.round(THREE.MathUtils.clamp(value, 0, 1) * 255);
+    return `rgb(${v},${v},${v})`;
+  };
+  const INK = grey(0.05);
+
+  col.fillStyle = '#ffffff';
+  col.fillRect(0, 0, W, H);
+  hgt.fillStyle = grey(0.5);
+  hgt.fillRect(0, 0, W, H);
+  rgh.fillStyle = grey(ENAMEL_ROUGHNESS);
+  rgh.fillRect(0, 0, W, H);
+
+  // Orange peel of a sprayed enamel, and the haze of a floor's dust where the gloss has gone
+  const peel = new Float32Array(W * H);
+  addValueNoise(
+    peel,
+    W,
+    H,
+    [
+      { cellsX: 64, cellsY: 128, weight: 0.7 },
+      { cellsX: 8, cellsY: 16, weight: 0.3 },
+    ],
+    random
+  );
+  const haze = new Float32Array(W * H);
+  addValueNoise(
+    haze,
+    W,
+    H,
+    [
+      { cellsX: 5, cellsY: 10, weight: 0.65 },
+      { cellsX: 20, cellsY: 40, weight: 0.35 },
+    ],
+    random
+  );
+  const peelImage = hgt.getImageData(0, 0, W, H);
+  const hazeImage = rgh.getImageData(0, 0, W, H);
+  for (let i = 0; i < W * H; i++) {
+    const h = 128 + (peel[i] - 0.5) * 22;
+    const r = (ENAMEL_ROUGHNESS + Math.max(0, haze[i] - 0.45) * 0.3) * 255;
+    for (let c = 0; c < 3; c++) {
+      peelImage.data[i * 4 + c] = h;
+      hazeImage.data[i * 4 + c] = r;
+    }
+  }
+  hgt.putImageData(peelImage, 0, 0);
+  rgh.putImageData(hazeImage, 0, 0);
+
+  // --- View from above ---------------------------------------------------------------------------
+  const topRows = top.to - top.from;
+  const pxPerM = W / (2 * L.halfWidth);
+  // The player reads the print from the near edge, looking along +Z: the picture's right is -X
+  const px = (x: number): number => (L.halfWidth - x) * pxPerM;
+  const py = (z: number): number => top.from + ((L.halfDepth - z) / (2 * L.halfDepth)) * topRows;
+  const each = (draw: (ctx: CanvasRenderingContext2D, isColor: boolean) => void): void => {
+    draw(col, true);
+    draw(rgh, false);
+  };
+  /** Screen print: black on the enamel, and duller than it. */
+  const print = (draw: (ctx: CanvasRenderingContext2D) => void): void =>
+    each((ctx, isColor) => {
+      ctx.fillStyle = ctx.strokeStyle = isColor ? INK : grey(INK_ROUGHNESS);
+      draw(ctx);
+    });
+
+  // Scuffs from shoes around the footswitch
+  rgh.lineCap = 'round';
+  for (let i = 0; i < 70; i++) {
+    const x = px((random() - 0.5) * 0.17);
+    const y = py(L.footswitchZ + (random() - 0.5) * 0.09);
+    const angle = (random() - 0.5) * 1.2;
+    const length = 6 + random() * 26;
+    rgh.strokeStyle = `rgba(150,150,150,${0.12 + random() * 0.2})`;
+    rgh.lineWidth = 0.6 + random() * 1.6;
+    rgh.beginPath();
+    rgh.moveTo(x, y);
+    rgh.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
+    rgh.stroke();
+  }
+
+  // Drawn from arcs: the canvas's own rounded rectangle is missing in browsers only a few years old
+  const frame = (ctx: CanvasRenderingContext2D, inset: number, radius: number): void => {
+    const x0 = inset;
+    const y0 = top.from + inset;
+    const x1 = W - inset;
+    const y1 = top.to - inset;
+    ctx.beginPath();
+    ctx.moveTo(x0 + radius, y0);
+    ctx.arcTo(x1, y0, x1, y1, radius);
+    ctx.arcTo(x1, y1, x0, y1, radius);
+    ctx.arcTo(x0, y1, x0, y0, radius);
+    ctx.arcTo(x0, y0, x1, y0, radius);
+    ctx.closePath();
+    ctx.stroke();
+  };
+  print((ctx) => {
+    ctx.lineWidth = 4;
+    frame(ctx, 30, 26);
+    ctx.lineWidth = 1.5;
+    frame(ctx, 39, 19);
+  });
+
+  const knobPx = L.knobRadius * pxPerM;
+  const KNOB_LABELS = ['LEVEL', 'TONE', 'GAIN'];
+  const SCALE_FROM = Math.PI * 0.75;
+  const SCALE_SWEEP = Math.PI * 1.5;
+  const SCALE_TICKS = 11;
+  L.knobXs.forEach((x, k) => {
+    const cx = px(x);
+    const cy = py(L.knobZ);
+    print((ctx) => {
+      for (let t = 0; t < SCALE_TICKS; t++) {
+        const a = SCALE_FROM + (t / (SCALE_TICKS - 1)) * SCALE_SWEEP;
+        const major = t % 5 === 0;
+        ctx.lineWidth = major ? 3.2 : 2;
+        ctx.lineCap = 'butt';
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * (knobPx + 9), cy + Math.sin(a) * (knobPx + 9));
+        ctx.lineTo(cx + Math.cos(a) * (knobPx + (major ? 21 : 16)), cy + Math.sin(a) * (knobPx + (major ? 21 : 16)));
+        ctx.stroke();
+      }
+      ctx.font = '700 19px "Arial Narrow", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(KNOB_LABELS[k], cx, cy + knobPx + 40);
+    });
+    // The knob itself: a black cap whose pointer takes the enamel's colour
+    const pointer = SCALE_FROM + SCALE_SWEEP * [0.72, 0.5, 0.34][k];
+    each((ctx, isColor) => {
+      ctx.fillStyle = isColor ? grey(0.045) : grey(KNOB_ROUGHNESS);
+      ctx.beginPath();
+      ctx.arc(cx, cy, knobPx + 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = isColor ? '#ffffff' : grey(0.3);
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(pointer) * knobPx * 0.3, cy + Math.sin(pointer) * knobPx * 0.3);
+      ctx.lineTo(cx + Math.cos(pointer) * knobPx * 0.86, cy + Math.sin(pointer) * knobPx * 0.86);
+      ctx.stroke();
+    });
+    // A shallow dish in the cap, so that it does not shade like a coin
+    const dish = hgt.createRadialGradient(cx, cy, 0, cx, cy, knobPx);
+    dish.addColorStop(0, grey(0.4));
+    dish.addColorStop(0.8, grey(0.5));
+    dish.addColorStop(1, grey(0.62));
+    hgt.fillStyle = dish;
+    hgt.beginPath();
+    hgt.arc(cx, cy, knobPx + 1.5, 0, Math.PI * 2);
+    hgt.fill();
+  });
+
+  // Lamp bezel and the nut under the footswitch: black rings the separate lamp and switch sit in
+  for (const [z, radius, rim] of [
+    [L.ledZ, L.ledRadius, 9],
+    [L.footswitchZ, L.footswitchRadius, 13],
+  ] as const) {
+    const cx = px(0);
+    const cy = py(z);
+    const r = radius * pxPerM;
+    each((ctx, isColor) => {
+      ctx.fillStyle = isColor ? grey(0.07) : grey(0.32);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + rim, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    const ring = hgt.createRadialGradient(cx, cy, r, cx, cy, r + rim);
+    ring.addColorStop(0, grey(0.78));
+    ring.addColorStop(0.7, grey(0.74));
+    ring.addColorStop(1, grey(0.5));
+    hgt.fillStyle = ring;
+    hgt.beginPath();
+    hgt.arc(cx, cy, r + rim, 0, Math.PI * 2);
+    hgt.fill();
+  }
+
+  print((ctx) => {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const logoY = (py(L.ledZ) + py(L.footswitchZ)) / 2 - 6;
+    ctx.font = 'italic 900 62px "Arial Black", Arial, sans-serif';
+    ctx.fillText('SHREDDER', W / 2, logoY, W - 110);
+    ctx.beginPath();
+    ctx.moveTo(74, logoY + 44);
+    ctx.lineTo(W - 62, logoY + 36);
+    ctx.lineTo(W - 66, logoY + 46);
+    ctx.lineTo(72, logoY + 52);
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = '700 20px Arial, sans-serif';
+    ctx.fillText('S T A G E   S E R I E S', W / 2, logoY + 78);
+    ctx.font = '700 17px "Arial Narrow", Arial, sans-serif';
+    ctx.fillText('CHECK', W / 2, py(L.ledZ) - L.ledRadius * pxPerM - 24);
+    const jackRow = py(L.jackZ);
+    ctx.textAlign = 'left';
+    ctx.fillText('OUTPUT', 52, jackRow);
+    ctx.textAlign = 'right';
+    ctx.fillText('INPUT', W - 52, jackRow);
+  });
+
+  // --- Walls -------------------------------------------------------------------------------------
+  // Side walls: the picture's width is the box's depth, far edge on the left
+  const jackRows = jackWall.to - jackWall.from;
+  const jackX = ((L.halfDepth - L.jackZ) / (2 * L.halfDepth)) * W;
+  const wallHeight = L.height - L.bevel;
+  const jackY = jackWall.to - (L.jackY / wallHeight) * jackRows;
+  const wallPxX = W / (2 * L.halfDepth);
+  const wallPxY = jackRows / wallHeight;
+  for (const [radius, tone, roughness, level] of [
+    [0.0095, 0.07, 0.34, 0.8],
+    [0.0048, 0.01, 0.6, 0.2],
+  ] as const) {
+    for (const [ctx, style] of [
+      [col, grey(tone)],
+      [rgh, grey(roughness)],
+      [hgt, grey(level)],
+    ] as const) {
+      ctx.fillStyle = style;
+      ctx.beginPath();
+      ctx.ellipse(jackX, jackY, radius * wallPxX, radius * wallPxY, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Knob skirts: black, knurled
+  col.fillStyle = grey(0.045);
+  col.fillRect(0, knobSkirt.from, W, knobSkirt.to - knobSkirt.from);
+  rgh.fillStyle = grey(KNOB_ROUGHNESS + 0.08);
+  rgh.fillRect(0, knobSkirt.from, W, knobSkirt.to - knobSkirt.from);
+  const KNURLS = 32;
+  for (let k = 0; k < KNURLS; k++) {
+    const x0 = (k / KNURLS) * W;
+    const ridge = hgt.createLinearGradient(x0, 0, x0 + W / KNURLS, 0);
+    ridge.addColorStop(0, grey(0.3));
+    ridge.addColorStop(0.5, grey(0.75));
+    ridge.addColorStop(1, grey(0.3));
+    hgt.fillStyle = ridge;
+    hgt.fillRect(x0, knobSkirt.from, W / KNURLS, knobSkirt.to - knobSkirt.from);
+  }
+  const maps: PbrMaterialMaps = {
+    map: finalizeTexture(colC, true),
+    normalMap: buildNormalFromHeight(hgt.getImageData(0, 0, W, H).data, W, H, 1.6),
+    roughnessMap: finalizeTexture(rC, false),
+  };
+  // A pedal on the floor is seen at a slant, but only its print needs to stay sharp
+  maps.map.anisotropy = stompboxPrintAnisotropy;
+  maps.normalMap.anisotropy = maps.roughnessMap.anisotropy = 1;
   cache.set(key, maps);
   return maps;
 }

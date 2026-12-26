@@ -7,14 +7,18 @@ import { DRUM_RISER, DRUM_RUG, mergeStaticMeshesByMaterial } from './DrumKitBuil
 import { getFollowSpotHangPoint, getTrussClearance, STAGE_MARKS, STAGE_RIG, type StageLightRig } from './StageLighting';
 import {
   getBrickWallTextures,
+  getCabinetCoatingTextures,
   getContactShadowTexture,
   getNightSkyTexture,
   getSpeakerGrilleTextures,
   getStageCurtainTextures,
   getStageWearTexture,
+  getStompboxTextures,
   getTourBannerTexture,
   STAGE_DECK_UV_PITCH_M,
   STAGE_WEAR_EXTENT,
+  STOMPBOX_ATLAS,
+  STOMPBOX_LAYOUT,
 } from './StageTextures';
 
 export interface ArenaPedalPad {
@@ -68,6 +72,8 @@ const SPOT_TOWER_BAYS = 5;
 const SPOT_TOWER_PLATFORM_DROP_M = 1.9;
 /** The crowd keeps this far (metres) from the tower's legs. */
 const SPOT_TOWER_CLEARANCE_M = 0.45;
+/** Share of a preset's signal colour its pedal is enamelled with: the full colour would glow under the key light. */
+const PEDAL_ENAMEL_GAIN = 0.5;
 
 // Shared unit primitives: instanced everywhere, created once, never disposed.
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -76,6 +82,7 @@ const UNIT_TUBE = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
 const UNIT_SPHERE = new THREE.SphereGeometry(1, 10, 8);
 const UNIT_DECAL = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 const WEDGE_MONITOR = createWedgeMonitorGeometry();
+const STOMPBOX = createStompboxGeometry();
 const FAR_CROWD_FIGURE = createFarCrowdFigureGeometry();
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -110,6 +117,93 @@ function createWedgeMonitorGeometry(): THREE.BufferGeometry {
   geo.rotateY(-Math.PI / 2);
   geo.translate(0.42, 0, 0);
   return geo;
+}
+
+/**
+ * Effect pedal: a die-cast enclosure with a chamfered top and its three knobs, laid on the atlas of
+ * {@link getStompboxTextures}. Origin at the middle of its base; the knobs are on the +Z side.
+ */
+function createStompboxGeometry(): THREE.BufferGeometry {
+  const L = STOMPBOX_LAYOUT;
+  const A = STOMPBOX_ATLAS;
+  const w = L.halfWidth;
+  const d = L.halfDepth;
+  const h = L.height;
+  const b = L.bevel;
+  /** Texels a strip is entered by, so that filtering does not reach its neighbour. */
+  const INSET = 2;
+  const vOfRow = (row: number): number => 1 - row / A.height;
+  const stripV = (strip: { from: number; to: number }, t: number): number =>
+    vOfRow(strip.to - INSET - t * (strip.to - strip.from - 2 * INSET));
+  // Seen from above with the far edge up; the picture's right is -X (see the atlas)
+  const topU = (x: number): number => (w - x) / (2 * w);
+  const topV = (z: number): number => vOfRow(A.top.from + ((d - z) / (2 * d)) * (A.top.to - A.top.from));
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const normal = new THREE.Vector3();
+  const edgeA = new THREE.Vector3();
+  const edgeB = new THREE.Vector3();
+  /** A flat quad, counter-clockwise seen from outside; `uv` maps each corner. */
+  const quad = (corners: ReadonlyArray<readonly [number, number, number]>, uv: (x: number, y: number, z: number) => readonly [number, number]): void => {
+    const base = positions.length / 3;
+    edgeA.set(corners[1][0] - corners[0][0], corners[1][1] - corners[0][1], corners[1][2] - corners[0][2]);
+    edgeB.set(corners[2][0] - corners[0][0], corners[2][1] - corners[0][1], corners[2][2] - corners[0][2]);
+    normal.crossVectors(edgeA, edgeB).normalize();
+    for (const [x, y, z] of corners) {
+      positions.push(x, y, z);
+      normals.push(normal.x, normal.y, normal.z);
+      uvs.push(...uv(x, y, z));
+    }
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  const fromAbove = (x: number, _y: number, z: number): readonly [number, number] => [topU(x), topV(z)];
+
+  const wallTop = h - b;
+  const ti = w - b;
+  const di = d - b;
+  quad([[-ti, h, di], [ti, h, di], [ti, h, -di], [-ti, h, -di]], fromAbove);
+  // Chamfers, mitred at the corners
+  quad([[ti, h, di], [-ti, h, di], [-w, wallTop, d], [w, wallTop, d]], fromAbove);
+  quad([[-ti, h, -di], [ti, h, -di], [w, wallTop, -d], [-w, wallTop, -d]], fromAbove);
+  quad([[ti, h, -di], [ti, h, di], [w, wallTop, d], [w, wallTop, -d]], fromAbove);
+  quad([[-ti, h, di], [-ti, h, -di], [-w, wallTop, -d], [-w, wallTop, d]], fromAbove);
+  // Walls: the two long ones carry the jack sockets
+  const jackWall = (_x: number, y: number, z: number): readonly [number, number] => [(d - z) / (2 * d), stripV(A.jackWall, y / wallTop)];
+  const plainWall = (x: number, y: number): readonly [number, number] => [(x + w) / (2 * w), stripV(A.plainWall, y / wallTop)];
+  quad([[w, 0, -d], [w, wallTop, -d], [w, wallTop, d], [w, 0, d]], jackWall);
+  quad([[-w, 0, d], [-w, wallTop, d], [-w, wallTop, -d], [-w, 0, -d]], jackWall);
+  quad([[w, 0, d], [w, wallTop, d], [-w, wallTop, d], [-w, 0, d]], plainWall);
+  quad([[-w, 0, -d], [-w, wallTop, -d], [w, wallTop, -d], [w, 0, -d]], plainWall);
+
+  const enclosure = new THREE.BufferGeometry();
+  enclosure.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  enclosure.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  enclosure.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  enclosure.setIndex(indices);
+
+  const KNOB_HEIGHT = 0.018;
+  const KNOB_TAPER = 0.9;
+  const parts = [enclosure];
+  for (const x of L.knobXs) {
+    const knob = new THREE.CylinderGeometry(L.knobRadius * KNOB_TAPER, L.knobRadius, KNOB_HEIGHT, 20, 1, true);
+    const cap = new THREE.CircleGeometry(L.knobRadius * KNOB_TAPER, 20).rotateX(-Math.PI / 2).translate(0, KNOB_HEIGHT / 2, 0);
+    for (const part of [knob, cap]) {
+      part.translate(x, h + KNOB_HEIGHT / 2, L.knobZ);
+      const position = part.attributes.position;
+      const uv = part.attributes.uv;
+      for (let i = 0; i < position.count; i++) {
+        if (part === cap) uv.setXY(i, topU(position.getX(i)), topV(position.getZ(i)));
+        else uv.setY(i, stripV(A.knobSkirt, uv.getY(i)));
+      }
+      parts.push(part);
+    }
+  }
+  const merged = mergeGeometries(parts);
+  for (const part of parts) part.dispose();
+  return merged;
 }
 
 /** ~70-triangle standing figure (torso capsule + head) that reads as a person at 10 m+ in haze. */
@@ -352,7 +446,7 @@ class ArenaKit {
     this.push(UNIT_DECAL, material, undefined, 0xffffff, strength, 1);
   }
 
-  /** Instance of an arbitrary shared geometry with yaw + uniform scale (wedges, crowd figures). */
+  /** Instance of an arbitrary shared geometry with yaw + uniform scale (wedges, pedals, crowd figures). */
   public instance(
     geometry: THREE.BufferGeometry,
     material: THREE.Material,
@@ -361,12 +455,13 @@ class ArenaKit {
     z: number,
     yaw = 0,
     scale = 1,
-    tintHex?: number
+    tintHex?: number,
+    parent?: THREE.Matrix4
   ): void {
     this.pos.set(x, y, z);
     this.scale.setScalar(scale);
     this.quat.setFromAxisAngle(Y_AXIS, yaw);
-    this.push(geometry, material, undefined, tintHex);
+    this.push(geometry, material, parent, tintHex);
   }
 
   /**
@@ -547,11 +642,36 @@ export function buildConcertArena(
   const skirtMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x08080a, roughness: 0.96, metalness: 0.0 }));
   const steelMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x1c1e22, metalness: 0.8, roughness: 0.42 }), true);
   const barrierMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x6c7179, metalness: 0.75, roughness: 0.5 }));
-  const trussMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x8c9097, metalness: 0.85, roughness: 0.36 }));
-  const cabMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x121214, roughness: 0.86, metalness: 0.05 }), true);
+  // Mill-finish aluminium: all metal and bright, with a soft highlight instead of a mirror's
+  const trussMat = kit.material(new THREE.MeshStandardMaterial({ color: 0xc3c7cc, metalness: 1, roughness: 0.42 }));
+  // Cabinets and pedals fill the texture slots of the speaker grilles and so run on their program
+  const coatingMaps = getCabinetCoatingTextures();
+  const cabMat = kit.material(
+    new THREE.MeshStandardMaterial({
+      map: coatingMaps.map,
+      normalMap: coatingMaps.normalMap,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughnessMap: coatingMaps.roughnessMap,
+      color: 0x141416,
+      roughness: 1,
+      metalness: 0.05,
+    }),
+    true
+  );
   const rubberMat = kit.material(new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: 0.6, metalness: 0.05 }));
   const chromeMat = kit.material(new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.92, roughness: 0.2 }));
-  const pedalMat = kit.material(new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.55, roughness: 0.42 }), true);
+  const stompboxMaps = getStompboxTextures();
+  const pedalMat = kit.material(
+    new THREE.MeshStandardMaterial({
+      map: stompboxMaps.map,
+      normalMap: stompboxMaps.normalMap,
+      normalScale: new THREE.Vector2(0.6, 0.6),
+      roughnessMap: stompboxMaps.roughnessMap,
+      roughness: 1,
+      metalness: 0,
+    }),
+    true
+  );
   const grilleMaps = getSpeakerGrilleTextures();
   const grilleMat = kit.material(
     new THREE.MeshStandardMaterial({
@@ -823,7 +943,8 @@ export function buildConcertArena(
     }
     const towerSide = SPOT_TOWER_HALF_M * 2;
     const platformY = spotHang.y - SPOT_TOWER_PLATFORM_DROP_M;
-    kit.box(skirtMat, towerSide + 0.1, 0.08, towerSide + 0.1, 0, platformY, towerZ);
+    // A little wider than the legs' outer faces, which it would otherwise share a plane with
+    kit.box(skirtMat, towerSide + 0.12, 0.08, towerSide + 0.12, 0, platformY, towerZ);
     kit.box(skirtMat, towerSide + 0.3, 0.06, towerSide + 0.3, 0, spotHang.y + 0.1, towerZ);
     kit.box(skirtMat, towerSide, SPOT_TOWER_PLATFORM_DROP_M, 0.04, 0, platformY + SPOT_TOWER_PLATFORM_DROP_M / 2, towerZ + SPOT_TOWER_HALF_M);
     const towerClear = SPOT_TOWER_HALF_M + SPOT_TOWER_CLEARANCE_M;
@@ -1059,19 +1180,16 @@ export function buildConcertArena(
     { key: 'lead', x: 0.78 },
   ];
   const pedalPads: ArenaPedalPad[] = [];
-  const ledGeometry = new THREE.SphereGeometry(0.011, 8, 6);
+  const ledGeometry = new THREE.SphereGeometry(STOMPBOX_LAYOUT.ledRadius, 8, 6);
   const pedalTint = new THREE.Color();
-  const PEDAL_H = 0.046;
-  const pedalTop = BOARD_THICKNESS + PEDAL_H;
+  const PEDAL_Z = 0.22;
+  const pedalTop = BOARD_THICKNESS + STOMPBOX_LAYOUT.height;
   for (const item of pedalLayout) {
     const presetColor = new THREE.Color(AMP_PRESETS[item.key].color);
-    pedalTint.copy(presetColor).multiplyScalar(0.55);
-    kit.box(pedalMat, 0.2, PEDAL_H, 0.3, item.x, BOARD_THICKNESS + PEDAL_H / 2, 0.22, undefined, board, pedalTint.getHex());
-    // Footswitch on the player side, knobs on the far side
-    kit.cylinder(chromeMat, 0.02, 0.02, item.x, pedalTop + 0.01, 0.12, undefined, board);
-    for (const kx of [-0.055, 0, 0.055]) {
-      kit.cylinder(rubberMat, 0.017, 0.018, item.x + kx, pedalTop + 0.009, 0.32, undefined, board);
-    }
+    pedalTint.copy(presetColor).multiplyScalar(PEDAL_ENAMEL_GAIN);
+    kit.instance(STOMPBOX, pedalMat, item.x, BOARD_THICKNESS, PEDAL_Z, 0, 1, pedalTint.getHex(), board);
+    // Footswitch on the player side; the knobs on the far side are part of the enclosure's mesh
+    kit.cylinder(chromeMat, STOMPBOX_LAYOUT.footswitchRadius, 0.02, item.x, pedalTop + 0.01, PEDAL_Z + STOMPBOX_LAYOUT.footswitchZ, undefined, board);
     // Patch lead hopping to the next pedal
     if (item.x < 0.7) kit.box(rubberMat, 0.19, 0.012, 0.012, item.x + 0.195, BOARD_THICKNESS + 0.012, 0.3, undefined, board);
 
@@ -1079,7 +1197,7 @@ export function buildConcertArena(
       ledGeometry,
       kit.material(new THREE.MeshStandardMaterial({ color: presetColor, emissive: presetColor, emissiveIntensity: 1.8 }))
     );
-    led.position.set(item.x, pedalTop + 0.004, 0.235);
+    led.position.set(item.x, pedalTop + 0.004, PEDAL_Z + STOMPBOX_LAYOUT.ledZ);
     boardGroup.add(led);
     pedalPads.push({ preset: item.key, x: item.x, z: BOARD_Z, led });
   }
