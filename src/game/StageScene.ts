@@ -455,8 +455,8 @@ export class StageScene {
   /**
    * Prepares the GPU for everything the stage shows at first, without ever blocking the main
    * thread: shader programs are created up front and linked by the driver in parallel while
-   * textures are uploaded in slices, then every object (including the hidden POV rig and close-up
-   * guitar) is drawn once off-view so the first real frame of any mode has nothing left to set up.
+   * textures are uploaded in slices, then every object (including the close-up guitar) is drawn
+   * once off-view so the first real frame of any mode has nothing left to set up.
    * `onProgress` receives a 0..1 fraction that only ever increases.
    */
   public async warmupFullPipeline(onProgress: (fraction: number) => void = () => {}): Promise<void> {
