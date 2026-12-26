@@ -1,0 +1,2 @@
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 900 node shots.cjs 5195 out/b2 K,E,P
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 600 node spec.cjs 5295 out/spec_trunk.json && timeout 600 node spec.cjs 5195 out/spec_mine.json

@@ -89,3 +89,49 @@ that the track can be released on top of it.
 ## Interrupted Dec 26 08:08 UTC (the user paused the job to keep credits for other work)
 - Published before the stop: ac73076, 8567ede, 638a0a6, bdec66d, 6198826 (items A1-A3, B5/B7 first version, elbow, look pitch). On top: c7bd063 = checkpoint of uncommitted work, unverified. NOTE: the trunk moved to bcb6266 (loading work) while you worked: merge it in first.
 - Servers stopped, worktrees removed (also the trunk checkout).
+
+## Successor, Dec 26 12:40 UTC onward (same worktree path; dev 5184, trunk bcb6266 served on 5284 from fret-6/trunk: REMOVE both at the end)
+- Merged trunk bcb6266 into the track (cda407e): one conflict in StageScene's resize handler (trunk dropped invalidateThumbLayout; kept followWatchedGuitar). tsc, build clean; logic test (gate-5b's adapted copy = fret-6/logic5.cjs PORT) 83/83 (logic4.log).
+- Harness tools (h.cjs, v/h.cjs) patched for the merged AssetLoader (loadFirstScreenBundle + getGuitar x7). mfull is bit-identical before/after the merge.
+- B6, published 083efcd: CHANGE_CLEARANCE 2 mm for fingers crossing the board, 1 mm (CHANGE_CLEARANCE_ROUND_EDGE) for the round-the-edge detours.
+  runC alex/strat 200 changes: trunk | 1 mm everywhere (C_final) | 2 mm everywhere (C_cl2) | two clearances (C_hy):
+  skin >1 mm below a string top 14 (max 2.3) | 2 (3.1) | 3 (3.7) | 2 (3.1); dragging (>8 mm travel, <2 mm lift) 38 | 52 | 29 | 29; mesh 7 | 3 | 4 (6.0) | 3.
+- B6/B7, published 9e17320: the remaining cases were all alex's little finger in A, which waited curled BESIDE the neck (dbg_idle.cjs: over the board
+  it reaches 7.2 mm with the knuckle at its open stop, 1.8 mm short of the 9 mm hover, and knuckleForHeight never returned the stop itself).
+  Fix: knuckleForHeight counts KNUCKLE_MIN among the nearest; a fingertip up to HOVER_HEIGHT - HOVER_HEIGHT_MIN (3 mm) short of the usual height hovers.
+  C_h2.json (alex/strat): below a string top 0 fingers (trunk 14), finger skin in mesh 0 changes (trunk 7), dragging 27 (38), largest joint step 19.5 deg (40.3),
+  first-frame tip step 13.4 mm (17.8), rise max 20.6 mm (trunk 19.6; one finger over 20: E5>F5 ring), no round-the-edge detours used at all.
+  m_tp_h2/m_fp_h2 vs e19: 26 idle fingers changed; 5 came from beside the neck to over the board (alex strat/classical A, devon sunburst A, chloe strat Dm,
+  maya ibanez C), ~14 went from knuckle -10 to -15 with more clearance, 3 went hover -> bent back (devon sunburst G5 High, maya sunburst Em, maya ibanez E5 High).
+  msum: hover/back/beside 550/39/59 -> 547/44/57 (msum counts a curled finger beside the neck with knuckle <= -8 as "back"); bad idle poses 97 -> 100 (trunk 151); ov>3 22 -> 21; rest equal.
+- chain9.sh = final validation on 9e17320 (pictures + numbers in fret-6/fin/): progress in chain9.progress.
+- !! FOUND 13:40: runC had only ever been run on alex/strat (gates and predecessor). With lib5.cjs (below) on maya/acoustic and chloe/classical the track
+  (9e17320) was WORSE than the trunk: maya/acoustic finger skin in the mesh mid-change 12 -> 56 changes (max 4.0 -> 10.4 mm), below a string top 65 -> 85,
+  round-the-edge detours 22 -> 52; chloe/classical below 33 -> 53, max mesh 7.0 -> 10.5. Cause: since 638a0a6 an idle finger with no place over the board
+  (hand low, little finger's tip 1..16 mm beyond the treble edge) is "held" hooked in under the neck (knuckle 35/60 deg), not floating beside the board as on the trunk.
+  The clearance variants (1/1, 2/2, 2/1 mm) make no difference to this (C_*_v1/v2/v3.json).
+  FIX published (see git log "Keep unused fingers where the next chord can take them from"): IDLE_KNUCKLES starts with 10 deg; HOVER_BEYOND_EDGE 0.5 tip radius still over
+  the board; hover candidates beside the board allowed at 1 unit per tip radius out; held poses pay 1 unit per 10 mm the tip is below the strings.
+  sumC2.cjs table (below>1 mm / mesh changes (max) / dragging / rise>20 / largest step / round-the-edge detours):
+    alex/strat      trunk 14 / 7 (4.9) / 38 / 0 / 40.3 / 2      now 0 / 0 / 27 / 1 (20.6) / 19.5 / 0
+    maya/acoustic   trunk 65 / 12 (4.0) / 114 / 8 / 29.4 / 22   now 57 / 15 (4.5) / 107 / 5 / 39.1 / 12     (mesh 12 -> 15 and step 29.4 -> 39.1: WRONG WAY)
+    chloe/classical trunk 33 / 14 (7.0) / 82 / 3 / 27.9 / 8     now 38 / 0 / 37 / 0 / 36.5 / 4             (below 33 -> 38 and step 27.9 -> 36.5: WRONG WAY)
+  Only 3 of 28 pairs measured for chord changes. m_tp_fin/m_fp_fin = final poses: idle hover/back/beside 561/59/28 (trunk 489/97/66), bad idle poses 86 (151); rest as e19.
+- C10 addendum: SEARCH_TIME_MOST_SLOW_MS 12: a stretch may take 25 % of a long frame (dt from the hand's update, clamped 4..12 ms). Reason: fin/now_alex_A_square.jpg
+  showed the first chord after entering not yet taken >1 s after the key at SwiftShader frame rates.
+- TOOLS after the merge: tools/lib.cjs clicks guitars/characters with fixed waits; since the loading work a pick before its turn is applied LATE, so real-page tools
+  measured the wrong guitar/character (fin/ results of clipscan, runC maya are INVALID; fin2/ and fin3/ are valid). Use fret-6/lib5.cjs (visits every guitar/character
+  once and waits; LIB5_GUITARS/LIB5_CHARS restrict) = *5.cjs copies of the tools. The performance mark shredder:background-idle comes too early to wait on.
+- chain13.sh = final checks on the published head (fin3/): mfull, slice 20 fps + 60 fps, logic, chords sheets, strip, perf6 x4, pick walk, leak.
+
+## FINAL STATE Dec 26 14:30 UTC: wf/fret = 7a0a53c (trunk bcb6266 merged in). Servers stopped, trunk checkout removed.
+Checks on 7a0a53c (fin3/, lib5 tools): logic 83/83; tsc, build clean; mfull = m_tp_fin/m_fp_fin; slice 60 fps: search <= 4.3 ms/frame, chord before its turn starts
+after 6 frames, D 0; slice 20 fps: <= 12.1 ms per 50 ms frame, starts after 4 frames; pick walk 0/48 failing (stand/run/ibanez 0 failing on 9e17320 + budget change, fin/);
+thigh worst 0 mm (fin/); clip 960x600 and 360x740: 0 cuts (fin2/, on 9e17320); leak: rounds 1-3 identical, glError 0; perf3 (fin/, cand vs trunk in one browser): frame
+ratio fastest quarter 0.95..1.02, programs 52 = 52; perf6 GuitaristCharacter.update median 0.5-0.6 ms now, 0.3-0.6 trunk (bimodal with machine load).
+Pictures looked at: fin3/now_square.jpg, fin3/now_eye.jpg (A B7 E Em Am x 4 characters), fin3/now_strip.jpg + fin/trunk_strip.jpg (A>F#5, A>Am, E>Am),
+fin2/now_sizes.jpg (six window sizes), fin2/now_bass.jpg (bass x 4 characters), a3/now_rhythm.jpg (rhythm panel, from 8567ede, not re-shot after the merge).
+OPEN (most visible first): chord changes only measured on 3 of 28 pairs, maya/acoustic still 57 fingers below a string top (trunk 65) and 15 mesh changes (trunk 12);
+A and B7 fingers overlap (A 21/24 poses > 1.5 mm, max 7.1); first-person wrist flexion > 65 deg in 442 poses; skin tears at a bent knuckle visible from the eyes
+(chloe A and B7, maya B7 in fin3/now_eye.jpg; not compared with the trunk); A4, C11 not done (evidence above); alex/strat/F barre gap 1.02 mm unchanged;
+pad 3.0 mm off target devon/sunburst/C; thumb gap chloe/classical/A5 6.0 mm, alex/strat/G5 High 1.7 mm; rhythm sheet not re-shot after the merge (logic test covers the panel class).

@@ -1,0 +1,22 @@
+node launch.cjs 5197 cand > ../launch_cand.log 2>&1
+node launch.cjs 5297 trunk > ../launch_trunk.log 2>&1
+node stage.cjs 5197 cand VD > ../stageVD_cand.log 2>&1
+node stage.cjs 5297 trunk VD > ../stageVD_trunk.log 2>&1
+node stage.cjs 5197 cand GM > ../stageGM_cand.log 2>&1
+node stage.cjs 5297 trunk GM > ../stageGM_trunk.log 2>&1
+node spec.cjs > ../spec.log 2>&1
+node boot.cjs http://localhost:5397/ ../dist_cand ../out/boot/cand1.json >> ../boot.log 2>&1; sleep 2; node boot.cjs http://localhost:5497/ ../dist_trunk ../out/boot/trunk1.json >> ../boot.log 2>&1
+node boot.cjs http://localhost:5497/ ../dist_trunk ../out/boot/trunk2.json >> ../boot.log 2>&1; sleep 2; node boot.cjs http://localhost:5397/ ../dist_cand ../out/boot/cand2.json >> ../boot.log 2>&1
+node boot.cjs http://localhost:5397/ ../dist_cand ../out/boot/cand3.json >> ../boot.log 2>&1; sleep 2; node boot.cjs http://localhost:5497/ ../dist_trunk ../out/boot/trunk3.json >> ../boot.log 2>&1
+node perf.cjs ../out/perf_full.json full 6 6 > ../perf_full.log 2>&1
+node perf.cjs ../out/perf_min.json minimal,reduced 6 4 > ../perf_min.log 2>&1
+node logic_test.cjs 5197 > ../logic.log 2>&1
+node /tmp/claude-0/s/767637191183/scratchpad/rc5/prodcheck.cjs http://localhost:5397/ ../out/prod > ../prod.log 2>&1
+node stage.cjs 5197 cand R > ../stageR_cand.log 2>&1
+node stage.cjs 5197 cand C > ../stageC_cand.log 2>&1
+node stage.cjs 5297 trunk C > ../stageC_trunk.log 2>&1
+node boot.cjs http://localhost:5497/ ../dist_trunk ../out/boot/trunk4.json >> ../boot.log 2>&1; sleep 2; node boot.cjs http://localhost:5397/ ../dist_cand ../out/boot/cand4.json >> ../boot.log 2>&1
+node boot.cjs http://localhost:5397/ ../dist_cand ../out/boot/cand5.json >> ../boot.log 2>&1; sleep 2; node boot.cjs http://localhost:5497/ ../dist_trunk ../out/boot/trunk5.json >> ../boot.log 2>&1
+node boot.cjs http://localhost:5497/ ../dist_trunk ../out/boot/trunk6.json >> ../boot.log 2>&1; sleep 2; node boot.cjs http://localhost:5397/ ../dist_cand ../out/boot/cand6.json >> ../boot.log 2>&1
+CAMS=0 node perf_rev.cjs ../out/perf_full_rev.json full 6 6 > ../perf_full_rev.log 2>&1
+node perf_rev.cjs ../out/perf_min_rev.json minimal 6 4 > ../perf_min_rev.log 2>&1

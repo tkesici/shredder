@@ -120,6 +120,18 @@ const W = +(process.env.VW || 960), H = +(process.env.VH || 600);
         for (const c of [0, 1, 2, 3]) { await cam(c); await det(`v_${v}_${c}`); }
       }
       await page.evaluate(() => document.querySelector('[data-stage-venue="hall"]').click()); await idle(); await cam(0);
+    } else if (part === 'E') {
+      // what polished metal has to reflect: a mirror ball, a satin one and a lacquered black one beside the lead, per venue
+      await cam(0);
+      await page.evaluate(() => { const { stageScene: s, THREE } = window.__shredder; const g = new THREE.Group(); g.name = '__probe';
+        const mk = (x, m) => { const o = new THREE.Mesh(new THREE.SphereGeometry(0.11, 48, 32), m); o.position.set(x, 1.25 + 1.15, 2.3); g.add(o); };
+        mk(-0.6, new THREE.MeshStandardMaterial({ color: 0xe0e2e6, metalness: 1, roughness: 0.05 })); mk(-0.3, new THREE.MeshStandardMaterial({ color: 0xe0e2e6, metalness: 1, roughness: 0.3 })); mk(0.9, new THREE.MeshStandardMaterial({ color: 0x050505, metalness: 0, roughness: 0.08 }));
+        s.scene.add(g); });
+      for (const v of ['hall', 'club', 'festival']) {
+        await page.evaluate((v) => document.querySelector(`[data-stage-venue="${v}"]`).click(), v); await idle();
+        await det(`e_${v}`, { cam: wc([0.1, Y + 1.35, 3.6], [0.05, Y + 1.15, 2.3], 40) });
+      }
+      await page.evaluate(() => { const s = window.__shredder.stageScene; const g = s.scene.getObjectByName('__probe'); s.scene.remove(g); document.querySelector('[data-stage-venue="hall"]').click(); }); await idle();
     } else if (part === 'P') {
       log.census = await page.evaluate(() => {
         const { stageScene: s } = window.__shredder; const r = s.engine.renderer; const props = r.properties;

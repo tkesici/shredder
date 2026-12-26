@@ -1,0 +1,6 @@
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 900 node t/logic_test.cjs 5195 > out/m/logic.log 2>&1
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && for i in 1 2; do timeout 300 node /tmp/claude-0/s/767637191183/scratchpad/wf/load-3/boot.cjs http://localhost:5395/ out/m/boot_cand_$i.json '{"autoEnter":true}' >> out/m/boot.log 2>&1; timeout 300 node /tmp/claude-0/s/767637191183/scratchpad/wf/load-3/boot.cjs http://localhost:5495/ out/m/boot_trunk_$i.json '{"autoEnter":true}' >> out/m/boot.log 2>&1; done
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 300 node /tmp/claude-0/s/767637191183/scratchpad/wf/load-3/boot.cjs http://localhost:5495/ out/m/boot_trunk_3.json '{"autoEnter":true}' >> out/m/boot.log 2>&1; timeout 300 node /tmp/claude-0/s/767637191183/scratchpad/wf/load-3/boot.cjs http://localhost:5395/ out/m/boot_cand_3.json '{"autoEnter":true}' >> out/m/boot.log 2>&1
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 1200 node t/perf5m.cjs out/m/perf.json full,minimal 6 4 > out/m/perf.log 2>&1
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 600 node t/prodcheck.cjs http://localhost:5395/ out/m/prod > out/m/prod.log 2>&1
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 900 node /tmp/claude-0/s/767637191183/scratchpad/wf/load-3/mem.cjs 5195 > out/m/mem.log 2>&1

@@ -95,8 +95,8 @@ def bass():
     pores = sstep(0.80, 0.9, vnoise(x * 900, y * 2600, 7))
     w = b.apply(board & ~strings, metal=0.0, nflat=0.2, label=3)
     b.alb = b.alb * (1 - w[..., None]) + b.alb * (1 + 0.14 * fig[..., None]) * (1 - 0.3 * pores[..., None]) * w[..., None]
-    b.rough = b.rough * (1 - w) + (0.44 + 0.2 * pores + 0.05 * fig) * w
-    b.apply(strings, rough=0.42, metal=1.0, nflat=0.2, albedo=hexc(0xa9abaf)[None, None, :] * np.clip(b.lum / 0.6, 0.6, 1.1)[..., None], label=8)
+    b.rough = b.rough * (1 - w) + (0.6 + 0.2 * pores + 0.05 * fig) * w
+    b.apply(strings, rough=0.5, metal=1.0, nflat=0.2, albedo=hexc(0x8f9196)[None, None, :] * np.clip(b.lum / 0.6, 0.6, 1.1)[..., None], label=8)
     # maple neck and headstock: tinted satin with straight grain
     wood = b.M & ~body & ~board & ~metal
     g = straight_grain(b.P, 0.0042, 3)

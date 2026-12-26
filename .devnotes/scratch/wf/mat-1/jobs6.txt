@@ -1,0 +1,4 @@
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 900 node shots.cjs 5195 out/c1 g:strat,g:bass,D
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 900 node shots.cjs 5195 out/c1 g:acoustic,g:sunburst,K
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 900 node shots.cjs 5195 out/c1 g:ibanez,g:classical,R
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 900 node shots.cjs 5195 out/c1 g:12string,V,P

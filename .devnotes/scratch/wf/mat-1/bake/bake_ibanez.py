@@ -25,7 +25,7 @@ def bake():
     paint = (b.lum < 0.3) & (body | head) & ~proud & ~strings & ~on_neck
     wear = sstep(0.07, 0.3, b.lum)
     w = b.apply(paint, metal=0.0, nflat=0.5, label=1)
-    b.rough = b.rough * (1 - w) + (0.09 + 0.5 * wear + 0.03 * sstep(0.45, 0.9, fbm(x * 18, y * 18, 3))) * w
+    b.rough = b.rough * (1 - w) + (0.15 + 0.5 * wear + 0.03 * sstep(0.45, 0.9, fbm(x * 18, y * 18, 3))) * w
     b.alb = b.alb * (1 - w[..., None]) + b.alb * 0.6 * w[..., None]
     b.apply(guard, rough=0.22, metal=0.0, label=2)
     b.apply(proud & (b.lum < 0.35), rough=0.34, metal=0.9, albedo=np.clip(b.d * 1.6 + 0.07, 0, 1), label=3)

@@ -1,0 +1,1 @@
+export default { root: '/tmp/claude-0/s/767637191183/scratchpad/wf/mat-review/trunk', base: './', cacheDir: '/tmp/claude-0/s/767637191183/scratchpad/wf/mat-review/trunk/.vite-cache', server: { hmr: false, port: 5297, strictPort: true }, clearScreen: false };

@@ -1,11 +1,40 @@
 # Shredder job state (kept by the orchestrator; read this first on every check-in)
 
-## >>> NOW: PAUSED BY THE USER since Dec 26 08:08 UTC (11:08 Turkey time). NOTHING runs. Resume ONLY when the user says so.
+## >>> NOW (14:45 UTC Dec 26): PAUSED, waiting for the user
+Both lanes ended their implement stages; review and fix agents of BOTH lanes failed on the Fable model limit (resets
+Jan 1, 2027 12:00 UTC). The user then switched the session model to Opus 5.5 (workflow agents inherit it).
+- wf/fret = 7a0a53c (polish, trunk bcb6266 merged in, tsc/build clean, logic 83/83; A1 A2 A3 C10 done, B5-B9 partly,
+  A4 C11 not done; maya/acoustic chord changes still worse than trunk on some counts). Unreviewed.
+- wf/look = 97a4f4f (materials: guitars re-baked + detail atlas, pedals, cymbals, truss, gate nits). Unreviewed.
+- usage 13.97 M units at 14:43 (cap 16). Not enough room for review agents under my cap: asked the user for their real
+  readout and whether to continue on Opus. Leftover fret-6-review servers killed, its trunk worktree removed.
+- To continue: `Workflow({scriptPath, resumeFromRunId})` for each lane reruns only review + fix. Then gates, deploy.
 
-User, Dec 26 11:07 Turkey time: "I will need credits for other work, do not use up my credits, save what you did and let us
-take a break", plus a request for a completion analysis (given in the reply). Check-in trig_01L7sjdrk8Ri3ynwvhd4eTaG is
-DISABLED; no other scheduled task of this job exists. Do not start lanes, check-ins or verification runs on your own.
-The user is cost-sensitive: when resuming, ask or follow what they say about hours and number of lanes.
+
+## (previous) RUNNING since Dec 26 12:40 UTC under a USAGE CAP (user, 15:35 Turkey time: "use at most 80 % of my 5-hour window, check every time, past 80 stop and ask me")
+
+The percentage cannot be read from here (looking for account credentials was refused; do not try again). It is ESTIMATED
+from the job's own transcripts: `python3 S/tools/usage.py <window start ISO>` -> units_M (price-weighted tokens of this
+session and all workflow agents). Calibration from past windows: the limit hit at 22.7 and 31.0 M units, did not hit at
+31.4 and 35.9 M (the user's other sessions use the same window, unseen). The user read 2 % at 12:35 UTC when the job stood
+at 0.7 M units.
+- Current window: start 2026-12-26T12:00 UTC, ends 17:00 UTC. CAP = 16 M units (about 70 % if the whole window is 22.7 M;
+  less if it is larger). Watcher: background task bdvtle37a (S/tools/usage_watch.sh 2026-12-26T12:00 16 2026-12-26T16:58,
+  log S/wf/usage.log), exits at the cap or at the window end and wakes me.
+- AT THE CAP: TaskStop both lanes, stop procedure (kill servers and chains, checkpoint commits, lane branches, notes,
+  worktrees, journals, merge lanes into dev, backup_notes, push), disable nothing else, then ASK the user in Turkish for
+  their real readout and whether to continue; use their number to correct the cap (units per percent).
+- AT THE WINDOW END without the cap: a new window starts with the next request; start the watcher again with the new
+  window start (the hour of the first use after 17:00 UTC) and the same cap, unless the user said otherwise.
+- Check-in trig_01L7sjdrk8Ri3ynwvhd4eTaG hourly at :05 enforces the same rule.
+
+Running (resumed Dec 26 12:40 UTC):
+| what | script | run id | task id |
+|------|--------|--------|---------|
+| fret lane 6 (polish): implement:polish reruns as successor from wf/fret = c7bd063 (nearly done; must merge trunk bcb6266), then review (fret-6-review), fix (fret-7) | shredder-fret-lane-6-wf_c7b1c7dc-751.js | wf_c7b1c7dc-751 | wfea755yp |
+| look lane 7 (materials): implement:materials reruns as successor from wf/look = 403ed8c, then review (mat-review), fix (mat-3) | shredder-look-lane-7-wf_fb29440c-86d.js | wf_fb29440c-86d | wunok8lnj |
+When a lane ends: two-agent release gate on trunk + that lane (models: shredder-release-gate-4/5 scripts), deploy if both
+pass, as before. Gates count against the cap too.
 
 Production = origin/main = trunk = bcb6266 (fifth release). Five releases live: 4a04f67, fa1ec34, 9e1096f, bcb6266 after dd8a7d7.
 
@@ -299,3 +328,4 @@ about 110 minutes. The scheduled check-in (trig_01L7sjdrk8Ri3ynwvhd4eTaG, enable
 - Dec 26 07:30 UTC: gate 5 ship=true (both). 07:36 UTC: trunk = bcb6266 pushed to main, live verified, merged into the dev branch. NEXT: materials stage on the look track (write brief_mat.md, launch lane); fret lane 6 still running.
 - Dec 26 07:50 UTC: look lane 7 (materials) launched. Running: fret lane 6 (polish, w3bd5fqex), look lane 7 (materials).
 - Dec 26 08:08 UTC: the user paused the job. Both lanes stopped, checkpoints c7bd063 (fret) and 403ed8c (look), servers killed, worktrees removed, journals copied, dev branch pushed, check-in disabled.
+- Dec 26 12:35 UTC: the user set the 80 % rule. 12:40 UTC: both lanes resumed, usage watcher started (cap 16 M units for the window 12:00-17:00 UTC).

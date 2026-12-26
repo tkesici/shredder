@@ -1,0 +1,4 @@
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 900 node shots.cjs 5195 out/c2 g:ibanez
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && CAMS=0 WALKS=0,1 timeout 1200 node t/perf5m.cjs out/m/perf2.json full 9 4 > out/m/perf2.log 2>&1
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 600 node t/small.cjs http://localhost:5195/ out/m/small > out/m/small.log 2>&1
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 600 node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-5b/t/racechar.cjs http://localhost:5195/ out/m/racechar.json > out/m/racechar.log 2>&1

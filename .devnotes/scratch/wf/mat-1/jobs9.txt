@@ -1,0 +1,4 @@
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && CAMS=0 WALKS=0,1 timeout 1200 node t/perf5s.cjs out/m/perf3.json full 9 4 > out/m/perf3.log 2>&1
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 600 node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-5b/t/racechar.cjs http://localhost:5295/ out/m/racechar_trunk.json > out/m/racechar_trunk.log 2>&1
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && CAMS=0 WALKS=0,1 timeout 1200 node t/perf5m.cjs out/m/perf4.json full 9 6 > out/m/perf4.log 2>&1
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && CAMS=0 WALKS=0,1 timeout 1200 node t/perf5s.cjs out/m/perf5.json full 9 6 > out/m/perf5.log 2>&1

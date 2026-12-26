@@ -37,7 +37,7 @@ async function openHarness(port, opts = {}) {
   // Assets: everything the stage bundle loads, with all four lead characters resident.
   await page.evaluate(async (chars) => {
     const H = window.H;
-    H.assets = await H.AssetLoader.loadCompleteStageBundle('strat', 'hall', 'alex', () => {}, () => {});
+    H.assets = await (H.AssetLoader.loadCompleteStageBundle || H.AssetLoader.loadFirstScreenBundle)('strat', 'hall', 'alex', () => {}, () => {}); for (const g of ['strat', 'sunburst', 'ibanez', 'acoustic', '12string', 'classical', 'bass']) await H.assets.getGuitar(g);
     for (const c of chars) await H.assets.getCharacter(c);
   }, opts.chars || ['alex', 'devon', 'chloe', 'maya']);
   return { browser, page, errors, bootMs: Date.now() - t0 };
