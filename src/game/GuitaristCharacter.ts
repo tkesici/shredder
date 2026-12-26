@@ -60,6 +60,23 @@ const PICKING_HAND_BEHIND_PICK = 0.08;
 /** Halvings in the search for the pitch and for the turn of the resting gaze, and times the two are worked out in turn: each moves the eyes the other was found for. */
 const WATCHING_GAZE_HALVINGS = 10;
 const WATCHING_GAZE_ROUNDS = 3;
+/**
+ * Where the picking hand ends before the resting eyes, from the place of the pick on the middle
+ * of the strings, in metres of guitar space: its outermost knuckle (toward the bridge, off the
+ * top by the height of a hand that rests on its pick) and the tip of its thumb (toward the bass
+ * side, where the pick waits).
+ */
+const PICKING_KNUCKLE_FROM_PICK = new THREE.Vector3(-0.065, 0.01, 0.065);
+const PICKING_THUMB_FROM_PICK = new THREE.Vector3(0, 0.055, 0.045);
+/**
+ * Share of half the picture, across and down from its middle, within which the nut and those two
+ * points of the picking hand are kept: the rest is for the fingers around them.
+ */
+const HANDS_WITHIN_PICTURE = 0.95;
+/** Widest the first-person lens ever gets (degrees, top to bottom), however narrow the window. */
+const WATCHING_FOV_MOST = 150;
+/** Times the lens, the turn and the pitch of a narrow window's view are worked out in turn; each depends on the others. */
+const WATCHING_VIEW_ROUNDS = 4;
 
 /**
  * How the lead holds the guitar while the player looks down at it through the lead's own eyes: as a
@@ -87,10 +104,40 @@ const WATCHED_FACE_UP_HALVINGS = 7;
 /** Seconds the guitar takes from one way of being worn to the other. */
 const WEAR_CHANGE_S = 0.3;
 
+/**
+ * The lens the stage is seen through in first person where the window is wide enough for it, as
+ * far as resting eyes are concerned.
+ */
+export interface WatchingLens {
+  /** Field of view from top to bottom, in degrees. */
+  readonly fov: number;
+  /**
+   * Lowest the lower edge of the picture ever points, in radians above the horizon. Below it are
+   * the player's own chin and throat, which the eyes, a little ahead of the face, must not see.
+   */
+  readonly lowestEdge: number;
+}
+
+/** How the eyes rest on the guitar in a window of one shape: where they look, and through how wide a lens (degrees, top to bottom). */
+export interface WatchingView extends Gaze {
+  readonly fov: number;
+}
+
 /** How one body holds one guitar up to be watched, and where its eyes then rest on it. */
 interface WatchedHold {
   readonly wear: GuitarWear;
+  /** Where the eyes rest in a window wide enough for the usual lens. */
   readonly gaze: Gaze;
+  /**
+   * In the root's space, on the body at rest: the joint the eyes ride on, the nut, and the two
+   * points the picking hand ends at (see PICKING_KNUCKLE_FROM_PICK).
+   */
+  readonly joint: THREE.Vector3;
+  readonly nut: THREE.Vector3;
+  readonly pickingKnuckle: THREE.Vector3;
+  readonly pickingThumb: THREE.Vector3;
+  /** The view last worked out, and the shape of the window (width over height) it was worked out for; none yet at 0. */
+  readonly view: { aspect: number; pitch: number; turn: number; fov: number };
 }
 
 /** Share of a look down or aside that the neck takes; the head takes all of it. */
@@ -453,14 +500,14 @@ export class GuitaristCharacter {
   }
 
   /**
-   * Where the eyes of the body as it stands are, in the root's space, when they look along `pitch`
-   * and `turn`: as poseGaze puts them, without the head being turned for it.
+   * Where the eyes of a body whose neck joint (or head joint, without one) is at `joint` in the
+   * root's space are, in that space, when they look along `pitch` and `turn`: as poseGaze puts
+   * them, without the head being turned for it.
    */
-  private eyesFor(joint: THREE.Object3D, pitch: number, turn: number, out: THREE.Vector3): THREE.Vector3 {
+  private eyesFor(joint: THREE.Vector3, pitch: number, turn: number, out: THREE.Vector3): THREE.Vector3 {
     gazeRotation.setFromEuler(gazeEuler.set(-pitch, turn, 0));
     neckGaze.slerpQuaternions(IDENTITY_ROTATION, gazeRotation, NECK_SHARE_OF_GAZE);
-    this.root.worldToLocal(joint.getWorldPosition(out));
-    return out.add(eyeAhead.copy(this.headFromNeck).applyQuaternion(neckGaze)).add(eyeAhead.copy(this.eyeOffset).applyQuaternion(gazeRotation));
+    return out.copy(joint).add(eyeAhead.copy(this.headFromNeck).applyQuaternion(neckGaze)).add(eyeAhead.copy(this.eyeOffset).applyQuaternion(gazeRotation));
   }
 
   /**
@@ -481,15 +528,19 @@ export class GuitaristCharacter {
     };
     let pitch = USUAL_WATCHING_GAZE.pitch;
     let turn = USUAL_WATCHING_GAZE.turn;
-    const joint = this.neckBone ?? this.headBone;
+    const jointBone = this.neckBone ?? this.headBone;
+    const joint = new THREE.Vector3();
+    const nut = new THREE.Vector3();
+    const pickingKnuckle = new THREE.Vector3();
+    const pickingThumb = new THREE.Vector3();
     tip((WATCHED_FACE_UP_LEAST + WATCHED_FACE_UP_MOST) / 2);
-    if (joint) {
+    if (jointBone) {
       this.hold.atRest(() => {
         const eyes = restingEyes;
         const pickBelow = Math.tan(PICK_BELOW_SIGHT);
-        const nut = new THREE.Vector3();
         const pick = new THREE.Vector3();
         const pickingHand = new THREE.Vector3();
+        this.root.worldToLocal(jointBone.getWorldPosition(joint));
         // Where the eyes rest on the guitar tipped as it is, and where they are then. Looking
         // further down or aside moves the eyes, hence the rounds.
         const rest = (): void => {
@@ -536,19 +587,104 @@ export class GuitaristCharacter {
         }
         tip(most);
         rest();
+        const onGuitar = (fromPick: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 =>
+          this.hold.pointOnBody(this.root, spec, place, spec.pickupX + fromPick.x, spec.neckCenterY + fromPick.y, spec.stringZ + fromPick.z, out);
+        onGuitar(PICKING_KNUCKLE_FROM_PICK, pickingKnuckle);
+        onGuitar(PICKING_THUMB_FROM_PICK, pickingThumb);
       });
     }
-    held = { wear: { ...place, gripsFrom: STRAPPED }, gaze: { pitch, turn } };
+    held = {
+      wear: { ...place, gripsFrom: STRAPPED },
+      gaze: { pitch, turn },
+      joint,
+      nut,
+      pickingKnuckle,
+      pickingThumb,
+      view: { aspect: 0, pitch, turn, fov: 0 },
+    };
     this.watchedHolds.set(spec, held);
     return held;
   }
 
   /**
-   * Where the player's eyes rest on the guitar in hand in first person: the gaze that view opens
-   * with, and the turn of the head toward the fretting hand that goes with looking down at it.
+   * How the player's eyes rest on the guitar in hand in first person, in a window `aspect` times
+   * as wide as it is high: the gaze that view opens with, the turn of the head toward the fretting
+   * hand that goes with looking down at it, and the lens.
+   *
+   * Both hands are to be in the picture. Through the usual lens `lens` they are in a wide window,
+   * where the eyes rest as watched() finds. In a window too narrow for that, and with an
+   * instrument too long for it, the head first turns until the nut is as far from the left edge
+   * as the picking hand is from the right one, and then the lens opens as far as it takes; the
+   * taller picture is given to the stage ahead rather than to the player's own chest, by the eyes
+   * looking up as far as the lower edge of the picture would otherwise go under `lens.lowestEdge`.
+   * The object returned is reused: it holds the view until this is next asked with another shape.
    */
-  public get watchingGaze(): Gaze {
-    return this.watched(this.guitarSpec).gaze;
+  public watchingView(aspect: number, lens: WatchingLens): WatchingView {
+    const held = this.watched(this.guitarSpec);
+    const view = held.view;
+    if (view.aspect === aspect) return view;
+    view.aspect = aspect;
+    view.pitch = held.gaze.pitch;
+    view.turn = held.gaze.turn;
+    view.fov = lens.fov;
+    // A rig without a head has no eyes to rest anywhere in particular.
+    if (!(this.neckBone ?? this.headBone)) return view;
+    const usual = Math.tan(THREE.MathUtils.degToRad(lens.fov) / 2);
+    const most = Math.tan(THREE.MathUtils.degToRad(WATCHING_FOV_MOST) / 2);
+    const across = aspect > 0 ? usual * aspect : Infinity;
+    const eyes = restingEyes;
+    let pitch = held.gaze.pitch;
+    let turn = held.gaze.turn;
+    let down = usual;
+    /** Tangents of how far left of the line of sight the nut is and how far right of it the picking hand ends, looking `turned` to the left. */
+    let left = 0;
+    let right = 0;
+    const look = (turned: number): void => {
+      this.eyesFor(held.joint, pitch, turned, eyes);
+      setSightFrame(pitch, turned);
+      left = -rightOfSight(eyes, held.nut);
+      right = rightOfSight(eyes, held.pickingKnuckle);
+    };
+    const fits = (): boolean => Math.max(left, right) <= across * HANDS_WITHIN_PICTURE;
+    for (let round = 0; round < WATCHING_VIEW_ROUNDS; round++) {
+      turn = held.gaze.turn;
+      look(turn);
+      if (!fits()) {
+        // The further left the eyes look, the further right both hands are.
+        let low = WATCHING_TURN_LEAST;
+        let high = WATCHING_TURN_MOST;
+        for (let halving = 0; halving < WATCHING_GAZE_HALVINGS; halving++) {
+          const even = (low + high) / 2;
+          look(even);
+          if (right > left) high = even;
+          else low = even;
+        }
+        const even = (low + high) / 2;
+        look(even);
+        if (fits()) {
+          // No further from where the eyes usually rest than it takes.
+          let short = 0;
+          let far = 1;
+          for (let halving = 0; halving < WATCHING_GAZE_HALVINGS; halving++) {
+            const share = (short + far) / 2;
+            look(THREE.MathUtils.lerp(held.gaze.turn, even, share));
+            if (fits()) far = share;
+            else short = share;
+          }
+          turn = THREE.MathUtils.lerp(held.gaze.turn, even, far);
+          look(turn);
+        } else {
+          turn = even;
+        }
+      }
+      const below = -aboveSight(eyes, held.pickingThumb);
+      down = Math.min(most, Math.max(usual, Math.max(left, right) / HANDS_WITHIN_PICTURE / aspect, below / HANDS_WITHIN_PICTURE));
+      pitch = Math.max(held.gaze.pitch, lens.lowestEdge + Math.atan(down));
+    }
+    view.pitch = pitch;
+    view.turn = turn;
+    if (down > usual) view.fov = THREE.MathUtils.radToDeg(2 * Math.atan(down));
+    return view;
   }
 
   /**
