@@ -51,6 +51,24 @@
   touch-action: none;
 }
 
+/*
+ * First person looks down at the player's own guitar: it fills the lower middle of the picture,
+ * with a hand at either end, and the stage floor and the crowd are in the upper right. The rhythm
+ * panel, which otherwise sits at the bottom, goes there, under the row of HUD buttons.
+ */
+#rhythmPanel.rhythm-panel-aside {
+  position: absolute;
+  top: 4.25rem;
+  right: 1.25rem;
+  width: min(520px, calc(100% - 2.5rem));
+}
+
+@media (min-width: 640px) {
+  #rhythmPanel.rhythm-panel-aside {
+    right: 1.5rem;
+  }
+}
+
 .text-shadow-clean {
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.92);
 }
