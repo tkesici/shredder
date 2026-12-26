@@ -452,6 +452,8 @@ async function bootstrap(): Promise<void> {
   };
   /** The pick that is being readied, per kind of asset, and what ends its busy state when another pick takes its place. */
   const busyPicks = new Map<PickedAsset['kind'], { key: string; supersede: () => void }>();
+  /** Told whenever a pick starts or stops being readied (the launch screen's readiness pill listens). */
+  let onBusyPicksChange: () => void = () => undefined;
   /**
    * Readies what the player picked, with a busy state on its controls and, on the stage, a note
    * that stays until it is there. A pick of the same kind made meanwhile takes over: the earlier
@@ -478,6 +480,7 @@ async function bootstrap(): Promise<void> {
       setBusy(selector, false);
       dismissNotice?.();
       busyPicks.delete(asset.kind);
+      onBusyPicksChange();
     };
     busyPicks.set(asset.kind, {
       key,
@@ -487,6 +490,7 @@ async function bootstrap(): Promise<void> {
         preparation.release(key);
       },
     });
+    onBusyPicksChange();
     try {
       await ensure(asset, true);
       if (superseded) return 'superseded';
@@ -783,6 +787,13 @@ async function bootstrap(): Promise<void> {
       status === 'ready' ? 'Stage Ready · 100%' : status === 'failed' ? 'Stage not loaded' : 'Setting the stage...';
   };
   let stageReady = false;
+  /** Enter waits for the audience and for any pick still being readied, so the pill only says ready when neither is outstanding. */
+  const refreshStageStatus = (): void => {
+    // While entering, or after a failure, the Enter button's own outcome sets the pill
+    if (entering || stageStatus === 'failed' || !stageReady) return;
+    showStageStatus(busyPicks.size === 0 ? 'ready' : 'preparing');
+  };
+  onBusyPicksChange = refreshStageStatus;
 
   const enterLabel = btnEnterStage.textContent ?? '';
   /** Set once the player heads for the stage: from then on nothing is downloaded that was not asked for. */
@@ -835,7 +846,7 @@ async function bootstrap(): Promise<void> {
   void ensure({ kind: 'crowd' }, false).then(
     () => {
       stageReady = true;
-      showStageStatus('ready');
+      refreshStageStatus();
       bootReport.mark('enter-ready');
     },
     () => showStageStatus('failed')
