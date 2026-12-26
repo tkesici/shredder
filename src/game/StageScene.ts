@@ -26,7 +26,8 @@ import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
 import { RealisticCrowd } from './RealisticCrowd';
 import { STAGE_MARKS, StageLightRig } from './StageLighting';
-import { getWireMeshTextures } from './StageTextures';
+import { getWireMeshTextures, setStompboxMinimalTier } from './StageTextures';
+import { setGuitarDetailMinimalTier } from './GuitarDetail';
 import { mergeStaticMeshesByMaterial } from './DrumKitBuilder';
 
 export type CameraMode = 0 | 1 | 2 | 3;
@@ -1062,6 +1063,8 @@ export class StageScene {
     if (tier !== this.lightTier) {
       this.lightTier = tier;
       this.lightRig.setQuality(tier);
+      setStompboxMinimalTier(tier === 'minimal');
+      setGuitarDetailMinimalTier(tier === 'minimal');
     }
     this.lightRig.update(dt, this.elapsed, this.beatPulse, this.hype, this.playerX, this.playerZ, this.camera);
     // The haze glows with the show's light, so distance fades into a lit room instead of into black

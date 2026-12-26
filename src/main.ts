@@ -771,7 +771,9 @@ async function bootstrap(): Promise<void> {
   };
 
   /** The pill beside the title: whether the stage can be entered at once, is still being set up, or could not be. */
-  const showStageStatus = (status: 'preparing' | 'ready' | 'failed'): void => {
+  let stageStatus: 'preparing' | 'ready' | 'failed' = 'preparing';
+  const showStageStatus = (status: typeof stageStatus): void => {
+    stageStatus = status;
     stageReadyDot.classList.remove('bg-amber-400', 'bg-emerald-400', 'bg-rose-500');
     stageReadyDot.classList.add(status === 'ready' ? 'bg-emerald-400' : status === 'failed' ? 'bg-rose-500' : 'bg-amber-400');
     stageReadyText.textContent =
@@ -788,7 +790,8 @@ async function bootstrap(): Promise<void> {
     audioEngine.prewarmCommonNotes();
     if (entering) return;
     entering = true;
-    if (!stageReady) showStageStatus('preparing');
+    // A retry after a failed attempt is loading again, whatever was ready before
+    if (!stageReady || stageStatus === 'failed') showStageStatus('preparing');
     stageScene.setBackgroundWork(!preparation.idle, true);
     const showProgress = setTimeout(() => {
       btnEnterStage.textContent = 'Setting the stage...';
@@ -802,7 +805,10 @@ async function bootstrap(): Promise<void> {
     stopPrefetching = true;
     Promise.all([enterable, aheadStopped])
       .then(
-        () => enterStage(),
+        () => {
+          showStageStatus('ready');
+          enterStage();
+        },
         (err: unknown) => {
           console.error(err);
           entering = false;

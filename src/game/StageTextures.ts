@@ -580,7 +580,25 @@ export function getCabinetCoatingTextures(): PbrMaterialMaps {
   return maps;
 }
 
+/** Anisotropic taps of the pedal print, which lies on the floor at a slant from every play camera. */
 const STOMPBOX_PRINT_ANISOTROPY = 4;
+/** In the lowest quality tier the print is allowed to blur a little sooner. */
+const STOMPBOX_PRINT_ANISOTROPY_MINIMAL = 1;
+let stompboxPrintAnisotropy = STOMPBOX_PRINT_ANISOTROPY;
+const STOMPBOX_KEY = 'stompbox';
+
+/**
+ * Filters the pedal print for a quality tier. A texture takes a new anisotropy only with its next
+ * upload, so a change uploads the print again (no shader is compiled); called when the tier changes.
+ */
+export function setStompboxMinimalTier(minimal: boolean): void {
+  stompboxPrintAnisotropy = minimal ? STOMPBOX_PRINT_ANISOTROPY_MINIMAL : STOMPBOX_PRINT_ANISOTROPY;
+  const maps = cache.get(STOMPBOX_KEY) as PbrMaterialMaps | undefined;
+  const print = maps?.map;
+  if (!print || print.anisotropy === stompboxPrintAnisotropy) return;
+  print.anisotropy = stompboxPrintAnisotropy;
+  print.needsUpdate = true;
+}
 
 /**
  * Where the parts of a stompbox lie on its atlas ({@link getStompboxTextures}), in rows from the
@@ -621,7 +639,7 @@ export const STOMPBOX_LAYOUT = {
  * and takes its enamel colour from the instance, the screen print, knobs and sockets stay black.
  */
 export function getStompboxTextures(): PbrMaterialMaps {
-  const key = 'stompbox';
+  const key = STOMPBOX_KEY;
   const hit = cache.get(key) as PbrMaterialMaps | undefined;
   if (hit) return hit;
 
@@ -881,7 +899,7 @@ export function getStompboxTextures(): PbrMaterialMaps {
     roughnessMap: finalizeTexture(rC, false),
   };
   // A pedal on the floor is seen at a slant, but only its print needs to stay sharp
-  maps.map.anisotropy = STOMPBOX_PRINT_ANISOTROPY;
+  maps.map.anisotropy = stompboxPrintAnisotropy;
   maps.normalMap.anisotropy = maps.roughnessMap.anisotropy = 1;
   cache.set(key, maps);
   return maps;
