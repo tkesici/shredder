@@ -124,6 +124,22 @@ const DEFAULT_EYE_OFFSET = new THREE.Vector3(0, 0.08, 0.17);
 const DEFAULT_HEAD_HEIGHT = 1.5;
 /** Skin weight on the head from which a vertex counts as part of it. */
 const HEAD_WEIGHT_THRESHOLD = 0.5;
+/** What CharacterCustomizer puts on the head is named with this, and the shades with all of that. */
+const HEAD_ATTACHMENT_PREFIX = 'Custom';
+const SHADES_ATTACHMENT = 'CustomShadesAttachment';
+/**
+ * Through the eyes under it, headwear is tipped back off the brow until nothing of it is lower
+ * than this angle above the line of sight, wherever on their leash the eyes are: a cap's brim then
+ * stays along the top edge of the first-person picture or just out of it. Worn as it is seen from
+ * outside it would be a lid over the top quarter, and the eyes, which are ahead of the face, would
+ * pass through it in a stride. Radians; the most it is tipped; and the halvings of the search for
+ * how far.
+ */
+const HEADWEAR_ABOVE_SIGHT = THREE.MathUtils.degToRad(36);
+const HEADWEAR_TIP_MOST = 0.7;
+const HEADWEAR_TIP_HALVINGS = 8;
+/** Half the angle of the cone ahead of the eyes in which headwear is looked for: the picture's corners are this far from its middle. */
+const HEADWEAR_SEEN_WITHIN = THREE.MathUtils.degToRad(62);
 
 const IDENTITY_ROTATION = new THREE.Quaternion();
 const gazeEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -257,6 +273,9 @@ export class GuitaristCharacter {
   private readonly eyeOffset = new THREE.Vector3();
   /** The head's joint from the neck's with both upright, in the root's space. */
   private readonly headFromNeck = new THREE.Vector3();
+  /** What the head wears (not the shades), if anything, and how far back it is tipped in first person (radians; see HEADWEAR_ABOVE_SIGHT). */
+  private headwear: THREE.Object3D | null = null;
+  private headwearTip = 0;
   /** How this body holds each guitar up to be watched (see watched). */
   private readonly watchedHolds = new Map<GuitarGeometrySpec, WatchedHold>();
 
@@ -307,6 +326,7 @@ export class GuitaristCharacter {
       this.root.remove(this.model);
       disposeSkeletons(this.model);
       if (this.headBone) removeHeadAccessories(this.headBone);
+      this.headwear = null;
     }
 
     this.model = SkeletonUtils.clone(charAsset.template) as THREE.Group;
@@ -330,12 +350,75 @@ export class GuitaristCharacter {
     this.measureHead();
 
     applyCharacterAppearance(this.model, appearance);
+    this.measureHeadwear();
   }
 
   public setAppearance(appearance: CharacterAppearance): void {
     if (this.model) {
       applyCharacterAppearance(this.model, appearance);
+      this.measureHeadwear();
     }
+  }
+
+  /**
+   * Finds what the head wears and how far it has to be tipped back for the eyes to look out under
+   * it (see HEADWEAR_ABOVE_SIGHT). Measured in the head's own space, so in whatever pose the body is.
+   */
+  private measureHeadwear(): void {
+    this.headwear = null;
+    this.headwearTip = 0;
+    const head = this.headBone;
+    if (!head) return;
+    const worn = head.children.find((child) => child.name.startsWith(HEAD_ATTACHMENT_PREFIX) && child.name !== SHADES_ATTACHMENT);
+    if (!worn) return;
+    this.headwear = worn;
+
+    // The eyes, and the way they look with the head upright, in the head's own space.
+    head.updateWorldMatrix(true, false);
+    const toHead = new THREE.Quaternion().copy(this.headUpright).invert();
+    const headScale = new THREE.Vector3().setFromMatrixScale(head.matrixWorld).x / new THREE.Vector3().setFromMatrixScale(this.root.matrixWorld).x;
+    const eyes = new THREE.Vector3().copy(this.eyeOffset).applyQuaternion(toHead).divideScalar(headScale);
+    const ahead = new THREE.Vector3(0, 0, 1).applyQuaternion(toHead);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(toHead);
+    // The eyes can be this much nearer the headwear than the head has them (see EYE_LEASH).
+    eyes.addScaledVector(up, EYE_LEASH / headScale);
+
+    // Its vertices in its own space, about the point it is tipped round.
+    const vertices: THREE.Vector3[] = [];
+    const toWorn = new THREE.Matrix4();
+    worn.updateWorldMatrix(false, true);
+    toWorn.copy(worn.matrixWorld).invert();
+    worn.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const position = mesh.geometry.getAttribute('position');
+      const toOwn = new THREE.Matrix4().multiplyMatrices(toWorn, mesh.matrixWorld);
+      for (let v = 0; v < position.count; v++) vertices.push(new THREE.Vector3().fromBufferAttribute(position, v).applyMatrix4(toOwn));
+    });
+
+    const tipped = new THREE.Vector3();
+    const tipAxis = new THREE.Vector3(1, 0, 0);
+    const lowest = Math.tan(HEADWEAR_ABOVE_SIGHT);
+    const widest = Math.tan(HEADWEAR_SEEN_WITHIN);
+    const inSight = (tip: number): boolean => {
+      for (const vertex of vertices) {
+        tipped.copy(vertex).applyAxisAngle(tipAxis, -tip).add(worn.position).sub(eyes);
+        const before = tipped.dot(ahead);
+        if (before <= 0) continue;
+        const above = tipped.dot(up);
+        if (above < before * lowest && tipped.lengthSq() - above * above < before * before * (1 + widest * widest)) return true;
+      }
+      return false;
+    };
+    if (!inSight(0)) return;
+    let low = 0;
+    let high = HEADWEAR_TIP_MOST;
+    for (let halving = 0; halving < HEADWEAR_TIP_HALVINGS; halving++) {
+      const middle = (low + high) / 2;
+      if (inSight(middle)) low = middle;
+      else high = middle;
+    }
+    this.headwearTip = high;
   }
 
   public setGuitar(guitar: NormalizedGuitarAsset): void {
@@ -615,12 +698,14 @@ export class GuitaristCharacter {
     const strumKick = 4 * this.strumEnergy * (1 - this.strumEnergy);
     this.guitarPivot.rotation.set(strumKick * 0.02, 0, this.rockTilt + strumKick * 0.03);
 
+    const share = THREE.MathUtils.smoothstep(this.wearShare, 0, 1);
+    if (this.headwear) this.headwear.rotation.x = -this.headwearTip * share;
+
     this.root.updateMatrixWorld(true);
     if (this.firstPerson) this.poseGaze(dt);
 
     // Only a guitar that is or was just being watched is held any other way than strapped; how
     // this body holds it up is not worked out before the player first looks through its eyes.
-    const share = THREE.MathUtils.smoothstep(this.wearShare, 0, 1);
     const watched = share > 0 ? this.watched(spec).wear : null;
     // The fretting hand holds what it has worked out for the nearer of the two ways of wearing the
     // guitar. Watched, it uses its spare moments on the strapped one, which it takes its grips from.

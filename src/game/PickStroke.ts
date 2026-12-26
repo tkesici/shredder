@@ -17,10 +17,15 @@ const STAGGER_UP_S = 0.014;
 const SWEEP_MIN_S = 0.02;
 /** Metres before its first string and past its last that the pick is on the plane of the strings. */
 const STROKE_MARGIN = 0.003;
-/** How fast the pick gets from where it waits to where a stroke begins, and the least and most time that takes. */
-const APPROACH_SPEED = 1.6;
-const APPROACH_MIN_S = 0.012;
-const APPROACH_MAX_S = 0.05;
+/**
+ * How fast the pick gets from where it waits to where a stroke begins (metres per second), and the
+ * least and most time that takes. The sound starts with the key, so this is how late the picture
+ * is: a down-stroke begins beside where the pick waits and meets its first string within a frame
+ * of the key; an up-stroke first has to flick across all the strings.
+ */
+const APPROACH_SPEED = 3;
+const APPROACH_MIN_S = 0.004;
+const APPROACH_MAX_S = 0.03;
 /** After its last string the pick carries on this far, lifting off this high, in this time. */
 const FOLLOW_THROUGH = 0.012;
 const FOLLOW_THROUGH_LIFT = 0.005;
