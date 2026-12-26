@@ -386,7 +386,7 @@ export class GameController {
     const fret = Math.max(0, this.activeChord.frets[stringIdx]);
     this.audio.pluckString(stringIdx, fret);
     this.lastReadout = `${midiToNoteName(STANDARD_TUNING[stringIdx] + fret)} · ${this.activeChord.name}`;
-    this.stage.triggerGuitarHit('down', this.activeChord.frets, true);
+    this.stage.triggerGuitarHit('down', this.activeChord.frets, stringIdx);
 
     if (this.mode === 'freeplay') this.rewardFreeplayHit(8, 0.018);
     this.markHudDirty();
