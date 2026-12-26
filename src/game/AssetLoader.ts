@@ -296,9 +296,12 @@ const pendingBytes = new Map<string, Promise<ArrayBuffer>>();
 const parsedPaths = new Set<string>();
 
 /**
- * Downloads a file once, however often and at whatever priority it is asked for. The request is
- * the kind a `<link rel="preload" as="fetch" crossorigin>` in the page announces, so a file
- * preloaded there is not fetched twice.
+ * Downloads a file once, however often and at whatever priority it is asked for.
+ *
+ * Nothing is announced to the browser ahead of the scripts (no preload hints in the page): on a
+ * slow connection such downloads take the scripts' bandwidth, and the boot screen shows no
+ * progress until they have run. What starting with the page would gain is only the few dozen
+ * milliseconds the scripts take to evaluate.
  */
 function fetchBytes(path: string, priority: RequestPriority = 'auto'): Promise<ArrayBuffer> {
   const hit = pendingBytes.get(path);

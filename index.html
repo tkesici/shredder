@@ -14,26 +14,6 @@
 </head>
 <body class="bg-[#07080b] text-zinc-100 overflow-hidden select-none">
 
-  <!-- What the first screen always needs starts downloading with this page instead of after the scripts have run.
-       The scripts and the style sheet must still arrive first: until they run, the boot screen shows no progress.
-       So these hints stand behind them in the document (the build puts those into the head) and ask for low
-       priority. Each line must name a file exactly as the loader asks for it, or the file is fetched twice. -->
-  <link rel="preload" fetchpriority="low" as="fetch" crossorigin href="./models/guitar_strat.glb" />
-  <link rel="preload" fetchpriority="low" as="fetch" crossorigin href="./models/lead_guitarist.glb" />
-  <link rel="preload" fetchpriority="low" as="fetch" crossorigin href="./models/animations.glb" />
-  <link rel="preload" fetchpriority="low" as="fetch" crossorigin href="./models/band_bassist.glb" />
-  <link rel="preload" fetchpriority="low" as="fetch" crossorigin href="./models/band_drummer.glb" />
-  <link rel="preload" fetchpriority="low" as="fetch" crossorigin href="./models/guitar_bass.glb" />
-  <link rel="preload" fetchpriority="low" as="fetch" crossorigin href="./models/amp_cab.glb" />
-  <link rel="preload" fetchpriority="low" as="fetch" crossorigin href="./models/stage_floodlight.glb" />
-  <link rel="preload" fetchpriority="low" as="fetch" crossorigin href="./env/music_hall_512.hdr" />
-  <link rel="preload" fetchpriority="low" as="image" crossorigin href="./textures/stage_wood_diff.webp" />
-  <link rel="preload" fetchpriority="low" as="image" crossorigin href="./textures/stage_wood_nor.webp" />
-  <link rel="preload" fetchpriority="low" as="image" crossorigin href="./textures/stage_wood_rough.webp" />
-  <link rel="preload" fetchpriority="low" as="image" crossorigin href="./textures/arena_concrete_diff.webp" />
-  <link rel="preload" fetchpriority="low" as="image" crossorigin href="./textures/arena_concrete_nor.webp" />
-  <link rel="preload" fetchpriority="low" as="image" crossorigin href="./textures/arena_concrete_rough.webp" />
-
   <noscript>
     <div style="position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 24px; background: #07080b; color: #d4d4d8; font: 14px system-ui, sans-serif; text-align: center;">
       Shredder is a WebGL game and needs JavaScript. Please enable JavaScript and reload the page.
