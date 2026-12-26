@@ -5,10 +5,13 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PresetKey } from '../audio/AmpPresets';
+import { yieldToMain } from '../engine/yieldToMain';
 import { prewarmCharacterHeadFit, type CharacterId } from './CharacterCustomizer';
 import { applyProceduralFace } from './FaceTexture';
 import { analyzeGuitar } from './GuitarDetail';
 import { buildTorsoSurfaceMap } from './GuitarStrap';
+import { joinPersonMaterialClass, joinPropMaterialClasses } from './MaterialClasses';
+import { bootReport } from '../ui/bootReport';
 import { prewarmStageTextures } from './StageTextures';
 
 export type GuitarId = 'strat' | 'sunburst' | 'ibanez' | 'acoustic' | '12string' | 'classical' | 'bass';
@@ -41,9 +44,9 @@ export interface VenueCatalogItem {
 }
 
 export const VENUE_CATALOG: readonly VenueCatalogItem[] = [
-  { id: 'hall', name: 'Arena Hall', subtitle: 'Grand Stage · Tiered Seating', hdrFile: 'music_hall_1k.hdr' },
-  { id: 'club', name: 'Underground Club', subtitle: 'Intimate Brick · Warm Lights', hdrFile: 'club_1k.hdr' },
-  { id: 'festival', name: 'Open-Air Night', subtitle: 'Outdoor Stadium · Night Sky', hdrFile: 'festival_1k.hdr' },
+  { id: 'hall', name: 'Arena Hall', subtitle: 'Grand Stage · Tiered Seating', hdrFile: 'music_hall_512.hdr' },
+  { id: 'club', name: 'Underground Club', subtitle: 'Intimate Brick · Warm Lights', hdrFile: 'club_512.hdr' },
+  { id: 'festival', name: 'Open-Air Night', subtitle: 'Outdoor Stadium · Night Sky', hdrFile: 'festival_512.hdr' },
 ];
 
 export interface CharacterCatalogItem {
@@ -182,15 +185,22 @@ export interface SecondaryStageAssets {
   bassistClip: THREE.AnimationClip;
   drummerTemplate: THREE.Group;
   drummerClip: THREE.AnimationClip;
-  crowdTemplates: THREE.Group[];
   bassGuitar: NormalizedGuitarAsset;
 }
 
+/** Something that is downloaded only when it is asked for. */
+export type DeferredAsset =
+  | { kind: 'guitar'; id: GuitarId }
+  | { kind: 'character'; id: CharacterId }
+  | { kind: 'venue'; id: VenueId }
+  | { kind: 'crowd' };
+
 /**
- * Everything the stage needs. Assets required by the first screen are resident when the bundle
- * resolves; the other venues' HDRIs and the other playable characters are fetched on demand
- * through the async getters, which is what the boot code uses to stream them in afterwards.
- * The sync getters fall back to the initial asset for anything that has not arrived yet.
+ * Everything the stage needs. What the first screen shows is resident when the bundle resolves:
+ * the selected guitar, character and venue, the band and the stage dressing. The audience, the
+ * other guitars, characters and venues' HDRIs are fetched and prepared the first time their async
+ * getter is called; a getter that fails can simply be called again. The sync getters fall back to
+ * the initial asset for anything that has not arrived yet.
  */
 export interface StageAssets {
   initialCharacter: LoadedCharacterAsset;
@@ -202,6 +212,7 @@ export interface StageAssets {
   arenaConcretePBR: PbrTextureSet;
   envTexture: THREE.Texture;
   secondary: SecondaryStageAssets;
+  /** Guitars that are resident right now (grows as deferred ones arrive). */
   allGuitars: ReadonlyMap<GuitarId, NormalizedGuitarAsset>;
   /** Characters that are resident right now (grows as deferred ones arrive). */
   allCharacters: ReadonlyMap<CharacterId, LoadedCharacterAsset>;
@@ -213,6 +224,14 @@ export interface StageAssets {
   getGuitar: (id: GuitarId) => Promise<NormalizedGuitarAsset>;
   getVenueEnv: (id: VenueId) => Promise<THREE.Texture>;
   getCharacter: (id: CharacterId) => Promise<LoadedCharacterAsset>;
+  /** The character templates the audience is baked from. */
+  getCrowdTemplates: () => Promise<THREE.Group[]>;
+  /**
+   * Downloads a deferred asset's files at low priority without preparing anything, so that asking
+   * for it later does not wait for the network. Resolves when they are in or have failed; a
+   * failure is left to that later call.
+   */
+  prefetch: (asset: DeferredAsset) => Promise<void>;
 }
 
 const MIXAMO_BONES = [
@@ -271,28 +290,72 @@ export class AssetLoadError extends Error {
   }
 }
 
+/** Downloads in flight or finished and not yet parsed, by path below the site root. */
+const pendingBytes = new Map<string, Promise<ArrayBuffer>>();
+
+/**
+ * Downloads a file once, however often and at whatever priority it is asked for. The request is
+ * the kind a `<link rel="preload" as="fetch" crossorigin>` in the page announces, so a file
+ * preloaded there is not fetched twice.
+ */
+function fetchBytes(path: string, priority: RequestPriority = 'auto'): Promise<ArrayBuffer> {
+  const hit = pendingBytes.get(path);
+  if (hit) return hit;
+  const pending = fetch(`${BASE}${path}`, { priority })
+    .then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.arrayBuffer();
+    })
+    .catch((err: unknown) => {
+      // A failed request must not poison the cache, or a retry could never succeed
+      pendingBytes.delete(path);
+      throw new AssetLoadError(path.slice(path.lastIndexOf('/') + 1), err);
+    });
+  pendingBytes.set(path, pending);
+  return pending;
+}
+
 const rawGltfCache = new Map<string, Promise<RawGltf>>();
 
 function loadModel(file: string): Promise<RawGltf> {
   const hit = rawGltfCache.get(file);
   if (hit) return hit;
-  const pending = gltfLoader.loadAsync(`${BASE}models/${file}`).then(
-    (gltf): RawGltf => ({ scene: gltf.scene, animations: gltf.animations }),
-    (err: unknown) => {
-      // A failed request must not poison the cache, or a retry could never succeed
-      rawGltfCache.delete(file);
-      throw new AssetLoadError(file, err);
-    }
-  );
+  const path = `models/${file}`;
+  const pending = fetchBytes(path)
+    .then((bytes) => gltfLoader.parseAsync(bytes, `${BASE}models/`))
+    .then(
+      (gltf): RawGltf => {
+        pendingBytes.delete(path);
+        return { scene: gltf.scene, animations: gltf.animations };
+      },
+      (err: unknown) => {
+        rawGltfCache.delete(file);
+        throw err instanceof AssetLoadError ? err : new AssetLoadError(file, err);
+      }
+    );
   rawGltfCache.set(file, pending);
   return pending;
 }
 
-function loadVenueHdr(venueId: VenueId): Promise<THREE.Texture> {
-  const file = (VENUE_CATALOG.find((v) => v.id === venueId) ?? VENUE_CATALOG[0]).hdrFile;
-  return rgbeLoader.loadAsync(`${BASE}env/${file}`).catch((err: unknown) => {
+function venueHdrFile(venueId: VenueId): string {
+  return (VENUE_CATALOG.find((v) => v.id === venueId) ?? VENUE_CATALOG[0]).hdrFile;
+}
+
+async function loadVenueHdr(venueId: VenueId): Promise<THREE.Texture> {
+  const file = venueHdrFile(venueId);
+  const path = `env/${file}`;
+  const bytes = await fetchBytes(path);
+  // The loader takes an address, not bytes; one that names the downloaded bytes costs no second request
+  const address = URL.createObjectURL(new Blob([bytes]));
+  try {
+    const texture = await rgbeLoader.loadAsync(address);
+    pendingBytes.delete(path);
+    return texture;
+  } catch (err) {
     throw new AssetLoadError(file, err);
-  });
+  } finally {
+    URL.revokeObjectURL(address);
+  }
 }
 
 function cloneHumanSceneWithIndependentMaterials(rawScene: THREE.Group): THREE.Group {
@@ -307,11 +370,6 @@ function cloneHumanSceneWithIndependentMaterials(rawScene: THREE.Group): THREE.G
     }
   });
   return cloned;
-}
-
-/** Lets input, timers and a pending frame run; unlike requestAnimationFrame it also fires in a background tab. */
-function yieldToMain(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 /** Returns a checkpoint that yields to the browser whenever the work since the last yield exceeds the budget. */
@@ -391,6 +449,7 @@ export function normalizeGuitar(
 
   const { spec, detail } = analyzeGuitar(id, root, box);
   if (detail) root.add(detail);
+  joinPropMaterialClasses(root);
   return { id, root, spec };
 }
 
@@ -711,6 +770,8 @@ function configureHumanMaterials(root: THREE.Group, isHero: boolean): void {
         };
       }
     }
+    // Last, so that everything above saw the material as it was shipped
+    joinPersonMaterialClass(mat);
     mat.needsUpdate = true;
   });
 }
@@ -815,18 +876,21 @@ function enableShadows(root: THREE.Object3D): void {
 
 /** Share of the loader's 0-100 progress range spent downloading; the rest is CPU preparation. */
 const DOWNLOAD_PROGRESS_SHARE = 62;
+/** The three people the audience is made of. */
+const CROWD_MODEL_FILES = ['crowd_lead.glb', 'crowd_woman.glb', 'crowd_casual.glb'] as const;
 
 /**
- * Loads and prepares everything the first screen shows: all seven guitars (the launch dock spins
- * every one of them), the selected character and venue, the backing band, the crowd and the stage
- * dressing. Downloads run concurrently and CPU preparation is cut into slices of a few
- * milliseconds, so the boot screen keeps animating throughout. The other venues' HDRIs and the
- * other playable characters are not needed yet and are left to the bundle's async getters.
+ * Loads and prepares what the first screen shows: the selected guitar, character and venue, the
+ * backing band with its bass and the stage dressing. Downloads run concurrently, each preparation
+ * step waits for its own files only, and the steps are cut into slices of a few milliseconds, so
+ * the boot screen keeps animating throughout. Everything else is left to the bundle's async
+ * getters; the audience, which the stage cannot be entered without, starts downloading as soon as
+ * the first screen's files are in.
  *
  * Rejects with an {@link AssetLoadError} when a file cannot be fetched; calling again retries only
  * what failed.
  */
-export async function loadCompleteStageBundle(
+export async function loadFirstScreenBundle(
   initialGuitarId: GuitarId,
   initialVenueId: VenueId,
   initialCharId: CharacterId,
@@ -857,15 +921,15 @@ export async function loadCompleteStageBundle(
   };
 
   report(1, 'Downloading stage assets...');
-  const guitarDownloads = GUITAR_CATALOG.map((item) => tracked(loadModel(item.modelFile)));
+  const guitarFile = (id: GuitarId): string => (GUITAR_CATALOG.find((g) => g.id === id) ?? GUITAR_CATALOG[0]).modelFile;
+  // The Stratocaster doubles as the boot spinner and the bassist needs a bass, whatever the lead plays
+  const firstGuitarIds = [...new Set<GuitarId>(['strat', initialGuitarId, 'bass'])];
+  const guitarDownloads = new Map(firstGuitarIds.map((id) => [id, tracked(loadModel(guitarFile(id)))]));
   const downloads = {
     anim: tracked(loadModel('animations.glb')),
     hero: tracked(loadModel(initialCharEntry.modelFile)),
     bassist: tracked(loadModel('band_bassist.glb')),
     drummer: tracked(loadModel('band_drummer.glb')),
-    crowdLead: tracked(loadModel('crowd_lead.glb')),
-    crowdWoman: tracked(loadModel('crowd_woman.glb')),
-    crowdCasual: tracked(loadModel('crowd_casual.glb')),
     amp: tracked(loadModel('amp_cab.glb')),
     flood: tracked(loadModel('stage_floodlight.glb')),
     wood: tracked(loadPbrSet('stage_wood', 6, 4)),
@@ -874,22 +938,40 @@ export async function loadCompleteStageBundle(
   };
   // Mark every download as handled now, so one failure surfaces through the awaits below instead
   // of leaving the others as unhandled rejections
-  const everyDownload: Promise<unknown>[] = [...guitarDownloads, ...Object.values(downloads)];
+  const everyDownload: Promise<unknown>[] = [...guitarDownloads.values(), ...Object.values(downloads)];
   for (const download of everyDownload) download.catch(() => undefined);
+
+  const prefetch = async (asset: DeferredAsset): Promise<void> => {
+    const paths =
+      asset.kind === 'guitar'
+        ? [`models/${guitarFile(asset.id)}`]
+        : asset.kind === 'character'
+          ? [`models/${(CHARACTER_CATALOG.find((c) => c.id === asset.id) ?? CHARACTER_CATALOG[0]).modelFile}`]
+          : asset.kind === 'venue'
+            ? [`env/${venueHdrFile(asset.id)}`]
+            : CROWD_MODEL_FILES.map((file) => `models/${file}`);
+    // A file that is parsed already (some people play two parts) is not fetched for a second time
+    const missing = paths.filter((path) => !rawGltfCache.has(path.slice(path.lastIndexOf('/') + 1)));
+    await Promise.all(missing.map((path) => fetchBytes(path, 'low').catch(() => undefined)));
+  };
+  void Promise.all(everyDownload).then(
+    () => {
+      bootReport.mark('first-screen-downloaded');
+      void prefetch({ kind: 'crowd' });
+    },
+    () => undefined
+  );
 
   const slice = createWorkSlicer();
   const allGuitars = new Map<GuitarId, NormalizedGuitarAsset>();
+  const guitarDownload = (id: GuitarId): Promise<RawGltf> => guitarDownloads.get(id) ?? loadModel(guitarFile(id));
 
-  // The Stratocaster doubles as the boot spinner, so it is prepared the moment it arrives
-  const stratIdx = GUITAR_CATALOG.findIndex((g) => g.id === 'strat');
-  const stratAsset = normalizeGuitar('strat', (await guitarDownloads[stratIdx]).scene.clone(true));
+  const stratAsset = normalizeGuitar('strat', (await guitarDownload('strat')).scene.clone(true));
   allGuitars.set('strat', stratAsset);
   onStratReady(stratAsset);
 
-  await Promise.all(everyDownload);
-
   // 2. CPU preparation, sliced so no single step holds the main thread for long
-  const prepSteps = GUITAR_CATALOG.length + 7;
+  const prepSteps = firstGuitarIds.length + 4;
   let prepDone = 1;
   const stepDone = async (status: string): Promise<void> => {
     prepDone++;
@@ -897,11 +979,10 @@ export async function loadCompleteStageBundle(
     await slice();
   };
 
-  for (let i = 0; i < GUITAR_CATALOG.length; i++) {
-    const item = GUITAR_CATALOG[i];
-    if (allGuitars.has(item.id)) continue;
-    allGuitars.set(item.id, normalizeGuitar(item.id, (await guitarDownloads[i]).scene.clone(true)));
-    await stepDone(`Tuning ${item.name}...`);
+  for (const id of firstGuitarIds) {
+    if (allGuitars.has(id)) continue;
+    allGuitars.set(id, normalizeGuitar(id, (await guitarDownload(id)).scene.clone(true)));
+    await stepDone('Tuning the guitars...');
   }
 
   const animGltf = await downloads.anim;
@@ -950,15 +1031,7 @@ export async function loadCompleteStageBundle(
   const drummerTemplate = cloneHumanSceneWithIndependentMaterials((await downloads.drummer).scene);
   configureHumanMaterials(drummerTemplate, false);
   const drummerClip = buildIdleClip(drummerTemplate);
-  await stepDone('Assembling the crowd...');
-
-  const crowdTemplates: SecondaryStageAssets['crowdTemplates'] = [];
-  for (const raw of [await downloads.crowdLead, await downloads.crowdWoman, await downloads.crowdCasual]) {
-    const template = cloneHumanSceneWithIndependentMaterials(raw.scene);
-    configureHumanMaterials(template, false);
-    crowdTemplates.push(template);
-    await stepDone('Assembling the crowd...');
-  }
+  await stepDone('Building the stage...');
 
   await prewarmStageTextures(slice);
   const ampCab = (await downloads.amp).scene;
@@ -970,6 +1043,44 @@ export async function loadCompleteStageBundle(
   await stepDone('Building the stage...');
 
   // 3. Deferred assets: fetched and prepared the first time they are asked for
+  const pendingGuitars = new Map<GuitarId, Promise<NormalizedGuitarAsset>>();
+  const getGuitar = (id: GuitarId): Promise<NormalizedGuitarAsset> => {
+    const resident = allGuitars.get(id);
+    if (resident) return Promise.resolve(resident);
+    let pending = pendingGuitars.get(id);
+    if (!pending) {
+      pending = loadModel(guitarFile(id))
+        .then((raw) => {
+          const asset = normalizeGuitar(id, raw.scene.clone(true));
+          allGuitars.set(id, asset);
+          return asset;
+        })
+        .finally(() => pendingGuitars.delete(id));
+      pendingGuitars.set(id, pending);
+    }
+    return pending;
+  };
+
+  let pendingCrowd: Promise<THREE.Group[]> | null = null;
+  const getCrowdTemplates = (): Promise<THREE.Group[]> => {
+    pendingCrowd ??= Promise.all(CROWD_MODEL_FILES.map((file) => loadModel(file)))
+      .then(async (raws) => {
+        const templates: THREE.Group[] = [];
+        for (const raw of raws) {
+          const template = cloneHumanSceneWithIndependentMaterials(raw.scene);
+          configureHumanMaterials(template, false);
+          templates.push(template);
+          await yieldToMain();
+        }
+        return templates;
+      })
+      .catch((err: unknown) => {
+        pendingCrowd = null;
+        throw err;
+      });
+    return pendingCrowd;
+  };
+
   const pendingCharacters = new Map<CharacterId, Promise<LoadedCharacterAsset>>();
   const getCharacter = (id: CharacterId): Promise<LoadedCharacterAsset> => {
     const resident = allCharacters.get(id);
@@ -1025,7 +1136,6 @@ export async function loadCompleteStageBundle(
       bassistClip,
       drummerTemplate,
       drummerClip,
-      crowdTemplates,
       bassGuitar: getGuitarSync('bass'),
     },
     allGuitars,
@@ -1034,8 +1144,10 @@ export async function loadCompleteStageBundle(
     getGuitarSync,
     getVenueEnvSync,
     getCharacterSync,
-    getGuitar: (id) => Promise.resolve(getGuitarSync(id)),
+    getGuitar,
     getVenueEnv,
     getCharacter,
+    getCrowdTemplates,
+    prefetch,
   };
 }

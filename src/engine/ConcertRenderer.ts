@@ -1,10 +1,17 @@
 import * as THREE from 'three';
 import { FrameGovernor } from './FrameGovernor';
 import { PostEffects, type FilmLook, type PostEffectSwitches } from './PostEffects';
+import { yieldToMain } from './yieldToMain';
 
 /** Longest stretch of incremental GPU preparation work before the thread is handed back. */
 const SLICE_BUDGET_MS = 7;
 const LINK_POLL_INTERVAL_MS = 16;
+/** Longest stretch of texture uploads, as the GPU takes for them, before the next slice is sized anew. */
+const UPLOAD_SLICE_BUDGET_MS = 16;
+/** Most textures handed over in one slice. */
+const UPLOAD_BATCH_LIMIT = 16;
+/** How often the GPU is asked whether it has caught up with a slice of preparation work. */
+const GPU_POLL_INTERVAL_MS = 4;
 /** Pixel ratio the game starts at; the governor may raise it up to MAX_PIXEL_RATIO on fast devices. */
 const START_PIXEL_RATIO = 1.35;
 const MAX_PIXEL_RATIO = 2;
@@ -18,6 +25,13 @@ const SCENE_SAMPLES = 4;
 const HAZE_SCALE = 0.5;
 /** Side of the stand-in buffers that warm-up draws go to: the real formats, next to no pixels. */
 const WARM_TARGET_SIZE = 4;
+/** Most objects a warm-up batch draws at once. */
+const WARM_BATCH_LIMIT = 32;
+/**
+ * Layer on which late arrivals are drawn for the first time. The camera that does it sees this
+ * layer alone, so nothing has to be hidden in a scene that is on show in between batches.
+ */
+const LATE_WARM_LAYER = 31;
 
 const SHADOW_PASS_SIDE: Record<THREE.Side, THREE.Side> = {
   [THREE.FrontSide]: THREE.BackSide,
@@ -111,15 +125,6 @@ function isRenderable(obj: THREE.Object3D): obj is Renderable {
   return o.isMesh === true || o.isPoints === true || o.isLine === true || o.isSprite === true;
 }
 
-/**
- * Hands the thread back to the browser between slices of preparation work. A zero timeout lets a
- * due frame, input and timers run without waiting for the next vsync, and still fires in a
- * background tab, where animation frames are suspended.
- */
-function yieldToMain(delayMs = 0): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, delayMs));
-}
-
 function forEachMaterial(obj: THREE.Object3D, visit: (material: THREE.Material) => void): void {
   if (!isRenderable(obj) || !obj.material) return;
   if (Array.isArray(obj.material)) {
@@ -180,6 +185,13 @@ export class ConcertRenderer {
   private readonly parallelCompile: boolean;
   /** The pass that lays insets over the canvas serves the boot screen, so its program is created with the first batch of any kind. */
   private insetProgramCreated = false;
+  /**
+   * What has been drawn at least once, by program and kind of mesh (see {@link firstUses}). Many
+   * drivers finish a program only when it first draws, so warm-up batches are cut to hold one
+   * first use each: the stall is then one program long at worst.
+   */
+  private readonly drawnOnce = new Set<string>();
+  private readonly lateWarmCamera = new THREE.PerspectiveCamera();
 
   private readonly sceneTarget: THREE.WebGLRenderTarget;
   private readonly hazeTarget: THREE.WebGLRenderTarget;
@@ -449,23 +461,28 @@ export class ConcertRenderer {
    */
   private getShadowStandInMaterial(source: THREE.Material): THREE.MeshDepthMaterial {
     const textured = source as THREE.MeshStandardMaterial;
-    const side = source.shadowSide ?? SHADOW_PASS_SIDE[source.side];
-    const mapChannel = textured.map ? textured.map.channel : -1;
-    const alphaMapChannel = textured.alphaMap ? textured.alphaMap.channel : -1;
-    const alphaTested = source.alphaTest > 0;
-    const key = `${side}:${mapChannel}:${alphaMapChannel}:${alphaTested}`;
+    const key = this.shadowStandInKey(source);
     let depth = this.shadowStandIns.get(key);
     if (!depth) {
       depth = new THREE.MeshDepthMaterial({
         depthPacking: THREE.RGBADepthPacking,
-        side,
-        map: this.getStandInTexture(mapChannel),
-        alphaMap: this.getStandInTexture(alphaMapChannel),
+        side: source.shadowSide ?? SHADOW_PASS_SIDE[source.side],
+        map: this.getStandInTexture(textured.map ? textured.map.channel : -1),
+        alphaMap: this.getStandInTexture(textured.alphaMap ? textured.alphaMap.channel : -1),
         alphaTest: source.alphaTest,
       });
       this.shadowStandIns.set(key, depth);
     }
     return depth;
+  }
+
+  /** The caster properties that select a depth program, as one string. */
+  private shadowStandInKey(source: THREE.Material): string {
+    const textured = source as THREE.MeshStandardMaterial;
+    const side = source.shadowSide ?? SHADOW_PASS_SIDE[source.side];
+    const mapChannel = textured.map ? textured.map.channel : -1;
+    const alphaMapChannel = textured.alphaMap ? textured.alphaMap.channel : -1;
+    return `${side}:${mapChannel}:${alphaMapChannel}:${source.alphaTest > 0}`;
   }
 
   /** A program only records that a texture slot is taken and which UV set addresses it, so stand-ins carry empty textures. */
@@ -491,6 +508,32 @@ export class ConcertRenderer {
       onProgress?.(linked, programs.length);
       if (linked === programs.length) return;
       await yieldToMain(LINK_POLL_INTERVAL_MS);
+    }
+  }
+
+  /**
+   * Hands the thread back until the GPU has executed everything issued so far.
+   *
+   * WebGL calls return before the GPU has done the work. Preparation that only yields between
+   * slices therefore runs ahead of it: seconds of draws and first-use shader work pile up unseen,
+   * and whatever next needs an answer from the GPU (the copy of the boot spinner's last frame, a
+   * frame of the launch screen) stalls the page for all of it at once. Waiting for a fence after
+   * each slice keeps the two in step without ever blocking, and makes a slice's duration the time
+   * it really took. A hidden tab shows nobody a stall and holds timers back, so it does not wait.
+   */
+  private async whenGpuCaughtUp(): Promise<void> {
+    if (document.hidden) return yieldToMain();
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (fence === null) return yieldToMain();
+    gl.flush();
+    try {
+      // A fence's state only changes between tasks, so it is asked after a yield, never in a loop of its own
+      do {
+        await yieldToMain(document.hidden ? 0 : GPU_POLL_INTERVAL_MS);
+      } while (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED);
+    } finally {
+      gl.deleteSync(fence);
     }
   }
 
@@ -520,16 +563,20 @@ export class ConcertRenderer {
     for (const root of roots) gather(root);
     if (this.scene !== null && roots.includes(this.scene)) gather(this.hazeScene);
 
+    // The call that hands a texture over returns at once; decoding, copying and building its mip
+    // chain are the GPU's work. Slices are therefore sized by how long the GPU took for the last one.
+    const textures = [...pending];
+    let batchSize = 1;
     let done = 0;
-    let sliceStart = performance.now();
-    for (const tex of pending) {
-      this.renderer.initTexture(tex);
-      done++;
-      if (performance.now() - sliceStart > SLICE_BUDGET_MS) {
-        onProgress?.(done, pending.size);
-        await yieldToMain();
-        sliceStart = performance.now();
-      }
+    while (done < textures.length) {
+      const start = performance.now();
+      const end = Math.min(textures.length, done + batchSize);
+      for (; done < end; done++) this.renderer.initTexture(textures[done]);
+      await this.whenGpuCaughtUp();
+      const took = performance.now() - start;
+      if (took < UPLOAD_SLICE_BUDGET_MS * 0.5) batchSize = Math.min(UPLOAD_BATCH_LIMIT, batchSize + 1);
+      else if (took > UPLOAD_SLICE_BUDGET_MS) batchSize = Math.max(1, batchSize >> 1);
+      onProgress?.(done, textures.length);
     }
     onProgress?.(pending.size, pending.size);
   }
@@ -608,24 +655,22 @@ export class ConcertRenderer {
       // it, so the slice budget stretches to keep the fixed cost a minor share of each slice.
       const emptyPassStart = performance.now();
       drawBatch();
+      await this.whenGpuCaughtUp();
       const sliceBudget = Math.max(SLICE_BUDGET_MS, (performance.now() - emptyPassStart) * 4);
 
       let batchSize = 1;
       let done = 0;
       while (done < savedDrawState.length) {
         const start = performance.now();
-        const end = Math.min(savedDrawState.length, done + batchSize);
-        for (let i = done; i < end; i++) savedDrawState[i].obj.layers.mask = savedDrawState[i].layerMask;
+        const batch = this.nextWarmBatch(savedDrawState, done, batchSize);
+        for (let i = done; i < batch.end; i++) savedDrawState[i].obj.layers.mask = savedDrawState[i].layerMask;
         drawBatch();
-        for (let i = done; i < end; i++) savedDrawState[i].obj.layers.mask = 0;
-        done = end;
+        for (let i = done; i < batch.end; i++) savedDrawState[i].obj.layers.mask = 0;
+        done = batch.end;
+        await this.whenGpuCaughtUp();
 
-        const took = performance.now() - start;
-        // Grow gently: a batch of objects that each need first-use driver work must not land in one slice
-        if (took < sliceBudget * 0.5) batchSize = Math.min(32, batchSize + 1);
-        else if (took > sliceBudget) batchSize = Math.max(1, batchSize >> 1);
+        batchSize = this.adaptWarmBatchSize(batchSize, batch.hasFirstUse, performance.now() - start, sliceBudget);
         onProgress?.(done, savedDrawState.length);
-        await yieldToMain();
       }
     } finally {
       for (const [obj, visible] of savedVisible) obj.visible = visible;
@@ -638,7 +683,6 @@ export class ConcertRenderer {
 
     // Finally the passes that bring such a scene to the canvas. Something else may be on show
     // there (the boot spinner), so only a single pixel of it is touched.
-    await yieldToMain();
     if (isStage) {
       // One complete frame with every effect on: buffers get their real size and each pass its
       // first-use state, whatever tier the game then starts in. The scene and its light shafts are
@@ -663,6 +707,149 @@ export class ConcertRenderer {
     } else {
       this.drawInset(scene, camera, this.insetRect.set(0, 0, 1, 1), 1, this.insetWarmTarget);
     }
+    await this.whenGpuCaughtUp();
+  }
+
+  /**
+   * Draws roots that arrive after their scene was warmed (a guitar, a character, a venue, the
+   * crowd) once into a few off-screen pixels, so that showing them later costs no first-use work.
+   * A root may hang in the scene, hidden or not, or be a template outside it.
+   *
+   * The scene may be on show while this runs, so nothing in it is touched across a yield: each
+   * batch attaches, reveals, draws and restores within one task, and a camera that sees only
+   * {@link LATE_WARM_LAYER} keeps everything else out of the batch. Lights join that layer for the
+   * draw, because a light the camera cannot see would not be counted and lit programs are built
+   * per light count.
+   */
+  public async warmDrawLate(roots: readonly THREE.Object3D[], scene: THREE.Scene, camera: THREE.Camera): Promise<void> {
+    const pending: Array<{ obj: Renderable }> = [];
+    for (const root of roots) {
+      root.traverse((obj) => {
+        if (isRenderable(obj)) pending.push({ obj });
+      });
+    }
+    if (pending.length === 0) return;
+
+    const lights: THREE.Light[] = [];
+    scene.traverse((obj) => {
+      if ((obj as THREE.Light).isLight) lights.push(obj as THREE.Light);
+    });
+
+    const warmCamera = this.lateWarmCamera;
+    const renderer = this.renderer;
+    const hidden: THREE.Object3D[] = [];
+    const unculled: Renderable[] = [];
+    const drawBatch = (from: number, to: number): void => {
+      warmCamera.copy(camera as THREE.PerspectiveCamera, false);
+      warmCamera.layers.set(LATE_WARM_LAYER);
+      const attached = roots.filter((root) => root.parent === null);
+      for (const root of attached) scene.add(root);
+      for (const light of lights) {
+        light.layers.enable(LATE_WARM_LAYER);
+        // The shadow pass has to meet the batch, and the frame that follows has to draw its maps afresh
+        if (light.castShadow && light.shadow) light.shadow.needsUpdate = true;
+      }
+      for (let i = from; i < to; i++) {
+        const obj = pending[i].obj;
+        obj.layers.enable(LATE_WARM_LAYER);
+        if (obj.frustumCulled) {
+          obj.frustumCulled = false;
+          unculled.push(obj);
+        }
+        for (let node: THREE.Object3D | null = obj; node !== null && node !== scene; node = node.parent) {
+          if (node.visible) continue;
+          node.visible = true;
+          hidden.push(node);
+        }
+      }
+
+      renderer.setRenderTarget(this.sceneWarmTarget);
+      renderer.render(scene, warmCamera);
+      renderer.setRenderTarget(null);
+
+      for (let i = from; i < to; i++) pending[i].obj.layers.disable(LATE_WARM_LAYER);
+      for (const node of hidden) node.visible = false;
+      for (const obj of unculled) obj.frustumCulled = true;
+      hidden.length = 0;
+      unculled.length = 0;
+      for (const light of lights) {
+        light.layers.disable(LATE_WARM_LAYER);
+        if (light.castShadow && light.shadow) light.shadow.needsUpdate = true;
+      }
+      for (const root of attached) scene.remove(root);
+    };
+
+    // As in warmDraw, an empty pass measures what every batch costs whatever it holds (here also two
+    // shadow maps cleared at their real size), and the slice budget keeps that a minor share
+    const emptyPassStart = performance.now();
+    drawBatch(0, 0);
+    await this.whenGpuCaughtUp();
+    const sliceBudget = Math.max(SLICE_BUDGET_MS, (performance.now() - emptyPassStart) * 4);
+
+    let batchSize = 1;
+    let done = 0;
+    while (done < pending.length) {
+      const start = performance.now();
+      const batch = this.nextWarmBatch(pending, done, batchSize);
+      drawBatch(done, batch.end);
+      done = batch.end;
+      await this.whenGpuCaughtUp();
+      batchSize = this.adaptWarmBatchSize(batchSize, batch.hasFirstUse, performance.now() - start, sliceBudget);
+    }
+  }
+
+  /**
+   * The warm-up batch that starts at `from`: it ends after `limit` objects, or just before the
+   * object that would bring a second first use into it.
+   */
+  private nextWarmBatch(objects: ReadonlyArray<{ obj: Renderable }>, from: number, limit: number): { end: number; hasFirstUse: boolean } {
+    let end = from;
+    let hasFirstUse = false;
+    const last = Math.min(objects.length, from + limit);
+    while (end < last) {
+      const uses = this.firstUses(objects[end].obj);
+      if (uses.length > 0) {
+        if (hasFirstUse) break;
+        hasFirstUse = true;
+        for (const use of uses) this.drawnOnce.add(use);
+      }
+      end++;
+    }
+    return { end, hasFirstUse };
+  }
+
+  /**
+   * The size of the next warm-up batch after one that took `tookMs`. A batch with a first use says
+   * nothing about what its objects cost to draw, so it leaves the size alone; the others grow it
+   * gently while they stay well inside the budget and halve it when they exceed it.
+   */
+  private adaptWarmBatchSize(size: number, hadFirstUse: boolean, tookMs: number, budgetMs: number): number {
+    if (hadFirstUse) return size;
+    if (tookMs < budgetMs * 0.5) return Math.min(WARM_BATCH_LIMIT, size + 1);
+    if (tookMs > budgetMs) return Math.max(1, size >> 1);
+    return size;
+  }
+
+  /**
+   * The first uses drawing `obj` would be: its materials' programs and, for a shadow caster, the
+   * depth program of the shadow pass, each together with the kind of mesh, which selects a variant
+   * of the program. A material that has no program yet counts as a first use every time.
+   */
+  private firstUses(obj: Renderable): string[] {
+    const mesh = obj as THREE.Mesh & Partial<THREE.InstancedMesh>;
+    const kind = `${(obj as THREE.SkinnedMesh).isSkinnedMesh === true}:${mesh.isInstancedMesh === true}:${Boolean(mesh.instanceColor)}`;
+    const uses: string[] = [];
+    forEachMaterial(obj, (material) => {
+      const cached = this.renderer.properties.get(material) as { currentProgram?: { id: number } };
+      const program = cached.currentProgram ? String(cached.currentProgram.id) : material.uuid;
+      const use = `${program}:${kind}`;
+      if (!this.drawnOnce.has(use)) uses.push(use);
+      if (mesh.isMesh && obj.castShadow) {
+        const depthUse = `depth:${this.shadowStandInKey(material)}:${kind}`;
+        if (!this.drawnOnce.has(depthUse)) uses.push(depthUse);
+      }
+    });
+    return uses;
   }
 
   public getDomElement(): HTMLCanvasElement {
