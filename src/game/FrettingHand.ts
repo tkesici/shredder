@@ -138,10 +138,11 @@ const IDLE_SPREAD_SHIFTS: readonly number[] = [0, -6 * DEG, 6 * DEG, -12 * DEG, 
 const IDLE_MIDDLE_JOINTS: readonly number[] = [0, 60 * DEG, 85 * DEG, 105 * DEG];
 /**
  * Knuckle flexions tried for an unused finger that cannot hover over the strings and waits beside
- * the neck or curled up instead. Curling comes first, which is what a resting finger does; bent
- * back it points away from the hand, and where it is over the fretboard it stands up from it.
+ * the neck or curled up instead. Of equally good ones the first is taken: nearly level with the
+ * fretboard, from where the way back over the strings is short, then curled in further; bent back
+ * it points away from the hand, and where it is over the fretboard it stands up from it.
  */
-const IDLE_KNUCKLES: readonly number[] = [35 * DEG, 60 * DEG, 85 * DEG, 10 * DEG, -10 * DEG];
+const IDLE_KNUCKLES: readonly number[] = [10 * DEG, 35 * DEG, 60 * DEG, 85 * DEG, -10 * DEG];
 /**
  * Cost of an unused finger's pose per millimetre it is short of its room over the strings or deep
  * in the neck, and per millimetre it runs into a neighbour beyond what flesh gives way, against
@@ -156,6 +157,24 @@ const IDLE_HELD_COST = 3;
  * the fretboard: where the neck is in its finger's way no flexion of the knuckle takes it there.
  */
 const HOVER_HEIGHT_TOLERANCE = 0.0015;
+/**
+ * A fingertip that cannot get up to the usual height, its knuckle open as far as it goes, still
+ * hovers if it is short of it by no more than this: no skin of it is nearer to the strings then
+ * than an unused finger's may be.
+ */
+const HOVER_HEIGHT_SHORT = HOVER_HEIGHT - HOVER_HEIGHT_MIN;
+/**
+ * A fingertip hovers over the fretboard while its middle is no further beyond the board's edge than
+ * this share of its radius: most of its pad is then still over the board.
+ */
+const HOVER_BEYOND_EDGE = 0.5;
+/**
+ * A finger the hand leaves no place over the fretboard waits beside it at the same height, one
+ * unit of cost per tip radius further out, rather than hooked in under the neck: one unit per this
+ * distance its tip is below the strings. From under there it has to swing out round the edge of
+ * the fretboard for the next chord, through the outermost string as often as not.
+ */
+const IDLE_UNIT_BELOW_STRINGS = 0.01;
 /**
  * Cost of an unused finger's knuckle bending back: one unit per IDLE_UNIT_BENT_BACK short of
  * IDLE_KNUCKLE_EASY. A resting finger curls; one held open against its stop looks strained.
@@ -396,6 +415,8 @@ const CHANGE_CHECKPOINTS: readonly number[] = [0.15, 0.3, 0.5, 0.7, 0.85];
  * below their tops (see detourFor).
  */
 const CHANGE_CLEARANCE = 0.002;
+/** The same for a finger that swings out round the edge of the neck (see GENTLE_FINGER_DETOURS): it comes up close past the outermost string. */
+const CHANGE_CLEARANCE_ROUND_EDGE = 0.001;
 /** How many of FINGER_DETOURS, from the first, only lift the fingertip: the ones a finger takes over the fretboard. */
 const GENTLE_FINGER_DETOURS = 5;
 /** Depth by which a finger may miss its room on the way, strings or neck, before a detour counts as failing it. */
@@ -595,6 +616,12 @@ export function fingeringOn(spec: GuitarGeometrySpec, frets: FretShape): Fingeri
 const SEARCH_TIME_SHARE = 0.25;
 const SEARCH_TIME_MOST_MS = 4;
 /**
+ * Where frames take longer than that share allows for, a stretch may take the same share of one,
+ * up to this many milliseconds: a slow machine would otherwise wait for a grip through several of
+ * its long frames, and it is the lengthening of a frame in proportion that shows.
+ */
+const SEARCH_TIME_MOST_SLOW_MS = 12;
+/**
  * A search for something no hand shows yet stops while this much of that time is still left, for
  * a hand that comes later in the frame and needs a fingering the player has just asked for.
  */
@@ -616,11 +643,14 @@ let lastHitAt = -Infinity;
 /** Milliseconds the hands may still search for now (negative: owed), and when that was last brought up to date (performance.now()). */
 let searchTimeLeftMs = SEARCH_TIME_MOST_MS;
 let searchTimeAt = -Infinity;
+/** How long the frame in progress is taken to last, in milliseconds: what the last hand to be posed was told had passed. */
+let frameMs = 0;
 
 /** Credits the hands with their share of the time that has passed since they last searched. */
 function resumeSearching(): void {
   const now = performance.now();
-  searchTimeLeftMs = Math.min(SEARCH_TIME_MOST_MS, searchTimeLeftMs + (now - searchTimeAt) * SEARCH_TIME_SHARE);
+  const most = clamp(frameMs * SEARCH_TIME_SHARE, SEARCH_TIME_MOST_MS, SEARCH_TIME_MOST_SLOW_MS);
+  searchTimeLeftMs = Math.min(most, searchTimeLeftMs + (now - searchTimeAt) * SEARCH_TIME_SHARE);
   searchTimeAt = now;
 }
 
@@ -825,6 +855,7 @@ export class FrettingHand {
   ): void {
     const hand = this.hand;
     if (!hand) return;
+    frameMs = dt * 1000;
     const arm = this.arm;
     const spec = stance.spec;
     // What the hand shows belongs to the guitar it was worked out on: on another it starts afresh.
@@ -1079,8 +1110,8 @@ export class FrettingHand {
     const count = isFinger ? FINGER_DETOURS.length : THUMB_DETOURS.length;
     // What the finger clears the strings by where it starts and where it ends: no more can be
     // asked of it on the way there than a lift from the one to the other.
-    const startClearance = isFinger ? Math.min(this.changeClearance(spec, d, to, -1, 0), CHANGE_CLEARANCE) : 0;
-    const endClearance = isFinger ? Math.min(this.changeClearance(spec, d, to, -1, 1), CHANGE_CLEARANCE) : 0;
+    const startClearance = isFinger ? this.changeClearance(spec, d, to, -1, 0) : 0;
+    const endClearance = isFinger ? this.changeClearance(spec, d, to, -1, 1) : 0;
     let best = 0;
     let bestRoom = -Infinity;
     let bestDepth = 0;
@@ -1091,12 +1122,15 @@ export class FrettingHand {
       let room = Infinity;
       let depth = 0;
       let rise = -Infinity;
+      const clearance = detour < GENTLE_FINGER_DETOURS ? CHANGE_CLEARANCE : CHANGE_CLEARANCE_ROUND_EDGE;
+      const startAsked = Math.min(startClearance, clearance);
+      const endAsked = Math.min(endClearance, clearance);
       for (const progress of CHANGE_CHECKPOINTS) {
         const swell = Math.sin(Math.PI * progress);
         // A finger also has to pass over the strings; the thumb is behind the neck.
         if (isFinger) {
-          const ends = startClearance + (endClearance - startClearance) * smoothstep(progress);
-          const asked = ends + (CHANGE_CLEARANCE - ends) * swell;
+          const ends = startAsked + (endAsked - startAsked) * smoothstep(progress);
+          const asked = ends + (clearance - ends) * swell;
           room = Math.min(room, this.changeClearance(spec, d, to, detour, progress) - asked);
           rise = Math.max(rise, this.tipHeight(spec, d));
         } else {
@@ -2614,10 +2648,10 @@ export class FrettingHand {
     // Flexing the knuckle brings the tip down: find where it passes the height, coming from above.
     let above = KNUCKLE_MIN;
     let below = KNUCKLE_MIN;
-    let nearest = KNUCKLE_MIN;
-    let nearestMiss = Infinity;
     let bracketed = false;
     let previous = clearanceAt(KNUCKLE_MIN);
+    let nearest = KNUCKLE_MIN;
+    let nearestMiss = Math.abs(previous - height);
     for (let i = 1; i <= HEIGHT_SAMPLES && !bracketed; i++) {
       const knuckle = KNUCKLE_MIN + ((KNUCKLE_MAX - KNUCKLE_MIN) * i) / HEIGHT_SAMPLES;
       const clearance = clearanceAt(knuckle);
@@ -2644,7 +2678,8 @@ export class FrettingHand {
   /**
    * An idle finger: curled toward its waiting place above the strings, in whichever nearby pose
    * keeps it clear of the fingers next to it, of the strings and of the neck without standing up
-   * from the fretboard. In steps of the search (see solveSteps): a finger with no good place to
+   * from the fretboard; beside the fretboard at that height where the hand leaves it no place
+   * over it. In steps of the search (see solveSteps): a finger with no good place to
    * wait at has many poses to be tried on its real skin.
    */
   private *hoverFinger(spec: GuitarGeometrySpec, f: number): Generator<void, void, void> {
@@ -2681,22 +2716,26 @@ export class FrettingHand {
         for (let option = 0; option < options; option++) {
           // First hovering at the usual height, then higher, then simply held at some flexion.
           const hovering = option < HOVER_HEIGHTS.length;
+          let beyondEdge = 0;
           const height = hovering ? HOVER_HEIGHTS[option] : 0;
           const knuckle = hovering ? this.knuckleForHeight(spec, f, height, false) : IDLE_KNUCKLES[option - HOVER_HEIGHTS.length];
           this.angles[o + 1] = knuckle;
           this.computeDigit(finger, o);
           if (hovering) {
-            // No knuckle flexion may bring the tip to that height over the fretboard: such a finger
-            // does not hover, whatever it is called, and is judged among the held poses instead.
+            // No knuckle flexion may bring the tip to that height: such a finger does not hover,
+            // whatever it is called, and is judged among the held poses instead. One that gets
+            // there beside the fretboard pays for how far out it is.
             const tip = this.joints[f * 4 + 3];
-            const overBoard = Math.abs(tip.y - spec.neckCenterY) <= neckHalfWidth(spec, tip.x);
-            if (!overBoard || Math.abs(this.tipHeight(spec, f) - height) > HOVER_HEIGHT_TOLERANCE) continue;
+            const radius = finger.tipRadius * this.unit;
+            beyondEdge = Math.max(0, Math.abs(tip.y - spec.neckCenterY) - neckHalfWidth(spec, tip.x) - radius * HOVER_BEYOND_EDGE) / radius;
+            const short = height - this.tipHeight(spec, f);
+            if (short < -HOVER_HEIGHT_TOLERANCE || short > (option === 0 ? HOVER_HEIGHT_SHORT : HOVER_HEIGHT_TOLERANCE)) continue;
           }
 
           let cost = Math.abs(spread - waitingSpread) / IDLE_UNIT_SPREAD + Math.abs(middle - waitingMiddle) / IDLE_UNIT_MIDDLE_JOINT;
-          cost += Math.max(0, IDLE_KNUCKLE_EASY - knuckle) / IDLE_UNIT_BENT_BACK;
+          cost += Math.max(0, IDLE_KNUCKLE_EASY - knuckle) / IDLE_UNIT_BENT_BACK + beyondEdge;
           if (!hovering) {
-            cost += IDLE_HELD_COST;
+            cost += IDLE_HELD_COST + Math.max(0, -this.tipHeight(spec, f)) / IDLE_UNIT_BELOW_STRINGS;
             // A finger curled in under the neck has to come out again for the next chord: the way
             // from there to open and bent back, where it is clear of everything, must not lead
             // through the neck.
@@ -2736,7 +2775,8 @@ export class FrettingHand {
             bestSpread = spread;
             bestMiddle = middle;
             bestKnuckle = knuckle;
-            bestHeight = height;
+            // Beside the fretboard there is no skin over the strings to set a height by.
+            bestHeight = beyondEdge > 0 ? 0 : height;
             bestBlocked = blocked;
           }
         }
