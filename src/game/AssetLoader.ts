@@ -257,7 +257,7 @@ const MIXAMO_BONES = [
   'RightFoot',
 ] as const;
 
-const HIDDEN_INNER_MESHES = new Set([
+const NEVER_SHOWN_INNER_MESHES = new Set([
   'AvatarTeethLower',
   'AvatarTeethUpper',
   'Teeth',
@@ -721,12 +721,13 @@ function getShirtTextureWithoutVendorLogo(source: THREE.Texture): THREE.Texture 
 function configureHumanMaterials(root: THREE.Group, isHero: boolean): void {
   attachStageFootwearIfBarefoot(root);
   const isMetaPersonRig = root.getObjectByName('AvatarBody') !== undefined;
+  const neverShown: THREE.Mesh[] = [];
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
 
-    if (HIDDEN_INNER_MESHES.has(mesh.name)) {
-      mesh.visible = false;
+    if (NEVER_SHOWN_INNER_MESHES.has(mesh.name)) {
+      neverShown.push(mesh);
       return;
     }
 
@@ -781,6 +782,10 @@ function configureHumanMaterials(root: THREE.Group, isHero: boolean): void {
     joinPersonMaterialClass(mat);
     mat.needsUpdate = true;
   });
+  // Taken out rather than hidden: the warm-up draws hidden things as well, so a mesh that is never
+  // shown would still cost its vertex buffers, its textures and, where its material is like no
+  // other, a shader program of its own. Nothing of it has reached the GPU yet.
+  for (const mesh of neverShown) mesh.removeFromParent();
 }
 
 function computeRestOffsets(targetRoot: THREE.Object3D, sourceRoot: THREE.Object3D): Map<string, THREE.Quaternion> {
