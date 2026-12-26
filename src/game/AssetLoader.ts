@@ -292,11 +292,16 @@ export class AssetLoadError extends Error {
 
 /** Downloads in flight or finished and not yet parsed, by path below the site root. */
 const pendingBytes = new Map<string, Promise<ArrayBuffer>>();
+/** Files whose bytes were parsed and let go: what they held is resident, so they are never fetched again. */
+const parsedPaths = new Set<string>();
 
 /**
- * Downloads a file once, however often and at whatever priority it is asked for. The request is
- * the kind a `<link rel="preload" as="fetch" crossorigin>` in the page announces, so a file
- * preloaded there is not fetched twice.
+ * Downloads a file once, however often and at whatever priority it is asked for.
+ *
+ * Nothing is announced to the browser ahead of the scripts (no preload hints in the page): on a
+ * slow connection such downloads take the scripts' bandwidth, and the boot screen shows no
+ * progress until they have run. What starting with the page would gain is only the few dozen
+ * milliseconds the scripts take to evaluate.
  */
 function fetchBytes(path: string, priority: RequestPriority = 'auto'): Promise<ArrayBuffer> {
   const hit = pendingBytes.get(path);
@@ -326,6 +331,7 @@ function loadModel(file: string): Promise<RawGltf> {
     .then(
       (gltf): RawGltf => {
         pendingBytes.delete(path);
+        parsedPaths.add(path);
         return { scene: gltf.scene, animations: gltf.animations };
       },
       (err: unknown) => {
@@ -350,6 +356,7 @@ async function loadVenueHdr(venueId: VenueId): Promise<THREE.Texture> {
   try {
     const texture = await rgbeLoader.loadAsync(address);
     pendingBytes.delete(path);
+    parsedPaths.add(path);
     return texture;
   } catch (err) {
     throw new AssetLoadError(file, err);
@@ -950,8 +957,9 @@ export async function loadFirstScreenBundle(
           : asset.kind === 'venue'
             ? [`env/${venueHdrFile(asset.id)}`]
             : CROWD_MODEL_FILES.map((file) => `models/${file}`);
-    // A file that is parsed already (some people play two parts) is not fetched for a second time
-    const missing = paths.filter((path) => !rawGltfCache.has(path.slice(path.lastIndexOf('/') + 1)));
+    // A file that is parsed already (some people play two parts, and the player may have picked a
+    // venue before its turn came) is not fetched for a second time
+    const missing = paths.filter((path) => !parsedPaths.has(path));
     await Promise.all(missing.map((path) => fetchBytes(path, 'low').catch(() => undefined)));
   };
   void Promise.all(everyDownload).then(

@@ -47,6 +47,20 @@ function delay(ms: number): Promise<void> {
 
 /** An Enter click that has to wait shows that it is waiting after this long (milliseconds); a shorter wait would only flicker. */
 const ENTER_PROGRESS_DELAY_MS = 150;
+/** How long a passing note such as the name of the guitar just picked stays up (milliseconds). */
+const TOAST_MS = 1500;
+/** How long the note that something could not be loaded stays up (milliseconds): it is a sentence and has to be read. */
+const FAILURE_NOTICE_MS = 6000;
+/** How long a note takes to fade out before it is removed (milliseconds); matches its `duration-300` class. */
+const NOTICE_FADE_MS = 300;
+
+/** Something the player can pick that may still have to be downloaded and prepared. */
+type PickedAsset = Exclude<DeferredAsset, { kind: 'crowd' }>;
+/**
+ * How readying a pick ended: it can be shown, it could not be loaded, or the player picked
+ * something else of its kind meanwhile and that pick answers for what happens next.
+ */
+type PickOutcome = 'ready' | 'failed' | 'superseded';
 
 /**
  * What is prepared behind the launch screen once the audience is in, in this order: what a player
@@ -329,19 +343,38 @@ async function bootstrap(): Promise<void> {
   const stageReadyDot = getEl<HTMLSpanElement>('stageReadyDot');
   const stageReadyText = getEl<HTMLSpanElement>('stageReadyText');
 
+  const onStage = (): boolean => launchScreen.classList.contains('hidden');
   const toastContainer = getEl<HTMLDivElement>('toastContainer');
-  const showToast = (msg: string): void => {
-    toastContainer.innerHTML = '';
+  /** Puts a line into the notice area, which shows on the launch screen and on the stage alike, and returns what takes it away. */
+  const addNotice = (msg: string): ((fade?: boolean) => void) => {
     const el = document.createElement('div');
-    el.className = 'text-xs text-zinc-200/90 text-shadow-clean transition-opacity duration-300';
+    // Over the stage a line of text with a shadow reads well; over the launch screen's banner and controls it needs a ground of its own
+    el.className = onStage()
+      ? 'text-xs text-zinc-200/90 text-shadow-clean transition-opacity duration-300'
+      : 'text-[11px] text-zinc-100 bg-zinc-950/80 backdrop-blur-md border border-white/15 rounded-full px-3 py-1 transition-opacity duration-300';
     el.textContent = msg;
     toastContainer.appendChild(el);
-    setTimeout(() => {
-      el.style.opacity = '0';
-      setTimeout(() => el.remove(), 300);
-    }, 1500);
+    return (fade = true) => {
+      if (!fade) {
+        el.remove();
+      } else if (el.style.opacity !== '0') {
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), NOTICE_FADE_MS);
+      }
+    };
   };
-  const onStage = (): boolean => launchScreen.classList.contains('hidden');
+  let dismissToast: ((fade?: boolean) => void) | null = null;
+  /** Shows a passing note; a newer one takes the place of an older one at once. */
+  const showToast = (msg: string): void => {
+    dismissToast?.(false);
+    const dismiss = addNotice(msg);
+    dismissToast = dismiss;
+    setTimeout(dismiss, TOAST_MS);
+  };
+  /** Tells the player that something they asked for is not coming; several such notes stand below each other. */
+  const showFailure = (msg: string): void => {
+    setTimeout(addNotice(msg), FAILURE_NOTICE_MS);
+  };
 
   const cycleStageGuitar = (dir: 1 | -1): void => {
     if (!onStage()) return;
@@ -407,37 +440,91 @@ async function bootstrap(): Promise<void> {
       el.setAttribute('aria-busy', String(busy));
     }
   };
+  /** The pick that is being readied, per kind of asset, and what ends its busy state when another pick takes its place. */
+  const busyPicks = new Map<PickedAsset['kind'], { key: string; supersede: () => void }>();
   /**
-   * Readies what the player picked, with a busy state on its controls while that takes time.
-   * Resolves to false when it could not be loaded, which the player is told.
+   * Readies what the player picked, with a busy state on its controls and, on the stage, a note
+   * that stays until it is there. A pick of the same kind made meanwhile takes over: the earlier
+   * one stops showing busy and no longer holds anything up. When the pick cannot be loaded the
+   * player is told and `revertSelection` runs, which puts the selection back to what is on show.
    */
-  const ensurePicked = async (asset: DeferredAsset, selector: string, name: string): Promise<boolean> => {
-    if (preparation.isReady(assetKey(asset))) return true;
+  const ensurePicked = async (
+    asset: PickedAsset,
+    selector: string,
+    name: string,
+    revertSelection: () => void
+  ): Promise<PickOutcome> => {
+    const key = assetKey(asset);
+    const earlier = busyPicks.get(asset.kind);
+    // Picked twice in a row: the first pick is still at it and answers for both
+    if (earlier?.key === key) return 'superseded';
+    earlier?.supersede();
+    if (preparation.isReady(key)) return 'ready';
+
     setBusy(selector, true);
-    if (onStage()) showToast(`Loading ${name}...`);
+    const dismissNotice = onStage() ? addNotice(`Loading ${name}...`) : null;
+    let superseded = false;
+    const endBusy = (): void => {
+      setBusy(selector, false);
+      dismissNotice?.();
+      busyPicks.delete(asset.kind);
+    };
+    busyPicks.set(asset.kind, {
+      key,
+      supersede: () => {
+        superseded = true;
+        endBusy();
+        preparation.release(key);
+      },
+    });
     try {
       await ensure(asset, true);
-      return true;
+      if (superseded) return 'superseded';
+      endBusy();
+      return 'ready';
     } catch (err) {
+      // Being dropped in favour of a later pick is no failure
+      if (superseded) return 'superseded';
+      endBusy();
       console.error(err);
-      showToast(`${name} could not be loaded. Pick it again to retry.`);
-      return false;
-    } finally {
-      setBusy(selector, false);
+      // Before anything else hears of the failure, so that whoever waits for the selection sees the one that is on show
+      revertSelection();
+      showFailure(`${name} could not be loaded. Pick it again to retry.`);
+      return 'failed';
     }
   };
 
-  const switchActiveGuitar = async (id: GuitarId, applyTone = true, notify = true): Promise<void> => {
+  /** What the scene shows, which lags behind the selection while a pick is being readied. */
+  let shownGuitarId: GuitarId = selectedGuitarId;
+  let shownVenueId: VenueId = selectedVenueId;
+
+  const selectGuitar = (id: GuitarId): void => {
     selectedGuitarId = id;
-    const item = GUITAR_CATALOG.find((g) => g.id === id) ?? GUITAR_CATALOG[0];
     for (const b of guitarPickButtons) {
       b.classList.toggle('active', b.dataset.guitar === id);
     }
-    const ready = await ensurePicked({ kind: 'guitar', id }, `[data-guitar="${id}"], [data-stage-guitar="${id}"]`, item.name);
-    // A later pick has taken over while this one was loading
-    if (!ready || selectedGuitarId !== id) return;
+  };
+  const showGuitar = (id: GuitarId): void => {
+    if (id === shownGuitarId) return;
+    shownGuitarId = id;
     stageScene.setGuitar(assets.getGuitarSync(id));
     stageScene.drawNextFrame();
+  };
+
+  const switchActiveGuitar = async (id: GuitarId, applyTone = true, notify = true): Promise<void> => {
+    selectGuitar(id);
+    const item = GUITAR_CATALOG.find((g) => g.id === id) ?? GUITAR_CATALOG[0];
+    const outcome = await ensurePicked(
+      { kind: 'guitar', id },
+      `[data-guitar="${id}"], [data-stage-guitar="${id}"]`,
+      item.name,
+      () => {
+        if (selectedGuitarId === id) selectGuitar(shownGuitarId);
+      }
+    );
+    // A later pick has taken over while this one was loading
+    if (outcome !== 'ready' || selectedGuitarId !== id) return;
+    showGuitar(id);
     if (controller) {
       controller.setGuitarId(id);
       if (applyTone) {
@@ -482,16 +569,32 @@ async function bootstrap(): Promise<void> {
     { passive: true }
   );
 
-  const switchActiveVenue = async (id: VenueId, notify = true): Promise<void> => {
+  const selectVenue = (id: VenueId): void => {
     selectedVenueId = id;
     for (const b of venuePickButtons) {
       b.classList.toggle('active', b.dataset.venue === id);
     }
-    const item = VENUE_CATALOG.find((v) => v.id === id) ?? VENUE_CATALOG[0];
-    const ready = await ensurePicked({ kind: 'venue', id }, `[data-venue="${id}"], [data-stage-venue="${id}"]`, item.name);
-    if (!ready || selectedVenueId !== id) return;
+  };
+  const showVenue = (id: VenueId): void => {
+    if (id === shownVenueId) return;
+    shownVenueId = id;
     stageScene.setVenue(id, assets.getVenueEnvSync(id));
     stageScene.drawNextFrame();
+  };
+
+  const switchActiveVenue = async (id: VenueId, notify = true): Promise<void> => {
+    selectVenue(id);
+    const item = VENUE_CATALOG.find((v) => v.id === id) ?? VENUE_CATALOG[0];
+    const outcome = await ensurePicked(
+      { kind: 'venue', id },
+      `[data-venue="${id}"], [data-stage-venue="${id}"]`,
+      item.name,
+      () => {
+        if (selectedVenueId === id) selectVenue(shownVenueId);
+      }
+    );
+    if (outcome !== 'ready' || selectedVenueId !== id) return;
+    showVenue(id);
     controller?.setVenueId(id);
     if (notify && onStage()) {
       showToast(item.name);
@@ -505,29 +608,40 @@ async function bootstrap(): Promise<void> {
     });
   }
 
+  /** The character the scene shows, which lags behind `appearance.charId` while a pick is being readied. */
   let activeCharId: CharacterId = appearance.charId;
-  const refreshLookPreview = async (): Promise<void> => {
-    const charId = appearance.charId;
-    if (charId !== activeCharId) {
-      const name = CHARACTER_CATALOG.find((c) => c.id === charId)?.name ?? charId;
-      const ready = await ensurePicked({ kind: 'character', id: charId }, `[data-char="${charId}"]`, name);
-      if (!ready || appearance.charId !== charId) return;
-    }
-    if (charId !== activeCharId) {
-      activeCharId = charId;
-      stageScene.setCharacter(assets.getCharacterSync(charId), appearance);
+  const selectCharacter = (id: CharacterId): void => {
+    appearance.charId = id;
+    for (const b of charPickButtons) b.classList.toggle('active', b.dataset.char === id);
+  };
+  /** Brings the lead in line with `appearance`, whose character must be resident. */
+  const showAppearance = (): void => {
+    if (appearance.charId !== activeCharId) {
+      activeCharId = appearance.charId;
+      stageScene.setCharacter(assets.getCharacterSync(activeCharId), appearance);
     } else {
       stageScene.setAppearance(appearance);
     }
     stageScene.drawNextFrame();
+  };
+  const refreshLookPreview = async (): Promise<void> => {
+    const charId = appearance.charId;
+    if (charId !== activeCharId) {
+      const name = CHARACTER_CATALOG.find((c) => c.id === charId)?.name ?? charId;
+      const outcome = await ensurePicked({ kind: 'character', id: charId }, `[data-char="${charId}"]`, name, () => {
+        if (appearance.charId === charId) selectCharacter(activeCharId);
+      });
+      if (outcome === 'superseded') return;
+    }
+    // Also after a failure: the selection is back on the character on show, whose styling may have been changed meanwhile
+    if (assets.allCharacters.has(appearance.charId)) showAppearance();
   };
 
   for (const btn of charPickButtons) {
     btn.addEventListener('click', () => {
       const cid = btn.dataset.char as CharacterId | undefined;
       if (!cid) return;
-      appearance.charId = cid;
-      for (const b of charPickButtons) b.classList.toggle('active', b.dataset.char === cid);
+      selectCharacter(cid);
       void refreshLookPreview();
     });
   }
@@ -610,22 +724,36 @@ async function bootstrap(): Promise<void> {
       const guitarId = selectedGuitarId;
       const venueId = selectedVenueId;
       const charId = appearance.charId;
-      await Promise.all([
-        ensure({ kind: 'crowd' }, true),
-        ensure({ kind: 'guitar', id: guitarId }, true),
-        ensure({ kind: 'venue', id: venueId }, true),
-        ensure({ kind: 'character', id: charId }, true),
-      ]);
-      if (guitarId === selectedGuitarId && venueId === selectedVenueId && charId === appearance.charId) return;
+      const stillSelected = (): boolean =>
+        guitarId === selectedGuitarId && venueId === selectedVenueId && charId === appearance.charId;
+      try {
+        await Promise.all([
+          ensure({ kind: 'crowd' }, true),
+          ensure({ kind: 'guitar', id: guitarId }, true),
+          ensure({ kind: 'venue', id: venueId }, true),
+          ensure({ kind: 'character', id: charId }, true),
+        ]);
+      } catch (err) {
+        // A pick that was replaced, or that failed and was put back to what is on show, is not what the stage waits for any more
+        if (stillSelected()) throw err;
+      }
+      if (stillSelected()) return;
     }
   };
 
   const enterStage = (): void => {
     launchScreen.classList.add('hidden');
+    // The notice area moves up from below the launch screen's top bar to where the stage shows its notes
+    toastContainer.classList.replace('top-16', 'top-6');
     hud.show();
     stageContainer.classList.remove('cursor-grab', 'active:cursor-grabbing');
     stageContainer.classList.add('cursor-crosshair');
 
+    // The scene follows the selection as each pick becomes ready; whatever has not caught up does so
+    // here, so that the stage, its labels and its sound can never name different things
+    showGuitar(selectedGuitarId);
+    showVenue(selectedVenueId);
+    if (appearance.charId !== activeCharId) showAppearance();
     controller.setGuitarId(selectedGuitarId);
     controller.setVenueId(selectedVenueId);
 

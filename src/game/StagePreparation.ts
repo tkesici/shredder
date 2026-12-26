@@ -65,10 +65,12 @@ export class StagePreparation {
       this.entries.set(key, entry);
       this.queue.push(entry);
     }
-    if (urgent && entry !== this.current) {
+    if (urgent) {
+      // Also for the item in progress: its retries depend on somebody waiting for it
       entry.urgent = true;
       const at = this.queue.indexOf(entry);
-      // An entry that is waiting out a retry pause is in neither place; it rejoins at the front by itself
+      // The item in progress and one that is waiting out a retry pause are not in the queue; the
+      // latter rejoins at the front by itself
       if (at > 0) {
         this.queue.splice(at, 1);
         this.queue.unshift(entry);
@@ -76,6 +78,27 @@ export class StagePreparation {
     }
     this.pump();
     return entry.done;
+  }
+
+  /**
+   * Withdraws the player's interest in an item they asked for, because they picked something else
+   * in its place. It no longer holds up what they want now: it goes behind everything asked for,
+   * or, once preparing ahead has stopped, is dropped unless it is in progress, and its promise rejects.
+   */
+  public release(key: string): void {
+    const entry = this.entries.get(key);
+    if (!entry || !entry.urgent) return;
+    entry.urgent = false;
+    const at = this.queue.indexOf(entry);
+    if (at < 0) return;
+    this.queue.splice(at, 1);
+    if (this.aheadStopped) {
+      this.drop(entry);
+      return;
+    }
+    let behind = this.queue.findIndex((queued) => !queued.urgent);
+    if (behind < 0) behind = this.queue.length;
+    this.queue.splice(behind, 0, entry);
   }
 
   /**
@@ -88,8 +111,7 @@ export class StagePreparation {
       const entry = this.queue[i];
       if (entry.urgent) continue;
       this.queue.splice(i, 1);
-      this.entries.delete(entry.key);
-      entry.reject(new Error(`${entry.key} is prepared on demand from now on`));
+      this.drop(entry);
     }
     // The queue moves on before this continues, so an urgent item may have taken the place of the one
     // waited for. No task boundary lies in between: a frame of the launch screen drawn there would be
@@ -100,6 +122,12 @@ export class StagePreparation {
   /** Whether nothing is being prepared and nothing is waiting to be. */
   public get idle(): boolean {
     return this.current === null && this.queue.length === 0;
+  }
+
+  /** Forgets an item nobody is waiting for; asking for it again starts it afresh. */
+  private drop(entry: Entry): void {
+    this.entries.delete(entry.key);
+    entry.reject(new Error(`${entry.key} is prepared on demand from now on`));
   }
 
   private pump(): void {
