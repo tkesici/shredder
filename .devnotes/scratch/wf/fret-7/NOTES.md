@@ -51,3 +51,11 @@ F5 run more chord-change pairs; then mfull, bass sheet, logic, perf.
   chainE: logic5 final, fp_rhythm5 (rhythm panel pictures), reviewer's leak4.
 
 ## Orchestrator note (17:39 UTC): the trunk moved to e03659b (materials release: guitar GLBs re-baked, GuitarDetail.ts detail atlas mesh, StageScene tier hook). Merge trunk into wf/fret before you finish (git merge trunk), re-run tsc/build and at least the third-person finger measurement and one first-person sheet on the merged head: the fretboard/string mesh changed (GuitarGeometrySpec identical, per the gate).
+- 17:57 chainE on 0cc15e3: logic5 83/83 (logic/logic_final.log); rhythm (a3/cand_rhythm.jpg looked at: panel top right, hands free,
+  covered 0 in 8 situations incl. 480x800 and 1400x560); leak4 (reviewer's, waits for clicks): rounds 1-3 identical, glError 0,
+  programs 60 stable, dispose live prog 23 (same as fin3 on 7a0a53c).
+## FINAL STATE 17:58 UTC: wf/fret = 0cc15e3 (e9e0c65 F3, 0cc15e3 F9 on top of d3d3ee8 F7). Servers stopped, trunk checkout removed.
+NOTE: TRUNK.txt now says the trunk is e03659b (materials, sixth release); this track is still based on bcb6266 and was not merged.
+OPEN: maya/strat chord changes with Dm (little finger 3.5-4.5 mm in the side of the neck, 15 changes, trunk 0); alex/classical changes
+(below 11 vs 5, mesh 6 vs 4, step 41.6 vs 30.1); maya/acoustic (mesh 12 -> 15); F1 A/B7 overlap (geometric), F2 fp wrist, F4 pad/thumb poses;
+perf6 max 2.4-2.8 ms vs trunk 1.2-1.8 (medians equal or lower).

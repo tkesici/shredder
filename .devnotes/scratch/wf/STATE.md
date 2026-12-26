@@ -1,9 +1,21 @@
 # Shredder job state (kept by the orchestrator; read this first on every check-in)
 
-## >>> NOW (16:48 UTC Dec 26): RUNNING after the user's "Devam" (no readout given)
+## >>> NOW (21:40 UTC Dec 26): SEVENTH RELEASE LIVE, trunk = main = acbc51e (fret track). Both lanes done.
+NOTE: main received c4f82c4 (home-screen icon, manifest) from ANOTHER session at 18:17 UTC: always fetch origin/main and
+build on it before a deploy; never force-push main.
+Gate 7 both ship=true (minors: a third-person chord on a fresh guitar can start 4-6 frames late; one 65 ms frame once after
+a guitar click in first person; first person starts unprepared chords 5-7 frames late; thumb/pad single poses).
+Remaining plan: audit lane (gameplay, audio, engine) with fixes and gate; final whole-tree review and clean-up (.devnotes,
+issues #4 #6, owner actions, disable trig_01L7sjdrk8Ri3ynwvhd4eTaG); characters (#2 #3 #5) optional.
+### earlier (16:48 UTC Dec 26): RUNNING after the user's "Devam" (no readout given)
 - DEPLOYED ~18:00 UTC: sixth release, trunk = main = e03659b (rc/6 + CREDITS note on the Les Paul). Gate 6 both ship=true
   (nits: strings fainter in 0.3 m close-ups, cymbals copper wash, strat headstock maple). Pages run 51983514282 ok,
   live index-DsZVtzTz.js, prodcheck clean (S/rc6/prod_live). wf/fret must merge trunk e03659b (note in fret-7 + COMMON).
+- fret lane 6 FINISHED (review + fix): wf/fret = 0cc15e3, NOT shippable: maya/strat Dm little finger in the neck side
+  (0 -> 15 changes, default guitar), maya/acoustic + alex/classical changes worse, chord before grip 7 frames late.
+- RUNNING fret lane 8 (brief S/tools/brief_fret4.md): repair (fret-8, port 5188) -> two-agent gate (gate-7a hands 5178,
+  gate-7b regressions 5179) on the wf/fret head merged with trunk e03659b. Task w5e1c2mx0, run wf_4f0f09ba-742.
+  Both ship=true + my look -> squash trunk..head into rc/7 (one or two commits), deploy as before.
 - (done) Gate 6 (two agents, gate-6a looks / gate-6b regressions) on rc/6 = 16755a5 (= wf/look 71e2ee7 squashed onto trunk):
   task wtsnx59ja, run wf_489e13a2-550. Both ship=true + my look at sheets -> deploy rc/6 (steps in the summary procedure).
 - fret lane 6 fix:polish (fret-7) resumed from wf/fret = d3d3ee8: task w4pv9x5d0, run wf_c7b1c7dc-751. Then gate 7.

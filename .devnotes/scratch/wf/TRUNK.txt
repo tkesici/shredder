@@ -1,1 +1,1 @@
-trunk = e03659b (sixth release, deployed Dec 26 ~18:00 UTC: materials, rc/6). Pages run 51983514282, live index-DsZVtzTz.js, prodcheck boot 11.8 s, no errors.
+trunk = acbc51e (seventh release, deployed Dec 26 ~21:35 UTC: fret track rc/7 squashed, rebuilt on c4f82c4 = home-screen icon commit pushed to main by another session at 18:17). Pages run 52011222418, live index-C7UjGp9y.js, prodcheck boot 10.1 s, no errors.

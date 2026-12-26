@@ -1,0 +1,17 @@
+gbefore_c|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gbefore.cjs 5178 cand
+gbefore_t|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gbefore.cjs 5278 trunk
+gfp_c|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gfp.cjs 5178 cand
+gfp_t|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gfp.cjs 5278 trunk
+gb2_c|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gbefore2.cjs 5178 cand
+gb2_t|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gbefore2.cjs 5278 trunk
+strip_c|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gstrip.cjs 5178 cand maya:strat:Dm>A,A>Dm,Am>F;maya:acoustic:G>A,A>G;chloe:strat:B7>G,Dm>G;chloe:acoustic:A>G;alex:classical:Am>G,F>Am;chloe:classical:F>Dm,Dm>C;alex:ibanez:A>G
+strip_t|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gstrip.cjs 5278 trunk maya:strat:Dm>A,A>Dm,Am>F;maya:acoustic:G>A,A>G;chloe:strat:B7>G,Dm>G;chloe:acoustic:A>G;alex:classical:Am>G,F>Am;chloe:classical:F>Dm,Dm>C;alex:ibanez:A>G
+ch_c|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gchords.cjs 5178 cand chloe,maya strat,acoustic,bass
+C2m6_c|node /tmp/claude-0/s/767637191183/scratchpad/wf/fret-6-review/runC2.cjs 5178 maya /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/c/cand_maya6.json strat:open:2 acoustic:open:2 classical:open:2 ibanez:open:2 bass:open:2 12string:open:2
+C2m6_t|node /tmp/claude-0/s/767637191183/scratchpad/wf/fret-6-review/runC2.cjs 5278 maya /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/c/trunk_maya6.json strat:open:2 acoustic:open:2 classical:open:2 ibanez:open:2 bass:open:2 12string:open:2
+strip2_c|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gstrip.cjs 5178 cand2 maya:strat:Dm>A,Am>F;maya:acoustic:G>A;chloe:strat:B7>G;chloe:acoustic:A>G;alex:classical:Am>G;chloe:classical:F>Dm
+strip2_t|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gstrip.cjs 5278 trunk2 maya:strat:Dm>A,Am>F;maya:acoustic:G>A;chloe:strat:B7>G;chloe:acoustic:A>G;alex:classical:Am>G;chloe:classical:F>Dm
+ch2_c|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gchords.cjs 5178 cand2 chloe,maya strat,acoustic,bass
+ch3_c|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gchords.cjs 5178 cand3 chloe,maya strat,acoustic,bass
+ch4_c|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gchords.cjs 5178 cand4 chloe,maya strat,acoustic,bass
+ch4_t|node /tmp/claude-0/s/767637191183/scratchpad/wf/gate-7a/gchords.cjs 5278 trunk4 chloe,maya strat,acoustic,bass
