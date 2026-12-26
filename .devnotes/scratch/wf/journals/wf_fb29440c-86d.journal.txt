@@ -1,0 +1,2 @@
+{"type":"launched","inputSha256":"3fd8a30322847362b18be669f3954da1c06127594815f90ae2fa692bb03bebb6"}
+{"type":"started","key":"v2:cd65df6816d9d687883cce8f0415c39df218419867cfe74709ab45d2d1d3e289","agentId":"a665f7d92be772c2a","worktree":"wf_fb29440c-86d-1","spots":["v2:5af385728463c3a2cd75f6cba8d1aef0bfc672166217d94f4d85c7003c62212a","v2:bf9854006852b4579702bf1386cd4ae33c2a2983957f0892dfe265d57c2fc9db",".0#1"],"label":"implement:materials","phase":"Materials"}

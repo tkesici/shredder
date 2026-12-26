@@ -1,27 +1,32 @@
 # Shredder job state (kept by the orchestrator; read this first on every check-in)
 
-## >>> NOW: RUNNING again since Dec 26 05:40 UTC (the user said "Devam et" at 08:35 Turkey time, asked "tonight or now?"). No end hour set.
+## >>> NOW: PAUSED BY THE USER since Dec 26 08:08 UTC (11:08 Turkey time). NOTHING runs. Resume ONLY when the user says so.
 
-Check-in trig_01L7sjdrk8Ri3ynwvhd4eTaG enabled, hourly at :05 (resume after a limit death; disable when the job is done or
-the user says stop). Two lanes at most (the user is cost-sensitive). Usage windows seen: 02-07 UTC, next 07-12, 12-17.
+User, Dec 26 11:07 Turkey time: "I will need credits for other work, do not use up my credits, save what you did and let us
+take a break", plus a request for a completion analysis (given in the reply). Check-in trig_01L7sjdrk8Ri3ynwvhd4eTaG is
+DISABLED; no other scheduled task of this job exists. Do not start lanes, check-ins or verification runs on your own.
+The user is cost-sensitive: when resuming, ask or follow what they say about hours and number of lanes.
 
-Running (launched Dec 26 05:40 UTC):
-| what | script | run id | task id |
-|------|--------|--------|---------|
-| look lane: FINISHED Dec 26 06:42 UTC (wf/look = bcb6266, contains the trunk 9e1096f through a clean merge; fix report = last result in its journal: F1, F2, F3, F5, F6 fixed, F4 partly, F7 not robustly met: reveal 18-37 % below the trunk without the spinner, 43-48 % with it) | shredder-look-lane-4-wf_c62a2955-57f.js | wf_c62a2955-57f | - |
-| release gate 5: DONE, both agents ship=true; rc/5 deployed | - | wf_a90cf358-b7f | - |
-| fret lane 6 (new): implement:polish (stage fret-6, brief S/tools/brief_fret3.md, port 5184) -> review:polish (fret-6-review, 5185) -> fix:polish (fret-7, 5187) | shredder-fret-lane-6-wf_c7b1c7dc-751.js | wf_c7b1c7dc-751 | w3bd5fqex |
+Production = origin/main = trunk = bcb6266 (fifth release). Five releases live: 4a04f67, fa1ec34, 9e1096f, bcb6266 after dd8a7d7.
 
-When the look lane ends: REAL merge of wf/look into a candidate on top of the trunk (`git branch -f rc/5 trunk`, worktree,
-`git merge wf/look`; StageScene.ts overlaps: the loading author and reviewer ran the merged tree; resolve by hand or give
-the merge to an agent with both NOTES), type check, then a two-agent release gate like gate 4 (script
-shredder-release-gate-4-*.js as the model): (a) loading as a player meets it: fresh profile, slow network, picks during
-loads, Enter early, failed requests; (b) regressions: 12 views against the trunk, first person, logic test, prodcheck,
-frame cost. Both ship=true and sheets agree -> deploy as before. Then the look track's next stage: materials
-(guitar lacquer and hardware, amps, drum shells, trusses, PA; write brief from brief_render.md's material list and the
-render review's verdict), reviewed and fixed.
-When the fret lane ends (or publishes a finished item worth releasing): gate on trunk + wf/fret, deploy if it passes.
-After both: audit lane (gameplay, audio, engine), characters (issues #2 #3 #5), final whole-tree review, clean-up.
+Interrupted work (both on the dev branch; wf/fret through a mechanical -X ours merge, wf/look clean):
+- fret lane 6 (polish, brief S/tools/brief_fret3.md, script shredder-fret-lane-6-wf_c7b1c7dc-751.js, run wf_c7b1c7dc-751):
+  stage fret-6 (implement) was in its final validation. wf/fret = c7bd063 = 9e1096f + ac73076 (A1 narrow windows, A2 bass
+  framing), 8567ede (A3 rhythm panel), 638a0a6 (B5 fingers sharing a fret, B7 idle fingers), bdec66d (elbow), a commit
+  that time-slices the search (C10), 6198826 (C12) + c7bd063 checkpoint (unverified, type check clean). Per its NOTES
+  (S/wf/fret-6/NOTES.md): C10 done (search max 5.4 ms per frame instead of 17-52), C11 not done, B6 mixed (two numbers
+  moved the wrong way). It has NOT merged the trunk bcb6266 yet (StageScene.ts overlaps with the loading work).
+  Resume: `Workflow({scriptPath, resumeFromRunId: "wf_c7b1c7dc-751"})` reruns implement:polish as successor (it will
+  finish quickly), then review (fret-6-review) and fix (fret-7). Then gate (two agents) on trunk + wf/fret, deploy.
+- look lane 7 (materials, brief S/tools/brief_mat.md, script shredder-look-lane-7-wf_fb29440c-86d.js, run wf_fb29440c-86d):
+  stage mat-1 had run about 15 minutes. wf/look = 403ed8c = bcb6266 + checkpoint (re-baked guitar GLBs, three
+  guitar_detail maps, GuitarDetail.ts, AssetLoader.ts, ArenaBuilder.ts, main.ts: unverified, type check clean).
+  Resume: `Workflow({scriptPath, resumeFromRunId: "wf_fb29440c-86d"})`.
+- Before resuming: baseline worktree server (command in the header), `git worktree list` clean.
+
+Estimate given to the user (lane-hours = hours of one agent): polish finish+review+fix+gate about 4; materials about 6.5;
+audit (gameplay, audio, engine) with fixes and gate about 6.5; final whole-tree review and clean-up about 2; characters
+(issues #2 #3 #5, optional) about 4. A 5-hour usage window gives roughly 4-5 lane-hours.
 
 DEPLOYED Dec 26 07:36 UTC (fifth release): production = origin/main = trunk = bcb6266 (TRUNK.txt) = the loading work on top
 of 9e1096f. Pages run 51916144238 ok, live serves index-BQVouKLQ.js, adapted prodcheck (S/rc5/prodcheck.cjs, two waits for
@@ -292,3 +297,5 @@ about 110 minutes. The scheduled check-in (trig_01L7sjdrk8Ri3ynwvhd4eTaG, enable
 - Dec 26 05:35 UTC: the user said "Devam et". 05:40 UTC: look lane resumed (fix:loading), fret lane 6 launched (polish list), check-in hourly.
 - Dec 26 06:42 UTC: look lane finished (bcb6266). 06:50 UTC: gate 5 launched on rc/5 = bcb6266 (two agents). Fret lane 6 running (implement:polish).
 - Dec 26 07:30 UTC: gate 5 ship=true (both). 07:36 UTC: trunk = bcb6266 pushed to main, live verified, merged into the dev branch. NEXT: materials stage on the look track (write brief_mat.md, launch lane); fret lane 6 still running.
+- Dec 26 07:50 UTC: look lane 7 (materials) launched. Running: fret lane 6 (polish, w3bd5fqex), look lane 7 (materials).
+- Dec 26 08:08 UTC: the user paused the job. Both lanes stopped, checkpoints c7bd063 (fret) and 403ed8c (look), servers killed, worktrees removed, journals copied, dev branch pushed, check-in disabled.

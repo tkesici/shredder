@@ -1,0 +1,3 @@
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 900 node t/logic_test.cjs 5195 > out/logic_g1.log 2>&1
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 900 node shots.cjs 5195 out/a3 g:bass,g:strat,C
+cd /tmp/claude-0/s/767637191183/scratchpad/wf/mat-1 && timeout 600 node spec.cjs 5295 out/spec_trunk.json && timeout 600 node spec.cjs 5195 out/spec_mine.json

@@ -68,3 +68,24 @@ CharacterCustomizer and adds StagePreparation, MaterialClasses, ViewCulling). `c
 trunk into the track branch at a quiet moment (`git merge trunk` in your worktree, type check, logic test: the loading work
 changed when things exist, use the adapted logic test S/wf/gate-5b/t/ and prodcheck S/rc5/prodcheck.cjs) and publish, so
 that the track can be released on top of it.
+- C10 DONE, published (see git log: "Spread the search for a grip over frames"): solveSteps/findGrip/refine/hoverFinger are generators; searchFor(stance, fingering,
+  restFret, patient) resumes or starts; token bucket (25 % of wall time, 4 ms cap, background keeps 2 ms for a later hand's demanded search);
+  PREPARE_SPACING gone; prepare(groups) + prepareNext prefers the group (bank) of the last asked fingering; hoverFinger prunes candidates whose cheap
+  cost cannot win (exact). A pending search is given up when a chord change starts, when suitElbow runs or when another grip is demanded.
+  VERIFIED: m_tp_e19/m_fp_e19 identical to e16 (0 of 560 + 560 poses differ). slice_test.cjs (paced 60 Hz updates, no render; slice_now3.log vs slice_trunk.log):
+  guitar change: search/frame max 5.4 ms, median 2.0 (trunk: 20 frames of 17-52 ms), lead ready 3.04 s (trunk 3.19 s); chord before its turn: 4 frames of
+  3-4 ms, hand starts 4 frames later (trunk: one 20.9 ms frame, starts at once); first-person entry: max update 3.5 ms (trunk one 29.3 ms). logic3.log 83/83.
+  TOOLS: harness tools must force searches to finish in their frame: fret-6/fh_lib.js patches hand.searchFor in M.make (and gives back fh.solve).
+  Real-page tools that step frames faster than real time see chords appear late: wait on real time or patch searchFor likewise.
+- C12 DONE, published 6198826: look pitch restored on leaving first person (pitchBeforeFirstPerson); GuitarWear.frettingElbow removed (one constant).
+- C11 NOT DONE: gate-4b gap_cand.log: leg gap min 2.3 mm on 9e1096f, so every mm less travel puts the thigh into the guitar; the alternative (tilting the
+  body about the strap line instead of pushing the whole guitar forward) changes attitude through the stride (stances, pick reach, strap) = not simple.
+- B6 by gate-2's tool, SAME tool on trunk (C_trunk.json) and now (C_final.json), alex/strat 200 changes: skin >1 mm below a string top 14 fingers (max 2.3)
+  -> 2 (Em>A little 3.1, A>C little 2.0); finger skin in the mesh 7 changes (max 4.9) -> 3 (max 4.0); rise max 19.6 -> 21.2 mm (4 fingers 20.1..21.2: WRONG WAY);
+  travel >8 mm without rising 2 mm: 38 -> 52 (WRONG WAY); largest joint step 40.3 -> 29.8 deg. e14 (wide detours for draggers) made a new 3.8 mm case: rejected.
+- UNCOMMITTED at 07:55: prepareNext closure removed (isPrepared) + prepareOn doc. chain5.sh running (final validation: runC, pick x6, thigh, perf6 x4, clip960,
+  leak, perf3); progress in chain5.progress. Next: try CHANGE_CLEARANCE 1 -> 2 mm with runC; change_strip.cjs; acceptance sheets; final mfull; commit; stop servers.
+
+## Interrupted Dec 26 08:08 UTC (the user paused the job to keep credits for other work)
+- Published before the stop: ac73076, 8567ede, 638a0a6, bdec66d, 6198826 (items A1-A3, B5/B7 first version, elbow, look pitch). On top: c7bd063 = checkpoint of uncommitted work, unverified. NOTE: the trunk moved to bcb6266 (loading work) while you worked: merge it in first.
+- Servers stopped, worktrees removed (also the trunk checkout).
