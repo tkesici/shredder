@@ -69,6 +69,16 @@
   }
 }
 
+/*
+ * On a short screen (a phone held sideways) the highway gives up height so that the lane
+ * buttons under it stay on screen, in both the bottom and the first-person layout.
+ */
+@media (max-height: 480px) {
+  #rhythmCanvas {
+    height: max(96px, calc(100vh - 230px));
+  }
+}
+
 .text-shadow-clean {
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.92);
 }
