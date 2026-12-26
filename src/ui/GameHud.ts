@@ -153,7 +153,6 @@ export class GameHud {
       this.btnMode.textContent = rhythm ? 'Rhythm' : 'Freeplay';
       this.rhythmStats.classList.toggle('hidden', !rhythm);
       this.rhythmPanel.classList.toggle('hidden', !rhythm);
-      this.freeplayHint.classList.toggle('hidden', rhythm);
       setPressed(this.btnModeFreeplay, !rhythm);
       setPressed(this.btnModeRhythm, rhythm);
     }
@@ -164,6 +163,10 @@ export class GameHud {
       this.laneKeyLabels.forEach((label, lane) => {
         if (label) label.textContent = laneKeys[lane];
       });
+    }
+    if (!prev || prev.mode !== snap.mode || prev.cameraMode !== snap.cameraMode) {
+      // In first person the lower edge of the picture is where the picking hand is: the hint line would lie over it.
+      this.freeplayHint.classList.toggle('hidden', snap.mode === 'rhythm' || snap.cameraMode === 1);
     }
     if (!prev || prev.cameraMode !== snap.cameraMode) {
       this.btnView.textContent = CAMERA_SHORT_LABELS[snap.cameraMode];
