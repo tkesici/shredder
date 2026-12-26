@@ -254,6 +254,8 @@ export class GameHud {
     this.laneButtons.forEach((btn, lane) => {
       // pointerdown, not click: a click only fires on release, far too late for a timing game
       btn.addEventListener('pointerdown', (e) => {
+        // Only the primary button (a touch, a pen tip or the left mouse button) plays a lane
+        if (e.button !== 0) return;
         e.preventDefault();
         controller.hitRhythmLane(lane as LaneIndex);
       });

@@ -149,6 +149,8 @@ export class GameController {
   private moveScheme: MoveScheme = 'wasd';
   private preset: PresetKey = 'clean';
   private guitarId: GuitarId = 'strat';
+  /** Semitones the current guitar sounds away from standard tuning (an octave down on the bass). */
+  private pitchOffset = 0;
   private venueId: VenueId = 'hall';
   private chordBank: ChordBankKey = 'open';
   private palmMute = false;
@@ -283,6 +285,7 @@ export class GameController {
   public toggleChordBank(): void {
     this.chordBank = this.chordBank === 'open' ? 'power' : 'open';
     this.activeChord = CHORD_BANKS[this.chordBank][0];
+    this.lastReadout = this.activeChord.name;
     this.callbacks.onToast(this.chordBank === 'open' ? 'Open Chords Selected' : 'Rock Power Chords Selected');
     this.markHudDirty();
   }
@@ -319,7 +322,8 @@ export class GameController {
 
   public setGuitarId(id: GuitarId): void {
     this.guitarId = id;
-    this.audio.setPitchOffset(GUITAR_CATALOG.find((g) => g.id === id)?.pitchOffset ?? 0);
+    this.pitchOffset = GUITAR_CATALOG.find((g) => g.id === id)?.pitchOffset ?? 0;
+    this.audio.setPitchOffset(this.pitchOffset);
     this.markHudDirty();
   }
 
@@ -389,7 +393,7 @@ export class GameController {
   private pluckSingleString(stringIdx: number): void {
     const fret = Math.max(0, this.activeChord.frets[stringIdx]);
     this.audio.pluckString(stringIdx, fret);
-    this.lastReadout = `${midiToNoteName(STANDARD_TUNING[stringIdx] + fret)} · ${this.activeChord.name}`;
+    this.lastReadout = `${midiToNoteName(STANDARD_TUNING[stringIdx] + fret + this.pitchOffset)} · ${this.activeChord.name}`;
     this.stage.triggerGuitarHit('down', this.activeChord.frets, stringIdx);
 
     if (this.mode === 'freeplay') this.rewardFreeplayHit(8, 0.018);
