@@ -32,6 +32,7 @@ import { bootReport } from './ui/bootReport';
 import { reportBootFailure } from './ui/fatalError';
 import { GameHud } from './ui/GameHud';
 import { RhythmHighway } from './ui/RhythmHighway';
+import { WheelStepper } from './ui/WheelStepper';
 
 bootReport.mark('script-start');
 
@@ -568,16 +569,15 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  let launchWheelMs = 0;
+  const launchWheel = new WheelStepper();
   window.addEventListener(
     'wheel',
     (e) => {
-      if (onStage() || Math.abs(e.deltaY) < 4) return;
-      const now = performance.now();
-      if (now - launchWheelMs < 150) return;
-      launchWheelMs = now;
+      if (onStage()) return;
+      const step = launchWheel.push(e, performance.now());
+      if (step === 0) return;
       const idx = GUITAR_CATALOG.findIndex((g) => g.id === selectedGuitarId);
-      const nextIdx = (idx + (e.deltaY > 0 ? 1 : -1) + GUITAR_CATALOG.length) % GUITAR_CATALOG.length;
+      const nextIdx = (idx + step + GUITAR_CATALOG.length) % GUITAR_CATALOG.length;
       void switchActiveGuitar(GUITAR_CATALOG[nextIdx].id, true, false);
     },
     { passive: true }
