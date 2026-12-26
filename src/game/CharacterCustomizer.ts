@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { isNeutralTexture } from './MaterialClasses';
 import { getStageCurtainTextures } from './StageTextures';
 
 export type CharacterId = 'alex' | 'devon' | 'chloe' | 'maya';
@@ -47,6 +48,7 @@ export const OUTFIT_COLORS: readonly { id: OutfitColorId; label: string; hex: nu
 interface OrigMatState {
   color: number;
   map: THREE.Texture | null;
+  tintable: boolean;
 }
 
 const tintedTextureCache = new Map<string, THREE.CanvasTexture>();
@@ -453,6 +455,8 @@ export function applyCharacterAppearance(
       mat.userData.__origAppearance = {
         color: mat.color ? mat.color.getHex() : 0xffffff,
         map: mat.map ?? null,
+        // A filler in the albedo slot (see MaterialClasses) is no picture to recolour: such a material is tinted
+        tintable: mat.map !== null && !isNeutralTexture(mat.map),
       } satisfies OrigMatState;
     }
     const orig = mat.userData.__origAppearance as OrigMatState;
@@ -461,7 +465,7 @@ export function applyCharacterAppearance(
       if (style.hairColor === 'default') {
         mat.map = orig.map;
         mat.color.setHex(orig.color);
-      } else if (orig.map) {
+      } else if (orig.map && orig.tintable) {
         mat.map = getNormalizedAlbedoTexture(orig.map, hairEntry.hex);
         mat.color.setHex(0xffffff);
       } else {
@@ -472,7 +476,7 @@ export function applyCharacterAppearance(
       if (style.outfitColor === 'default') {
         mat.map = orig.map;
         mat.color.setHex(orig.color);
-      } else if (orig.map) {
+      } else if (orig.map && orig.tintable) {
         mat.map = getNormalizedAlbedoTexture(orig.map, outfitEntry.hex);
         mat.color.setHex(0xffffff);
       } else {

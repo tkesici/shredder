@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { aimBoneWorldDirection } from '../engine/HumanIK';
-import type { SecondaryStageAssets } from './AssetLoader';
 
 type TintRole = 'none' | 'outfit' | 'hair';
 type CrowdPose = 'relaxed' | 'fistUp' | 'handsUp' | 'phone';
@@ -63,6 +62,8 @@ const ARM_PHONE_UPPER = new THREE.Vector3(0.22, -0.55, 0.78);
 const ARM_PHONE_FORE = new THREE.Vector3(-0.08, 0.78, 0.6);
 const LEG_UPPER = new THREE.Vector3(0.035, -1, 0.02);
 const LEG_LOWER = new THREE.Vector3(0.0, -1, -0.03);
+
+const WHITE = new THREE.Color(0xffffff);
 
 /**
  * Baked, instanced concert audience.
@@ -212,15 +213,21 @@ export class RealisticCrowd {
     return { subMeshes, hasPhone: pose === 'phone', phoneOffset, instances: [] };
   }
 
-  public populate(secondary: SecondaryStageAssets): void {
+  /**
+   * Bakes the audience from its character templates. Each pose of each template is a few
+   * milliseconds of skinning on the CPU, and `pause` is awaited between them so that a frame can
+   * be drawn in between; the fans appear in {@link root} together, in the last step.
+   */
+  public async populate(templates: readonly THREE.Group[], pause: () => Promise<void>): Promise<void> {
     if (this.populated) return;
     this.populated = true;
 
-    const templateCount = secondary.crowdTemplates.length;
+    const templateCount = templates.length;
     for (let t = 0; t < templateCount; t++) {
-      const template = secondary.crowdTemplates[t];
-      this.variants.push(this.bakeVariant(template, VARIANT_POSES[(t * 2) % VARIANT_POSES.length]));
-      this.variants.push(this.bakeVariant(template, VARIANT_POSES[(t * 2 + 1) % VARIANT_POSES.length]));
+      for (let pose = 0; pose < 2; pose++) {
+        this.variants.push(this.bakeVariant(templates[t], VARIANT_POSES[(t * 2 + pose) % VARIANT_POSES.length]));
+        await pause();
+      }
     }
 
     // Deterministic pseudo-random jitter so layout looks organic
@@ -273,11 +280,11 @@ export class RealisticCrowd {
 
       for (const sub of variant.subMeshes) {
         const instMesh = this.createBatch(sub.geometry, sub.material, count);
-        if (sub.tintRole !== 'none') {
-          for (let i = 0; i < count; i++) {
-            const hex = sub.tintRole === 'outfit' ? variant.instances[i].tintHex : variant.instances[i].hairHex;
-            instMesh.setColorAt(i, colorScratch.setHex(hex));
-          }
+        // Untinted batches carry white: a batch without instance colours would need a program of its own
+        for (let i = 0; i < count; i++) {
+          const instance = variant.instances[i];
+          const tint = sub.tintRole === 'none' ? WHITE : colorScratch.setHex(sub.tintRole === 'outfit' ? instance.tintHex : instance.hairHex);
+          instMesh.setColorAt(i, tint);
         }
         sub.instanced = instMesh;
       }
@@ -291,6 +298,7 @@ export class RealisticCrowd {
         roughness: 0.2,
       });
       this.phoneInstanced = this.createBatch(new THREE.BoxGeometry(0.068, 0.14, 0.008), phoneMat, phoneCount);
+      for (let i = 0; i < phoneCount; i++) this.phoneInstanced.setColorAt(i, WHITE);
     }
 
     // Write real matrices immediately so shader warm-up sees the populated crowd

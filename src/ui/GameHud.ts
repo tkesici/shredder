@@ -47,6 +47,7 @@ function setPressed(btn: HTMLElement, pressed: boolean): void {
  */
 export class GameHud {
   private readonly root = byId<HTMLDivElement>('hudRoot');
+  private readonly notices = byId<HTMLDivElement>('toastContainer');
   private readonly chord = byId<HTMLDivElement>('hudChord');
   private readonly rigSub = byId<HTMLDivElement>('hudRigSub');
   private readonly rhythmStats = byId<HTMLDivElement>('hudRhythmStats');
@@ -102,6 +103,7 @@ export class GameHud {
   public toggleMinimal(): void {
     this.minimal = !this.minimal;
     this.root.style.opacity = this.minimal ? '0' : '';
+    this.notices.style.opacity = this.minimal ? '0' : '';
     this.root.style.pointerEvents = this.minimal ? 'none' : '';
   }
 
