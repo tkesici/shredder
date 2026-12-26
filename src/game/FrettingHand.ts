@@ -157,6 +157,12 @@ const IDLE_HELD_COST = 3;
  */
 const HOVER_HEIGHT_TOLERANCE = 0.0015;
 /**
+ * A fingertip that cannot get up to the usual height, its knuckle open as far as it goes, still
+ * hovers if it is short of it by no more than this: no skin of it is nearer to the strings then
+ * than an unused finger's may be.
+ */
+const HOVER_HEIGHT_SHORT = HOVER_HEIGHT - HOVER_HEIGHT_MIN;
+/**
  * Cost of an unused finger's knuckle bending back: one unit per IDLE_UNIT_BENT_BACK short of
  * IDLE_KNUCKLE_EASY. A resting finger curls; one held open against its stop looks strained.
  */
@@ -2619,10 +2625,10 @@ export class FrettingHand {
     // Flexing the knuckle brings the tip down: find where it passes the height, coming from above.
     let above = KNUCKLE_MIN;
     let below = KNUCKLE_MIN;
-    let nearest = KNUCKLE_MIN;
-    let nearestMiss = Infinity;
     let bracketed = false;
     let previous = clearanceAt(KNUCKLE_MIN);
+    let nearest = KNUCKLE_MIN;
+    let nearestMiss = Math.abs(previous - height);
     for (let i = 1; i <= HEIGHT_SAMPLES && !bracketed; i++) {
       const knuckle = KNUCKLE_MIN + ((KNUCKLE_MAX - KNUCKLE_MIN) * i) / HEIGHT_SAMPLES;
       const clearance = clearanceAt(knuckle);
@@ -2695,7 +2701,8 @@ export class FrettingHand {
             // does not hover, whatever it is called, and is judged among the held poses instead.
             const tip = this.joints[f * 4 + 3];
             const overBoard = Math.abs(tip.y - spec.neckCenterY) <= neckHalfWidth(spec, tip.x);
-            if (!overBoard || Math.abs(this.tipHeight(spec, f) - height) > HOVER_HEIGHT_TOLERANCE) continue;
+            const short = height - this.tipHeight(spec, f);
+            if (!overBoard || short < -HOVER_HEIGHT_TOLERANCE || short > (option === 0 ? HOVER_HEIGHT_SHORT : HOVER_HEIGHT_TOLERANCE)) continue;
           }
 
           let cost = Math.abs(spread - waitingSpread) / IDLE_UNIT_SPREAD + Math.abs(middle - waitingMiddle) / IDLE_UNIT_MIDDLE_JOINT;
