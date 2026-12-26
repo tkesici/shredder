@@ -26,6 +26,7 @@ import { DynamicGuitarStrap } from './GuitarStrap';
 import { GuitaristCharacter } from './GuitaristCharacter';
 import { RealisticCrowd } from './RealisticCrowd';
 import { STAGE_MARKS, StageLightRig } from './StageLighting';
+import { getWireMeshTextures } from './StageTextures';
 import { mergeStaticMeshesByMaterial } from './DrumKitBuilder';
 
 export type CameraMode = 0 | 1 | 2 | 3;
@@ -361,7 +362,14 @@ export class StageScene {
   private buildMicStand(): void {
     const chrome = new THREE.MeshStandardMaterial({ color: 0xd8dce3, metalness: 0.92, roughness: 0.16 });
     const darkRubber = new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.8 });
-    const meshGrilleMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.85, roughness: 0.45 });
+    const meshMaps = getWireMeshTextures();
+    const meshGrilleMat = new THREE.MeshStandardMaterial({
+      map: meshMaps.map,
+      normalMap: meshMaps.normalMap,
+      roughnessMap: meshMaps.roughnessMap,
+      roughness: 1,
+      metalness: 0.85,
+    });
     const group = new THREE.Group();
     // Offset slightly stage-right so front & launch cameras have an unobstructed hero view of the lead guitarist
     group.position.set(STAGE_MARKS.micStand.x, STAGE_Y, STAGE_MARKS.micStand.z);
