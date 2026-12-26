@@ -355,6 +355,8 @@ export class GameController {
     this.songStartAudioTime = this.audio.getCurrentTime() + SONG_START_DELAY_SEC;
     this.songElapsed = -SONG_START_DELAY_SEC;
     this.rhythmPlaying = true;
+    // Started from behind a dialog (Replay, or Play reached with the keyboard), the song waits for it to close
+    this.syncAudioHold();
     this.markHudDirty();
   }
 

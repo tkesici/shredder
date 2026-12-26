@@ -30,6 +30,9 @@ function byId<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
+/** What Tab can reach inside a dialog. */
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), select:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
 function buttons(selector: string): HTMLButtonElement[] {
   return Array.from(document.querySelectorAll<HTMLButtonElement>(selector));
 }
@@ -266,12 +269,37 @@ export class GameHud {
       controller.setMode('freeplay');
     });
 
+    document.addEventListener('keydown', this.keepFocusInDialog);
+
     // A button clicked with the mouse must not keep focus, or the next Space/Enter meant for the
     // guitar would press it again. Keyboard activation (detail 0) keeps focus for Tab navigation.
     document.addEventListener('click', (e) => {
       if (e.detail > 0 && e.target instanceof Element) e.target.closest('button')?.blur();
     });
   }
+
+  /**
+   * Both dialogs are modal: Tab and Shift+Tab cycle through their own controls. Were focus to
+   * reach a HUD button behind the dialog, Space and Enter would press it unseen (start a song
+   * behind the settings, for example) instead of reaching the guitar once the dialog closes.
+   */
+  private readonly keepFocusInDialog = (e: KeyboardEvent): void => {
+    if (e.key !== 'Tab') return;
+    const dialog = this.isOpen(this.recap) ? this.recap : this.isOpen(this.drawer) ? this.drawer : null;
+    if (!dialog) return;
+    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+      (el) => el.getClientRects().length > 0
+    );
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    const inside = active instanceof HTMLElement && dialog.contains(active);
+    if (!inside || (e.shiftKey && active === first) || (!e.shiftKey && active === last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  };
 
   private isOpen(dialog: HTMLElement): boolean {
     return !dialog.classList.contains('hidden');
