@@ -413,7 +413,9 @@ export class GameController {
     // snapshot, so accuracy does not depend on the frame rate.
     const elapsed = this.audio.getCurrentTime() - this.songStartAudioTime;
 
-    // Closest pending note on this lane inside the GOOD window
+    // Earliest pending note on this lane inside the GOOD window. Not the closest one: with two
+    // notes on a lane closer together than the window, a late press on the first would otherwise
+    // take the second, leaving the first to be missed and the press meant for the second to be wrong.
     const notes = this.song.notes;
     let candidate = -1;
     let bestDiff = Infinity;
@@ -422,9 +424,10 @@ export class GameController {
       if (offset > GOOD_WINDOW_SEC) break;
       if (this.noteStates[i] !== NOTE_PENDING || notes[i].lane !== lane) continue;
       const diff = Math.abs(offset);
-      if (diff <= GOOD_WINDOW_SEC && diff < bestDiff) {
+      if (diff <= GOOD_WINDOW_SEC) {
         bestDiff = diff;
         candidate = i;
+        break;
       }
     }
 
