@@ -1,11 +1,18 @@
 # Shredder job state (kept by the orchestrator; read this first on every check-in)
 
-## >>> NOW (21:40 UTC Dec 26): SEVENTH RELEASE LIVE, trunk = main = acbc51e (fret track). Both lanes done.
+## >>> NOW (21:50 UTC Dec 26): STOPPED AT THE CAP (20.29 M at 21:48 in window 17:00-22:00), waiting for the user
+Audit lane stopped in its Verify phase: the 3 auditors finished (results cached in journal wf_9352384f-ac3), verifiers
+killed. Resume: Workflow({scriptPath: .../shredder-audit-lane-wf_9352384f-ac3.js, resumeFromRunId: 'wf_9352384f-ac3'})
+reruns the verifiers, then fix, then gate. New window from 22:00, cap 20 (watcher not running: restart on resume).
+### earlier (21:40 UTC Dec 26): SEVENTH RELEASE LIVE, trunk = main = acbc51e (fret track). Both lanes done.
 NOTE: main received c4f82c4 (home-screen icon, manifest) from ANOTHER session at 18:17 UTC: always fetch origin/main and
 build on it before a deploy; never force-push main.
 Gate 7 both ship=true (minors: a third-person chord on a fresh guitar can start 4-6 frames late; one 65 ms frame once after
 a guitar click in first person; first person starts unprepared chords 5-7 frames late; thumb/pad single poses).
-Remaining plan: audit lane (gameplay, audio, engine) with fixes and gate; final whole-tree review and clean-up (.devnotes,
+RUNNING audit lane (brief S/tools/brief_audit2.md): 3 auditors (gameplay 5191, audio 5192, engine 5193) -> 3 skeptic
+verifiers (5194/5196/5199) -> fix on wf/audit (5201) -> gate 8 (5178/5179). Task wucjzwu7m, run wf_9352384f-ac3.
+Watchers: bzhmx0yqb (window 17:00, ends 21:58), new one for window 22:00-03:00 cap 20.
+Remaining plan after it: audit lane (gameplay, audio, engine) with fixes and gate; final whole-tree review and clean-up (.devnotes,
 issues #4 #6, owner actions, disable trig_01L7sjdrk8Ri3ynwvhd4eTaG); characters (#2 #3 #5) optional.
 ### earlier (16:48 UTC Dec 26): RUNNING after the user's "Devam" (no readout given)
 - DEPLOYED ~18:00 UTC: sixth release, trunk = main = e03659b (rc/6 + CREDITS note on the Les Paul). Gate 6 both ship=true
