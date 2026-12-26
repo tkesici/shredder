@@ -1,6 +1,19 @@
 # Shredder job state (kept by the orchestrator; read this first on every check-in)
 
-## >>> NOW (14:45 UTC Dec 26): PAUSED, waiting for the user
+## >>> NOW (15:50 UTC Dec 26): STOPPED AT THE CAP (20.01 M units at 15:41), waiting for the user's readout
+- look lane 7 DONE: wf/look = 71e2ee7 (reviewed + fixed). NEXT: two-agent gate on trunk + wf/look, deploy.
+- fret lane 6: review DONE (S/wf/fret-6-review/NOTES.md: A target not met, some worse counts, wrist flexion slightly worse,
+  bass picking hand at the edge, logic 78/83 due to tool waits), fix:polish (fret-7) stopped right after start; only a
+  GameHud nit committed: wf/fret = d3d3ee8. NEXT: resume wf_c7b1c7dc-751 (reruns fix:polish), then gate.
+- Worktrees removed, servers killed, both lanes merged into the dev branch (backup), journals copied.
+### earlier (14:50 UTC Dec 26): RESUMED on Opus 5.5 after the user's "başlat" (no percentage given)
+Running: fret lane 6 review+fix (task w8nf3lq6r, run wf_c7b1c7dc-751), look lane 7 review+fix (task w4a8k9ksm, run
+wf_fb29440c-86d). Watcher b8hanx4fw, cap RAISED to 20 M units for the 12:00-17:00 window (user said start; 2 % at 0.7 M
+suggests ~35 M = 100 %). At the cap: stop both lanes, save, ask. New window after 17:00: cap 16 M again.
+- 15:20 look lane 7 FINISHED: review ship-worthy (8 findings, 0 blocker/major), fix mat-3 -> wf/look = 71e2ee7 (minimal-tier
+  anisotropy, Ibanez/tuners re-baked, pill, thumbnails, CREDITS). Frame cost not re-measured after the fix. NEXT: two-agent
+  gate on trunk + wf/look (not started: usage 18.6 of 20; run it in the next window or after the user answers).
+### earlier: PAUSED, waiting for the user
 Both lanes ended their implement stages; review and fix agents of BOTH lanes failed on the Fable model limit (resets
 Jan 1, 2027 12:00 UTC). The user then switched the session model to Opus 5.5 (workflow agents inherit it).
 - wf/fret = 7a0a53c (polish, trunk bcb6266 merged in, tsc/build clean, logic 83/83; A1 A2 A3 C10 done, B5-B9 partly,
