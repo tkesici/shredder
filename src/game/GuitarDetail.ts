@@ -65,7 +65,7 @@ interface PinSeed {
 }
 
 interface DetailStyle {
-  board: number;
+  board: 'rosewood' | 'ebony';
   inlays: boolean;
   /** Fretboard cross-section crown height (0 = flat classical board). */
   crown: number;
@@ -84,15 +84,7 @@ interface MaterialTuning {
   normalScale: number;
   /** Lower bound on scalar roughness for materials that have no roughness map. */
   minRoughness: number;
-  /**
-   * Multiplier on a baked roughness map (1 when absent). Generated meshes bake lacquer, plastic and
-   * plated metal alike as a dull satin; below 1 the finish takes the hard highlights of a polished instrument.
-   */
-  mapRoughnessScale?: number;
 }
-
-const ROSEWOOD = 0x4d2f22;
-const EBONY = 0x211b18;
 
 const threePerSide = (xs: readonly [number, number, number], yTop: number, yBottom: number): Array<[number, number]> => [
   [xs[0], yTop],
@@ -114,7 +106,11 @@ const sixPerSide = (x0: number, x1: number, yTop: number, yBottom: number): Arra
 const inLine = (x0: number, y0: number, x1: number, y1: number, n: number): Array<[number, number]> =>
   Array.from({ length: n }, (_, i) => [THREE.MathUtils.lerp(x0, x1, i / (n - 1)), THREE.MathUtils.lerp(y0, y1, i / (n - 1))]);
 
-const GENERATED_MESH: MaterialTuning = { envMapIntensity: 1.0, normalScale: 0.55, minRoughness: 0.3, mapRoughnessScale: 0.6 };
+/**
+ * Generated meshes whose maps were painted over part by part (lacquer, plastic, plated metal, wood):
+ * their roughness and metalness are meant as they are, and the normal map is already calm where the finish is.
+ */
+const REFINISHED_MESH: MaterialTuning = { envMapIntensity: 1.5, normalScale: 0.8, minRoughness: 0.3 };
 
 const PROFILES: Record<GuitarId, GuitarProfile> = {
   strat: {
@@ -127,7 +123,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
     upperPin: { x: 0.0, y: 0.125, nx: 0.75, ny: 0.66 },
     tailPin: { x: -0.5, y: 0, nx: -1, ny: 0 },
     detail: {
-      board: ROSEWOOD,
+      board: 'rosewood',
       inlays: true,
       crown: 0.0007,
       strings: 'electric',
@@ -136,7 +132,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
       headAnchors: [...inLine(0.364, 0.025, 0.46, -0.013, 5), [0.46, -0.013]],
       metalSaddle: true,
     },
-    material: GENERATED_MESH,
+    material: REFINISHED_MESH,
   },
   sunburst: {
     nutX: 0.3188,
@@ -160,7 +156,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
       spanBridge: 0.0477,
       radii: [0.0004, 0.0003, 0.00025, 0.00015, 0.00015, 0.0001],
     },
-    material: { envMapIntensity: 1.0, normalScale: 1, minRoughness: 0.22 },
+    material: { envMapIntensity: 1.5, normalScale: 1, minRoughness: 0.22 },
   },
   ibanez: {
     nutX: 0.2937,
@@ -184,7 +180,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
       spanBridge: 0.0453,
       radii: [0.00055, 0.00045, 0.0004, 0.00035, 0.0003, 0.00023],
     },
-    material: { envMapIntensity: 0.9, normalScale: 0.6, minRoughness: 0.38 },
+    material: { envMapIntensity: 1.5, normalScale: 0.6, minRoughness: 0.38 },
   },
   acoustic: {
     nutX: 0.336,
@@ -196,7 +192,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
     upperPin: { x: -0.012, y: 0.06, nx: 1, ny: 0 },
     tailPin: { x: -0.5, y: 0, nx: -1, ny: 0 },
     detail: {
-      board: ROSEWOOD,
+      board: 'rosewood',
       inlays: true,
       crown: 0.0005,
       strings: 'bronze',
@@ -204,7 +200,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
       headAnchors: threePerSide([0.378, 0.415, 0.451], 0.022, -0.023),
       metalSaddle: false,
     },
-    material: GENERATED_MESH,
+    material: REFINISHED_MESH,
   },
   '12string': {
     nutX: 0.32,
@@ -216,7 +212,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
     upperPin: { x: -0.02, y: 0.075, nx: 1, ny: 0, bareRim: true },
     tailPin: { x: -0.5, y: 0, nx: -1, ny: 0, bareRim: true },
     detail: {
-      board: ROSEWOOD,
+      board: 'rosewood',
       inlays: true,
       crown: 0.0005,
       strings: 'bronze',
@@ -224,7 +220,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
       headAnchors: sixPerSide(0.366, 0.456, 0.022, -0.026),
       metalSaddle: false,
     },
-    material: GENERATED_MESH,
+    material: REFINISHED_MESH,
   },
   classical: {
     nutX: 0.336,
@@ -236,7 +232,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
     upperPin: { x: 0.012, y: 0.065, nx: 1, ny: 0 },
     tailPin: { x: -0.5, y: 0, nx: -1, ny: 0 },
     detail: {
-      board: EBONY,
+      board: 'ebony',
       inlays: false,
       crown: 0,
       strings: 'nylon',
@@ -244,7 +240,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
       headAnchors: threePerSide([0.368, 0.404, 0.44], 0.019, -0.022),
       metalSaddle: false,
     },
-    material: GENERATED_MESH,
+    material: REFINISHED_MESH,
   },
   bass: {
     nutX: 0.352,
@@ -269,7 +265,7 @@ const PROFILES: Record<GuitarId, GuitarProfile> = {
       spanBridge: 0.0611,
       radii: [0.00125, 0.001, 0.0009, 0.0007],
     },
-    material: GENERATED_MESH,
+    material: REFINISHED_MESH,
   },
 };
 
@@ -764,8 +760,7 @@ function tuneScanMaterials(root: THREE.Object3D, tuning: MaterialTuning): void {
       if (!std.isMeshStandardMaterial) continue;
       std.envMapIntensity = tuning.envMapIntensity;
       std.normalScale.setScalar(tuning.normalScale);
-      if (std.roughnessMap) std.roughness *= tuning.mapRoughnessScale ?? 1;
-      else std.roughness = Math.max(tuning.minRoughness, std.roughness);
+      if (!std.roughnessMap) std.roughness = Math.max(tuning.minRoughness, std.roughness);
       if (std.map) std.map.anisotropy = 8;
       if (std.normalMap) std.normalMap.anisotropy = 4;
     }
@@ -776,31 +771,73 @@ function tuneScanMaterials(root: THREE.Object3D, tuning: MaterialTuning): void {
 // Procedural detail meshes
 // ---------------------------------------------------------------------------------------------
 
-/** Accumulates coloured, textured triangles; vertices are shared only where shading should be smooth. */
+/**
+ * A horizontal band of the detail atlas (`public/textures/guitar_detail_*.webp`): one finish, in
+ * rows counted from the top of the picture. Every band repeats along U.
+ */
+interface AtlasBand {
+  top: number;
+  bottom: number;
+}
+
+/** Height of the atlas in texels; the bands below are its rows. */
+const ATLAS_ROWS = 512;
+/** Length of board one repeat of the atlas covers along U (a quarter of a millimetre per texel). */
+const ATLAS_TILE_M = 0.256;
+/** Windings drawn across one repeat of the wound-string bands. */
+const ATLAS_WINDINGS = 128;
+/** A band is sampled this many rows inside its edges, so that filtering does not reach its neighbour. */
+const BAND_INSET_ROWS = 3;
+const BANDS = {
+  rosewood: { top: 0, bottom: 192 },
+  ebony: { top: 192, bottom: 304 },
+  bone: { top: 304, bottom: 336 },
+  pearl: { top: 336, bottom: 368 },
+  nylon: { top: 368, bottom: 400 },
+  bronzeWound: { top: 400, bottom: 432 },
+  nickelWound: { top: 432, bottom: 464 },
+  steel: { top: 464, bottom: 480 },
+  fretWire: { top: 480, bottom: 496 },
+  chrome: { top: 496, bottom: 512 },
+} as const satisfies Record<string, AtlasBand>;
+
+/** How a surface is laid on the atlas: `u = x * uPerX + y * uPerY`, `v` across `spanY` metres around `centreY`. */
+interface SurfaceMapping {
+  uPerX?: number;
+  uPerY?: number;
+  /** Width in Y that the band's height stands for; without it the whole surface takes the band's middle row. */
+  spanY?: number;
+  centreY?: number;
+}
+
+/** Accumulates textured triangles; vertices are shared only where shading should be smooth. */
 class MeshBuilder {
   private readonly positions: number[] = [];
-  private readonly colors: number[] = [];
   private readonly uvs: number[] = [];
   private readonly indices: number[] = [];
-  private readonly color = new THREE.Color();
-  private u = 0;
-  private v = 0;
+  private uPerX = 0;
+  private uPerY = 0;
+  private vCentre = 0;
+  private vPerY = 0;
+  private vReach = 0;
+  private centreY = 0;
 
-  public setColor(hex: number): this {
-    this.color.setHex(hex);
-    return this;
-  }
-
-  public setUv(u: number, v: number): this {
-    this.u = u;
-    this.v = v;
+  /** Chooses the finish of the vertices that follow. */
+  public surface(band: AtlasBand, mapping: SurfaceMapping = {}): this {
+    const rows = band.bottom - band.top - 2 * BAND_INSET_ROWS;
+    this.uPerX = mapping.uPerX ?? 1 / ATLAS_TILE_M;
+    this.uPerY = mapping.uPerY ?? 0;
+    this.vCentre = 1 - (band.top + band.bottom) / 2 / ATLAS_ROWS;
+    this.vReach = rows / 2 / ATLAS_ROWS;
+    this.vPerY = mapping.spanY ? rows / ATLAS_ROWS / mapping.spanY : 0;
+    this.centreY = mapping.centreY ?? 0;
     return this;
   }
 
   public vertex(x: number, y: number, z: number): number {
     this.positions.push(x, y, z);
-    this.colors.push(this.color.r, this.color.g, this.color.b);
-    this.uvs.push(this.u, this.v);
+    const across = THREE.MathUtils.clamp((y - this.centreY) * this.vPerY, -this.vReach, this.vReach);
+    this.uvs.push(x * this.uPerX + y * this.uPerY, this.vCentre + across);
     return this.positions.length / 3 - 1;
   }
 
@@ -848,14 +885,9 @@ class MeshBuilder {
     }
   }
 
-  public get isEmpty(): boolean {
-    return this.indices.length === 0;
-  }
-
   public build(): THREE.BufferGeometry {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uvs, 2));
     geo.setIndex(this.indices);
     geo.computeVertexNormals();
@@ -863,76 +895,68 @@ class MeshBuilder {
   }
 }
 
-/** UV of the untextured (white) strip of the grain atlas, for bone, pearl and nylon parts. */
-const PLAIN_U = 0.5;
-const PLAIN_V = 0.97;
-const GRAIN_V_CENTRE = 0.45;
-const GRAIN_REPEAT = 7;
-
-let sharedMaterials: { wood: THREE.MeshStandardMaterial; metal: THREE.MeshStandardMaterial } | null = null;
-
-/** One dielectric and one metal material shared by every guitar; per-part colour comes from vertex colours. */
-function getSharedMaterials(): { wood: THREE.MeshStandardMaterial; metal: THREE.MeshStandardMaterial } {
-  if (sharedMaterials) return sharedMaterials;
-
-  // Neutral wood grain along U in the lower 90% of the atlas, plain white above it.
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, 256, 64);
-  ctx.fillStyle = '#d9d2cc';
-  ctx.fillRect(0, 7, 256, 57);
-  let seed = 7;
-  const rand = (): number => {
-    seed = (seed * 16807) % 2147483647;
-    return seed / 2147483647;
-  };
-  for (let i = 0; i < 90; i++) {
-    const y = 8 + rand() * 55;
-    const shade = Math.floor(120 + rand() * 135);
-    ctx.strokeStyle = `rgba(${shade},${shade - 8},${shade - 14},${0.25 + rand() * 0.35})`;
-    ctx.lineWidth = 0.5 + rand();
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    // Each streak closes on its own start height so the atlas tiles along U.
-    ctx.bezierCurveTo(85, y + rand() * 3 - 1.5, 170, y + rand() * 3 - 1.5, 256, y);
-    ctx.stroke();
-  }
-  const grain = new THREE.CanvasTexture(canvas);
-  grain.colorSpace = THREE.SRGBColorSpace;
-  grain.wrapS = THREE.RepeatWrapping;
-  grain.wrapT = THREE.ClampToEdgeWrapping;
-  grain.anisotropy = 4;
-
-  sharedMaterials = {
-    wood: new THREE.MeshStandardMaterial({ map: grain, vertexColors: true, roughness: 0.58, metalness: 0, envMapIntensity: 0.8 }),
-    metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 1, envMapIntensity: 1.1 }),
-  };
-  return sharedMaterials;
+/** The detail atlas: colour, tangent-space normals, and roughness (green) with metalness (blue). */
+export interface GuitarDetailMaps {
+  map: THREE.Texture;
+  normalMap: THREE.Texture;
+  roughnessMetalnessMap: THREE.Texture;
 }
 
-const FRET_COLOR = 0xcfd0cc;
-const BONE_COLOR = 0xe9e2cf;
-const PEARL_COLOR = 0xdedbd2;
-const CHROME_COLOR = 0xd4d6da;
+let detailMaterial: THREE.MeshStandardMaterial | null = null;
+
+/**
+ * Hands over the atlas the procedural boards, frets, nuts and strings are drawn with. Must be
+ * called before the first guitar is analysed.
+ *
+ * One material serves every such part of every guitar. It fills the same texture slots as the
+ * scanned bodies, so it runs on their shader program, and what is wood, bone, pearl or metal is
+ * decided by where a part lies on the atlas.
+ */
+export function provideGuitarDetailMaps(maps: GuitarDetailMaps): void {
+  if (detailMaterial) return;
+  for (const texture of [maps.map, maps.normalMap, maps.roughnessMetalnessMap]) {
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    // A fretboard is looked along from the player's own eyes
+    texture.anisotropy = 8;
+  }
+  detailMaterial = new THREE.MeshStandardMaterial({
+    map: maps.map,
+    normalMap: maps.normalMap,
+    roughnessMap: maps.roughnessMetalnessMap,
+    metalnessMap: maps.roughnessMetalnessMap,
+    roughness: 1,
+    metalness: 1,
+    envMapIntensity: DETAIL_ENV_INTENSITY,
+  });
+  detailMaterial.name = 'GuitarDetail';
+}
+
+/** Reflections on frets, strings and an oiled board, relative to the scene's: bright metal needs its surroundings. */
+const DETAIL_ENV_INTENSITY = 1.6;
+/** Length of string one winding covers, in string radii: wider than on a real string, so that the windings survive the distance. */
+const WINDING_PITCH_RADII = 0.6;
+
 const BOARD_SEGMENTS = 4;
 const BOARD_SKIRT = 0.003;
 const BOARD_OVERHANG = 0.0004;
 const NUT_LENGTH = 0.0045;
 const INLAY_FRETS = [3, 5, 7, 9, 12, 15, 17, 19, 21];
+const INLAY_RADIUS = 0.0028;
+/** Atlas repeats per metre along the neck for the inlays: far apart enough that no two dots show the same clouds. */
+const INLAY_U_PER_M = 9;
 
 interface StringGauge {
   radius: number;
-  color: number;
-  metal: boolean;
+  band: AtlasBand;
+  wound: boolean;
 }
 
 function stringGauges(p: GuitarProfile, style: DetailStyle): StringGauge[] {
-  const plain = { color: 0xdcdee2, metal: true };
-  const wound = { color: style.strings === 'bronze' ? 0xb58f58 : style.strings === 'nylon' ? 0xc8c8c6 : 0xb4b7bd, metal: true };
-  const nylon = { color: 0xefeadb, metal: false };
+  const plain = { band: BANDS.steel, wound: false };
+  // Classical basses are silver-plated wire wound on a nylon core
+  const wound = { band: style.strings === 'bronze' ? BANDS.bronzeWound : BANDS.nickelWound, wound: true };
+  const nylon = { band: BANDS.nylon, wound: false };
   // Radii are ~1.4x real gauges so the thin strings survive rasterisation at stage distance.
   const woundRadii = [0.00078, 0.00064, 0.00052];
   const plainRadii = [0.0004, 0.00032, 0.00028];
@@ -954,8 +978,7 @@ function courseRadii(p: GuitarProfile, style: DetailStyle): number[] {
 }
 
 function buildDetail(p: GuitarProfile, style: DetailStyle, s: Survey, spec: GuitarGeometrySpec, layout: StringLayout): THREE.Group {
-  const wood = new MeshBuilder();
-  const metal = new MeshBuilder();
+  const parts = new MeshBuilder();
   const { nutX, saddleX, fretboardEndX } = p;
   const cy = spec.neckCenterY;
   const scale = spec.scaleLength;
@@ -966,24 +989,23 @@ function buildDetail(p: GuitarProfile, style: DetailStyle, s: Survey, spec: Guit
   const crownZ = (x: number, t: number): number => boardZ(x) - style.crown * t * t;
 
   // --- Fretboard: crowned top, skirts that reach below the scan surface, closed body end -----
-  wood.setColor(style.board);
+  // The grain runs along the neck and the board's taper cuts across it, as on a sawn blank
+  const boardWood = { spanY: 2 * halfWidth(fretboardEndX), centreY: cy };
+  parts.surface(BANDS[style.board], boardWood);
   const stations = [nutX, fretboardEndX];
   const topRows = stations.map((x) => {
     const row: number[] = [];
     for (let k = 0; k <= BOARD_SEGMENTS; k++) {
       const t = (k / BOARD_SEGMENTS) * 2 - 1;
-      const y = cy + t * halfWidth(x);
-      wood.setUv(x * GRAIN_REPEAT, GRAIN_V_CENTRE + (y - cy) * GRAIN_REPEAT);
-      row.push(wood.vertex(x, y, crownZ(x, t)));
+      row.push(parts.vertex(x, cy + t * halfWidth(x), crownZ(x, t)));
     }
     return row;
   });
-  for (let k = 0; k < BOARD_SEGMENTS; k++) wood.quad(topRows[1][k], topRows[0][k], topRows[0][k + 1], topRows[1][k + 1]);
+  for (let k = 0; k < BOARD_SEGMENTS; k++) parts.quad(topRows[1][k], topRows[0][k], topRows[0][k + 1], topRows[1][k + 1]);
 
   const skirtZ = (x: number, scanTop: number): number => Math.min(scanTop, boardZ(x) - style.crown) - BOARD_SKIRT;
   const skirtNut = skirtZ(nutX, maxOver(s, s.zTopCentre, nutX - 0.012, nutX - 0.002));
   const skirtEnd = skirtZ(fretboardEndX, s.zTopCentre[binAt(s, fretboardEndX)]);
-  wood.setUv(0.1, 0.2);
   for (const side of [-1, 1]) {
     const y0 = cy + side * halfWidth(nutX);
     const y1 = cy + side * halfWidth(fretboardEndX);
@@ -993,10 +1015,10 @@ function buildDetail(p: GuitarProfile, style: DetailStyle, s: Survey, spec: Guit
       [fretboardEndX, y1, skirtEnd],
       [nutX, y0, skirtNut],
     ];
-    wood.flatQuad(side < 0 ? quad : quad.reverse());
+    parts.flatQuad(side < 0 ? quad : quad.reverse());
   }
   const endY = halfWidth(fretboardEndX);
-  wood.flatQuad([
+  parts.flatQuad([
     [fretboardEndX, cy - endY, crownZ(fretboardEndX, 1)],
     [fretboardEndX, cy + endY, crownZ(fretboardEndX, 1)],
     [fretboardEndX, cy + endY, skirtEnd],
@@ -1005,7 +1027,8 @@ function buildDetail(p: GuitarProfile, style: DetailStyle, s: Survey, spec: Guit
 
   // --- Frets (12-TET) and position markers ---------------------------------------------------
   const fretX = (n: number): number => nutX - scale * (1 - 2 ** (-n / 12));
-  metal.setColor(FRET_COLOR);
+  // Polishing marks run along a wire, that is across the board
+  parts.surface(BANDS.fretWire, { uPerX: 0, uPerY: 1 / ATLAS_TILE_M });
   for (let n = 1; n <= p.fretCount; n++) {
     const x = fretX(n);
     if (x < fretboardEndX + 0.003) break;
@@ -1015,14 +1038,13 @@ function buildDetail(p: GuitarProfile, style: DetailStyle, s: Survey, spec: Guit
     for (let k = 0; k <= BOARD_SEGMENTS; k++) {
       const t = (k / BOARD_SEGMENTS) * 2 - 1;
       const y = cy + t * (halfWidth(x) - 0.0003);
-      const ring = profile.map(([dx, dz]) => metal.vertex(x + dx, y, crownZ(x + dx, t) + dz));
-      if (prev) for (let j = 0; j < 3; j++) metal.quad(prev[j], ring[j], ring[j + 1], prev[j + 1]);
+      const ring = profile.map(([dx, dz]) => parts.vertex(x + dx, y, crownZ(x + dx, t) + dz));
+      if (prev) for (let j = 0; j < 3; j++) parts.quad(prev[j], ring[j], ring[j + 1], prev[j + 1]);
       prev = ring;
     }
   }
 
   if (style.inlays) {
-    wood.setColor(PEARL_COLOR).setUv(PLAIN_U, PLAIN_V);
     for (const n of INLAY_FRETS) {
       if (n > p.fretCount) break;
       const x = (fretX(n) + fretX(n - 1)) / 2;
@@ -1031,21 +1053,24 @@ function buildDetail(p: GuitarProfile, style: DetailStyle, s: Survey, spec: Guit
       for (const off of offsets) {
         const y = cy + off * halfWidth(x);
         const z = crownZ(x, off) + 0.00012;
-        const centre = wood.vertex(x, y, z);
+        // Each dot is cut from its own stretch of the nacre
+        parts.surface(BANDS.pearl, { uPerX: INLAY_U_PER_M, spanY: 2 * INLAY_RADIUS, centreY: y });
+        const centre = parts.vertex(x, y, z);
         const rim: number[] = [];
         for (let k = 0; k < 10; k++) {
           const a = (k / 10) * Math.PI * 2;
-          rim.push(wood.vertex(x + Math.cos(a) * 0.0028, y + Math.sin(a) * 0.0028, z));
+          rim.push(parts.vertex(x + Math.cos(a) * INLAY_RADIUS, y + Math.sin(a) * INLAY_RADIUS, z));
         }
-        for (let k = 0; k < 10; k++) wood.triangle(centre, rim[k], rim[(k + 1) % 10]);
+        for (let k = 0; k < 10; k++) parts.triangle(centre, rim[k], rim[(k + 1) % 10]);
       }
     }
   }
 
   // --- Nut -----------------------------------------------------------------------------------
   const nutHalf = halfWidth(nutX);
-  wood.setColor(BONE_COLOR).setUv(PLAIN_U, PLAIN_V);
-  wood.box(nutX, nutX + NUT_LENGTH, cy - nutHalf, cy + nutHalf, skirtNut, layout.stringZNut + 0.0001);
+  const bone = { uPerX: 0, uPerY: 1 / ATLAS_TILE_M };
+  parts.surface(BANDS.bone, bone);
+  parts.box(nutX, nutX + NUT_LENGTH, cy - nutHalf, cy + nutHalf, skirtNut, layout.stringZNut + 0.0001);
 
   // --- Strings and saddle --------------------------------------------------------------------
   const gauges = stringGauges(p, style);
@@ -1070,9 +1095,8 @@ function buildDetail(p: GuitarProfile, style: DetailStyle, s: Survey, spec: Guit
     path[1].set(nutX + NUT_LENGTH * 0.5, yNut, layout.stringZNut + g.radius);
     path[2].set(saddleX, yBridge, layout.stringZBridge + g.radius);
     path[3].set(tailX, yBridge, Math.min(tailZ, layout.stringZBridge - 0.001));
-    const target = g.metal ? metal : wood;
-    target.setColor(g.color).setUv(PLAIN_U, PLAIN_V);
-    target.tube(path, g.radius, 5);
+    parts.surface(g.band, g.wound ? { uPerX: 1 / (ATLAS_WINDINGS * WINDING_PITCH_RADII * g.radius) } : {});
+    parts.tube(path, g.radius, 5);
     saddleYMin = Math.min(saddleYMin, yBridge);
     saddleYMax = Math.max(saddleYMax, yBridge);
   }
@@ -1081,27 +1105,24 @@ function buildDetail(p: GuitarProfile, style: DetailStyle, s: Survey, spec: Guit
   const saddleBase = maxOver(s, s.zTopCentre, saddleX - BIN, saddleX + BIN) - 0.0015;
   if (layout.stringZBridge - saddleBase > 0.0012) {
     if (style.metalSaddle) {
-      metal.setColor(CHROME_COLOR);
+      parts.surface(BANDS.chrome);
       const pitch = (saddleYMax - saddleYMin) / (courses - 1);
       for (let c = 0; c < courses; c++) {
         const y = saddleYMin + c * pitch;
-        metal.box(saddleX - 0.008, saddleX + 0.004, y - pitch * 0.42, y + pitch * 0.42, saddleBase, layout.stringZBridge - 0.0012, layout.stringZBridge);
+        parts.box(saddleX - 0.008, saddleX + 0.004, y - pitch * 0.42, y + pitch * 0.42, saddleBase, layout.stringZBridge - 0.0012, layout.stringZBridge);
       }
     } else {
-      wood.setColor(BONE_COLOR).setUv(PLAIN_U, PLAIN_V);
-      wood.box(saddleX - 0.0016, saddleX + 0.0016, saddleYMin - 0.006, saddleYMax + 0.006, saddleBase, layout.stringZBridge);
+      parts.surface(BANDS.bone, bone);
+      parts.box(saddleX - 0.0016, saddleX + 0.0016, saddleYMin - 0.006, saddleYMax + 0.006, saddleBase, layout.stringZBridge);
     }
   }
 
-  const materials = getSharedMaterials();
+  if (!detailMaterial) throw new Error('provideGuitarDetailMaps() must run before a guitar is analysed');
   const group = new THREE.Group();
   group.name = 'GuitarDetail';
-  for (const [builder, material, name] of [[wood, materials.wood, 'GuitarDetailWood'], [metal, materials.metal, 'GuitarDetailMetal']] as const) {
-    if (builder.isEmpty) continue;
-    const mesh = new THREE.Mesh(builder.build(), material);
-    mesh.name = name;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-  }
+  const mesh = new THREE.Mesh(parts.build(), detailMaterial);
+  mesh.name = 'GuitarDetailParts';
+  mesh.receiveShadow = true;
+  group.add(mesh);
   return group;
 }

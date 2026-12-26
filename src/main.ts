@@ -335,6 +335,14 @@ async function bootstrap(): Promise<void> {
 
   const guitarPickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-guitar]'));
   const venuePickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-venue]'));
+  // A dock picture that cannot be loaded would show the browser's broken-image box; the card's name says enough
+  for (const thumb of document.querySelectorAll<HTMLImageElement>('img[data-guitar-thumb]')) {
+    const hide = (): void => {
+      thumb.style.visibility = 'hidden';
+    };
+    if (thumb.complete && thumb.naturalWidth === 0) hide();
+    else thumb.addEventListener('error', hide, { once: true });
+  }
   const charPickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-char]'));
   const headwearButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-headwear]'));
   const btnToggleShades = getEl<HTMLButtonElement>('btnToggleShades');
@@ -626,13 +634,12 @@ async function bootstrap(): Promise<void> {
   };
   const refreshLookPreview = async (): Promise<void> => {
     const charId = appearance.charId;
-    if (charId !== activeCharId) {
-      const name = CHARACTER_CATALOG.find((c) => c.id === charId)?.name ?? charId;
-      const outcome = await ensurePicked({ kind: 'character', id: charId }, `[data-char="${charId}"]`, name, () => {
-        if (appearance.charId === charId) selectCharacter(activeCharId);
-      });
-      if (outcome === 'superseded') return;
-    }
+    const name = CHARACTER_CATALOG.find((c) => c.id === charId)?.name ?? charId;
+    // Asked for the character on show too: going back to it takes over from a pick that is still being readied
+    const outcome = await ensurePicked({ kind: 'character', id: charId }, `[data-char="${charId}"]`, name, () => {
+      if (appearance.charId === charId) selectCharacter(activeCharId);
+    });
+    if (outcome === 'superseded') return;
     // Also after a failure: the selection is back on the character on show, whose styling may have been changed meanwhile
     if (assets.allCharacters.has(appearance.charId)) showAppearance();
   };
@@ -763,6 +770,15 @@ async function bootstrap(): Promise<void> {
     bootReport.mark('stage-entered');
   };
 
+  /** The pill beside the title: whether the stage can be entered at once, is still being set up, or could not be. */
+  const showStageStatus = (status: 'preparing' | 'ready' | 'failed'): void => {
+    stageReadyDot.classList.remove('bg-amber-400', 'bg-emerald-400', 'bg-rose-500');
+    stageReadyDot.classList.add(status === 'ready' ? 'bg-emerald-400' : status === 'failed' ? 'bg-rose-500' : 'bg-amber-400');
+    stageReadyText.textContent =
+      status === 'ready' ? 'Stage Ready · 100%' : status === 'failed' ? 'Stage not loaded' : 'Setting the stage...';
+  };
+  let stageReady = false;
+
   const enterLabel = btnEnterStage.textContent ?? '';
   /** Set once the player heads for the stage: from then on nothing is downloaded that was not asked for. */
   let stopPrefetching = false;
@@ -772,6 +788,7 @@ async function bootstrap(): Promise<void> {
     audioEngine.prewarmCommonNotes();
     if (entering) return;
     entering = true;
+    if (!stageReady) showStageStatus('preparing');
     stageScene.setBackgroundWork(!preparation.idle, true);
     const showProgress = setTimeout(() => {
       btnEnterStage.textContent = 'Setting the stage...';
@@ -790,6 +807,7 @@ async function bootstrap(): Promise<void> {
           console.error(err);
           entering = false;
           btnEnterStage.textContent = 'Could not load the stage. Try again';
+          showStageStatus('failed');
         }
       )
       .finally(() => {
@@ -807,11 +825,11 @@ async function bootstrap(): Promise<void> {
   for (const asset of preparedAhead) void ensure(asset, false);
   void ensure({ kind: 'crowd' }, false).then(
     () => {
-      stageReadyDot.classList.replace('bg-amber-400', 'bg-emerald-400');
-      stageReadyText.textContent = 'Stage Ready · 100%';
+      stageReady = true;
+      showStageStatus('ready');
       bootReport.mark('enter-ready');
     },
-    () => undefined
+    () => showStageStatus('failed')
   );
   // Their files are fetched one after another in the same order, so that the network never holds the queue up
   void (async () => {

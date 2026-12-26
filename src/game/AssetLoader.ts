@@ -8,7 +8,7 @@ import type { PresetKey } from '../audio/AmpPresets';
 import { yieldToMain } from '../engine/yieldToMain';
 import { prewarmCharacterHeadFit, type CharacterId } from './CharacterCustomizer';
 import { applyProceduralFace } from './FaceTexture';
-import { analyzeGuitar } from './GuitarDetail';
+import { analyzeGuitar, provideGuitarDetailMaps, type GuitarDetailMaps } from './GuitarDetail';
 import { buildTorsoSurfaceMap } from './GuitarStrap';
 import { joinPersonMaterialClass, joinPropMaterialClasses } from './MaterialClasses';
 import { bootReport } from '../ui/bootReport';
@@ -413,6 +413,16 @@ async function loadPbrSet(prefix: string, rx: number, ry: number): Promise<PbrTe
     loadTexture(`${prefix}_rough.webp`, rx, ry, false),
   ]);
   return { map, normalMap, roughnessMap };
+}
+
+/** The atlas that procedural fretboards, frets, nuts and strings are drawn with. */
+async function loadGuitarDetailMaps(): Promise<GuitarDetailMaps> {
+  const [map, normalMap, roughnessMetalnessMap] = await Promise.all([
+    loadTexture('guitar_detail_diff.webp', 1, 1, true),
+    loadTexture('guitar_detail_nor.webp', 1, 1, false),
+    loadTexture('guitar_detail_orm.webp', 1, 1, false),
+  ]);
+  return { map, normalMap, roughnessMetalnessMap };
 }
 
 /**
@@ -946,6 +956,7 @@ export async function loadFirstScreenBundle(
     flood: tracked(loadModel('stage_floodlight.glb')),
     wood: tracked(loadPbrSet('stage_wood', 6, 4)),
     concrete: tracked(loadPbrSet('arena_concrete', 14, 14)),
+    guitarDetail: tracked(loadGuitarDetailMaps()),
     env: tracked(loadVenueHdr(initialVenueId)),
   };
   // Mark every download as handled now, so one failure surfaces through the awaits below instead
@@ -979,6 +990,8 @@ export async function loadFirstScreenBundle(
   const allGuitars = new Map<GuitarId, NormalizedGuitarAsset>();
   const guitarDownload = (id: GuitarId): Promise<RawGltf> => guitarDownloads.get(id) ?? loadModel(guitarFile(id));
 
+  // Small, and requested together with the guitar that needs it first: it does not hold the boot spinner back
+  provideGuitarDetailMaps(await downloads.guitarDetail);
   const stratAsset = normalizeGuitar('strat', (await guitarDownload('strat')).scene.clone(true));
   allGuitars.set('strat', stratAsset);
   onStratReady(stratAsset);
