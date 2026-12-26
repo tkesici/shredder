@@ -114,11 +114,19 @@ const ELBOW_SETTLED_AT_STRINGS_SHARE = 0.25;
 /** Radians the hand turns at the wrist, toward the side the pick is on, per metre the pick is from the middle of the strings. */
 const WRIST_TURN_PER_METRE = 5;
 /**
- * Share of the stretched picking arm within which its wrist is kept: the arm follows a wrist
- * exactly up to SOFT_REACH_START, and this is just short of it. Where the pick is further from
- * the shoulder than that leaves room for, the hand falls into line with the arm (see posePickingArm).
+ * Share of the stretched picking arm within which its wrist is kept wherever the hand can see to
+ * it: just short of SOFT_REACH_START, up to which a limb is not noticeably straight. Where the
+ * pick is further from the shoulder than that leaves room for, the hand falls into line with the
+ * arm (see posePickingArm).
  */
 const PICKING_REACH_SHARE = SOFT_REACH_START - 0.005;
+/**
+ * Share of the stretched picking arm up to which it follows a wrist exactly where even a hand in
+ * line with it is further off than PICKING_REACH_SHARE (a small body in the stride that pushes a
+ * long guitar furthest forward): the pick stays on its string, and the arm straightens for that
+ * moment further than limbs usually do.
+ */
+const PICKING_FOLLOW_SHARE = 0.99;
 /** Halvings in the search for how far the hand has to fall into line with a stretched arm. */
 const IN_LINE_HALVINGS = 7;
 
@@ -185,7 +193,7 @@ function measureArm(arm: ArmRig): void {
 
 /** Predicts elbow and wrist (into `elbowPos`, `wristPos`) for the current `wristTarget` without touching bones. */
 function predictArm(elbowPole: THREE.Vector3): void {
-  computeTwoBoneJoints(shoulderPos, armLengths.upper, armLengths.fore, wristTarget, elbowPole, bendFallback, elbowPos, wristPos);
+  computeTwoBoneJoints(shoulderPos, armLengths.upper, armLengths.fore, wristTarget, elbowPole, bendFallback, elbowPos, wristPos, PICKING_FOLLOW_SHARE);
 }
 
 /**
@@ -193,7 +201,7 @@ function predictArm(elbowPole: THREE.Vector3): void {
  * hand so that it points along `handForward` with its palm facing `handPalm`.
  */
 function placeHand(arm: ArmRig, elbowPole: THREE.Vector3): void {
-  solveTwoBoneArmIK(arm.upper, arm.fore, arm.hand, wristTarget, elbowPole);
+  solveTwoBoneArmIK(arm.upper, arm.fore, arm.hand, wristTarget, elbowPole, PICKING_FOLLOW_SHARE);
 
   arm.fore.getWorldPosition(elbowPos);
   arm.hand.getWorldPosition(wristPos);

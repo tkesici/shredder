@@ -1075,7 +1075,9 @@ export class FrettingHand {
           else {
             if (searches-- <= 0) return null;
             const placement = this.solve(stance, wanted, restFret);
-            const managed = this.unmet <= (wanted.simpler ? UNMET_LIMIT : UNMET_GIVE_UP) && this.pressGap(stance.spec) <= PRESS_GAP_GIVE_UP;
+            // Something simpler that leaves the hand idle is nothing to fall back on.
+            const hasSimpler = wanted.simpler !== null && wanted.simpler.placements.length > 0;
+            const managed = this.unmet <= (hasSimpler ? UNMET_LIMIT : UNMET_GIVE_UP) && this.pressGap(stance.spec) <= PRESS_GAP_GIVE_UP;
             known = managed ? placement : wanted.simpler;
           }
         }

@@ -82,10 +82,15 @@ export class PickStroke {
   public strum(spec: GuitarGeometrySpec, frets: FretShape, direction: 'down' | 'up'): void {
     let bass = -Infinity;
     let treble = Infinity;
+    // Strings the pick meets: a bass has fewer than sound, and the notes of the others fall on its last one.
     let sounding = 0;
+    let lastCourse = -1;
     for (let s = 0; s < STRING_COUNT; s++) {
       if (frets[s] < 0) continue;
-      const y = this.stringAcross(spec, s);
+      const course = courseOfString(spec, s + 1);
+      if (course === lastCourse) continue;
+      lastCourse = course;
+      const y = courseY(spec, course, spec.pickupX) - spec.neckCenterY;
       bass = Math.max(bass, y);
       treble = Math.min(treble, y);
       sounding++;
