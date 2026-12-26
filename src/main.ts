@@ -354,12 +354,14 @@ async function bootstrap(): Promise<void> {
   const onStage = (): boolean => launchScreen.classList.contains('hidden');
   const toastContainer = getEl<HTMLDivElement>('toastContainer');
   /** Puts a line into the notice area, which shows on the launch screen and on the stage alike, and returns what takes it away. */
-  const addNotice = (msg: string): ((fade?: boolean) => void) => {
+  const addNotice = (msg: string, failure = false): ((fade?: boolean) => void) => {
     const el = document.createElement('div');
     // Over the stage a line of text with a shadow reads well; over the launch screen's banner and controls it needs a ground of its own
     el.className = onStage()
       ? 'text-xs text-zinc-200/90 text-shadow-clean transition-opacity duration-300'
       : 'text-[11px] text-zinc-100 bg-zinc-950/80 backdrop-blur-md border border-white/15 rounded-full px-3 py-1 transition-opacity duration-300';
+    // A failure still shows while the HUD is hidden with H
+    if (failure) el.classList.add('notice-failure');
     el.textContent = msg;
     toastContainer.appendChild(el);
     return (fade = true) => {
@@ -381,7 +383,7 @@ async function bootstrap(): Promise<void> {
   };
   /** Tells the player that something they asked for is not coming; several such notes stand below each other. */
   const showFailure = (msg: string): void => {
-    setTimeout(addNotice(msg), FAILURE_NOTICE_MS);
+    setTimeout(addNotice(msg, true), FAILURE_NOTICE_MS);
   };
 
   const cycleStageGuitar = (dir: 1 | -1): void => {

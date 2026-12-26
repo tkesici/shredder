@@ -102,12 +102,16 @@ export class GameHud {
     this.root.classList.remove('hidden');
   }
 
-  /** H key: hides the whole HUD for an unobstructed view of the stage. */
+  /**
+   * H key: hides the whole HUD for an unobstructed view of the stage, and the passing notes with
+   * it; a note that something could not be loaded still shows. Inert, the faded HUD's controls
+   * take neither clicks nor focus, though some of them set pointer-events for themselves.
+   */
   public toggleMinimal(): void {
     this.minimal = !this.minimal;
     this.root.style.opacity = this.minimal ? '0' : '';
-    this.notices.style.opacity = this.minimal ? '0' : '';
-    this.root.style.pointerEvents = this.minimal ? 'none' : '';
+    this.root.inert = this.minimal;
+    this.notices.classList.toggle('notices-minimal', this.minimal);
   }
 
   /** Esc / O: closes whichever dialog is open, otherwise opens the settings drawer. */
