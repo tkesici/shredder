@@ -258,6 +258,13 @@ const THUMB_TIP_FIRMNESS = 0.85;
 const ARM_REACH_SHARE = 0.9;
 const ARM_SWAY_REACH_SHARE = 0.98;
 const ARM_FOLLOW_SHARE = 0.99;
+/**
+ * Places, either way from where its pole puts it, at which the elbow is tried for a grip taken
+ * from another stance (see suitElbow), and what moving it away from where that grip had it counts
+ * against what it saves the wrist: the elbow goes no further than the wrist gains by.
+ */
+const ELBOW_RESWING_STEPS = 6;
+const ELBOW_RESWING_WEIGHT = 0.25;
 /** Share of its length within which the arm of a body at rest keeps a grip worked out for another stance (see FrettingStance.gripsFrom). */
 const ARM_BORROWED_REACH_SHARE = 0.95;
 /** Rounds of bringing a wrist back inside every reach it has to stay in; each deals with the one it is furthest outside. */
@@ -696,6 +703,9 @@ export class FrettingHand {
   private residualCount = 0;
   /** Sum of squares of the requirements at the last evaluation, and whether preferences are switched off. */
   private unmet = 0;
+  /** How the candidate hand is bent at the wrist, in radians (see bendWrist). */
+  private wristFlex = 0;
+  private wristDeviation = 0;
   private requirementsOnly = false;
   private readonly baseResiduals = new Float64Array(MAX_RESIDUALS);
   private readonly jacobian = new Float64Array(MAX_RESIDUALS * SEARCH_PARAMETERS);
@@ -1090,7 +1100,7 @@ export class FrettingHand {
             if (this.placementFor(stance.gripsFrom, lent, wanted, restFret, searches) === null || searches <= 1) return null;
           }
           const grip = lent?.held.get(wanted);
-          if (grip instanceof HandPlacement && this.reaches(stance, grip.wrist)) known = grip;
+          if (grip instanceof HandPlacement && this.reaches(stance, grip.wrist)) known = this.suitElbow(stance, grip);
           else {
             if (searches-- <= 0) return null;
             const placement = this.solve(stance, wanted, restFret);
@@ -1696,16 +1706,9 @@ export class FrettingHand {
     }
 
     // Wrist: comfortable for the forearm that comes from this shoulder.
-    swungPole.copy(this.pole).applyAxisAngle(scratchB.copy(this.wrist).sub(this.shoulder).normalize(), this.elbowSwing);
-    computeTwoBoneJoints(this.shoulder, this.upperLength, this.foreLength, this.wrist, swungPole, swungPole, scratchB, scratchC, ARM_FOLLOW_SHARE);
-    const forearm = scratchC.copy(this.wrist).sub(scratchB).normalize().applyQuaternion(this.inverse);
-    const arm = this.arm;
-    const alongHand = forearm.dot(arm.handFingerAxis);
-    const towardPalm = forearm.dot(arm.handPalmAxis);
-    const towardThumb = forearm.dot(arm.handThumbSideAxis);
-    // The hand is flexed when the forearm points away from the palm's side of it.
-    const flex = Math.atan2(-towardPalm, alongHand);
-    const deviation = Math.atan2(-towardThumb, Math.hypot(alongHand, towardPalm));
+    this.bendWrist();
+    const flex = this.wristFlex;
+    const deviation = this.wristDeviation;
     this.pushPreference((flex - PREFERRED_WRIST_FLEX) / UNIT_WRIST);
     this.pushRequirement(excess(flex, -WRIST_FLEX_LIMIT, WRIST_FLEX_LIMIT) / UNIT_WRIST_LIMIT);
     this.pushPreference(Math.max(0, Math.abs(deviation) - FREE_WRIST_DEVIATION) / UNIT_DEVIATION);
@@ -1720,6 +1723,63 @@ export class FrettingHand {
     let cost = 0;
     for (let r = 0; r < this.residualCount; r++) cost += this.residuals[r] * this.residuals[r];
     return cost;
+  }
+
+  /**
+   * How the candidate hand is bent at the wrist by the forearm that comes to it from the shoulder,
+   * with the elbow swung as the candidate has it: into wristFlex (toward the palm positive) and
+   * wristDeviation. Needs `inverse` to be the inverse of the candidate's rotation.
+   */
+  private bendWrist(): void {
+    swungPole.copy(this.pole).applyAxisAngle(scratchB.copy(this.wrist).sub(this.shoulder).normalize(), this.elbowSwing);
+    computeTwoBoneJoints(this.shoulder, this.upperLength, this.foreLength, this.wrist, swungPole, swungPole, scratchB, scratchC, ARM_FOLLOW_SHARE);
+    const forearm = scratchC.copy(this.wrist).sub(scratchB).normalize().applyQuaternion(this.inverse);
+    const arm = this.arm;
+    const alongHand = forearm.dot(arm.handFingerAxis);
+    const towardPalm = forearm.dot(arm.handPalmAxis);
+    const towardThumb = forearm.dot(arm.handThumbSideAxis);
+    // The hand is flexed when the forearm points away from the palm's side of it.
+    this.wristFlex = Math.atan2(-towardPalm, alongHand);
+    this.wristDeviation = Math.atan2(-towardThumb, Math.hypot(alongHand, towardPalm));
+  }
+
+  /**
+   * A grip worked out for another stance, as the arm of `stance` holds it: the hand and every
+   * finger where they are, the elbow swung to where the forearm that comes from this stance's
+   * shoulder bends the wrist least. The guitar held up to be watched is tipped toward the face,
+   * and the forearm that suited the strapped guitar would bend the hand back on itself. Returns
+   * `grip` itself where its elbow is as good as any.
+   */
+  private suitElbow(stance: FrettingStance, grip: HandPlacement): HandPlacement {
+    this.shoulder.copy(stance.shoulder);
+    this.pole.copy(stance.pole);
+    this.upperLength = stance.upperArmLength;
+    this.foreLength = stance.forearmLength;
+    this.wrist.copy(grip.wrist);
+    this.rotation.copy(grip.rotation);
+    this.inverse.copy(grip.rotation).invert();
+    const strain = (swing: number): number => {
+      this.elbowSwing = swing;
+      this.bendWrist();
+      const flexed = Math.max(0, Math.abs(this.wristFlex) - PREFERRED_WRIST_FLEX) / UNIT_WRIST;
+      const deviated = Math.max(0, Math.abs(this.wristDeviation) - FREE_WRIST_DEVIATION) / UNIT_DEVIATION;
+      const swung = (swing - grip.elbowSwing) / UNIT_ELBOW_SWING;
+      return flexed * flexed + deviated * deviated + swung * swung * ELBOW_RESWING_WEIGHT;
+    };
+    let best = grip.elbowSwing;
+    let least = strain(best);
+    for (let step = -ELBOW_RESWING_STEPS; step <= ELBOW_RESWING_STEPS; step++) {
+      const swing = (step / ELBOW_RESWING_STEPS) * ELBOW_SWING_LIMIT;
+      const cost = strain(swing);
+      if (cost < least) {
+        least = cost;
+        best = swing;
+      }
+    }
+    if (best === grip.elbowSwing) return grip;
+    const suited = new HandPlacement().copy(grip);
+    suited.elbowSwing = best;
+    return suited;
   }
 
   /**
