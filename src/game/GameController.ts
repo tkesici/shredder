@@ -106,6 +106,7 @@ const MAX_FRAME_DT_SEC = 0.05;
 const BEAT_QUEUE_SIZE = 16;
 const BASS_QUEUE_SIZE = 16;
 /** Minimum accuracy (%) for 5, 4, 3 and 2 stars. */
+const AUDIO_UNAVAILABLE_NOTICE = 'Audio is unavailable in this browser';
 const STAR_THRESHOLDS = [92, 80, 65, 45] as const;
 
 function isTextEntryTarget(target: EventTarget | null): boolean {
@@ -201,6 +202,7 @@ export class GameController {
   private playInputEnabled = true;
 
   private running = false;
+  private audioUnavailableNoticed = false;
   private rafId = 0;
   private lastFrameMs = 0;
   private hudDirty = false;
@@ -347,9 +349,9 @@ export class GameController {
   }
 
   public startOrRestartSong(): void {
-    this.audio.init();
+    this.initAudio();
     if (!this.audio.isReady) {
-      this.callbacks.onToast('Audio is unavailable in this browser');
+      this.callbacks.onToast(AUDIO_UNAVAILABLE_NOTICE);
       return;
     }
     this.mode = 'rhythm';
@@ -407,6 +409,7 @@ export class GameController {
   }
 
   public hitRhythmLane(lane: LaneIndex): void {
+    this.initAudio();
     this.highway.triggerLaneFlash(lane);
 
     if (this.mode !== 'rhythm' || !this.rhythmPlaying) {
@@ -718,6 +721,15 @@ export class GameController {
     return digit >= 1 && digit <= LANE_COUNT ? ((digit - 1) as LaneIndex) : -1;
   }
 
+  /** Starts or resumes audio from a player gesture; the first time it turns out impossible, the player is told. */
+  private initAudio(): void {
+    this.audio.init();
+    if (this.audio.isUnavailable && !this.audioUnavailableNoticed) {
+      this.audioUnavailableNoticed = true;
+      this.callbacks.onToast(AUDIO_UNAVAILABLE_NOTICE);
+    }
+  }
+
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey || isTextEntryTarget(e.target)) return;
     const code = this.commandCode(e);
@@ -729,7 +741,7 @@ export class GameController {
     if (this.handleShortcut(code) || !this.playInputEnabled) return;
 
     this.pressedCodes.add(e.code);
-    this.audio.init();
+    this.initAudio();
 
     if (code === 'Enter') {
       this.triggerRockShowJump();
