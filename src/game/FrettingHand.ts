@@ -395,7 +395,7 @@ const CHANGE_CHECKPOINTS: readonly number[] = [0.15, 0.3, 0.5, 0.7, 0.85];
  * either end of the change less is asked: a finger that presses a string there starts and ends
  * below their tops (see detourFor).
  */
-const CHANGE_CLEARANCE = 0.001;
+const CHANGE_CLEARANCE = 0.002;
 /** How many of FINGER_DETOURS, from the first, only lift the fingertip: the ones a finger takes over the fretboard. */
 const GENTLE_FINGER_DETOURS = 5;
 /** Depth by which a finger may miss its room on the way, strings or neck, before a detour counts as failing it. */
@@ -974,6 +974,13 @@ export class FrettingHand {
     this.ahead = false;
   }
 
+  /** Whether what was announced at `index` is known for the stance `memory` belongs to. */
+  private isPrepared(memory: StanceMemory, index: number, restFret: number): boolean {
+    const fingering = this.announced[index];
+    return fingering.placements.length > 0 ? memory.held.has(fingering) : memory.idle.has(restFret);
+  }
+
+  /** What prepareNext does, between marking the hand as working ahead of need and unmarking it. */
   private prepareOn(stance: FrettingStance, memory: StanceMemory, restFret: number): void {
     const under = this.searching;
     if (under) {
@@ -985,11 +992,7 @@ export class FrettingHand {
       memory.prepared = 0;
     }
     const announced = this.announced;
-    const known = (index: number): boolean => {
-      const fingering = announced[index];
-      return fingering.placements.length > 0 ? memory.held.has(fingering) : memory.idle.has(restFret);
-    };
-    while (memory.prepared < announced.length && known(memory.prepared)) memory.prepared++;
+    while (memory.prepared < announced.length && this.isPrepared(memory, memory.prepared, restFret)) memory.prepared++;
     if (memory.prepared >= announced.length) return;
     // The idle hand first, then what the player is most likely to play next: the rest of the
     // group the fingering last asked for is in.
@@ -998,7 +1001,7 @@ export class FrettingHand {
       const group = this.asked ? this.announcedGroups[announced.indexOf(this.asked)] : undefined;
       if (group !== undefined && group >= 0 && this.announcedGroups[next] !== group) {
         for (let index = next + 1; index < announced.length; index++) {
-          if (this.announcedGroups[index] === group && !known(index)) {
+          if (this.announcedGroups[index] === group && !this.isPrepared(memory, index, restFret)) {
             next = index;
             break;
           }
