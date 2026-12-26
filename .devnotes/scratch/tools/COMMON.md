@@ -184,3 +184,5 @@ Everyone:
 Your final answer is data for the orchestrator, not a chat message. Be exact and honest: what you
 did, what you measured (numbers), what you looked at (image paths), what does not work yet. A claim
 without a measurement or a picture you looked at must be marked "not verified".
+
+## Orchestrator note (17:39 UTC): the trunk moved to e03659b (materials release: guitar GLBs re-baked, GuitarDetail.ts detail atlas mesh, StageScene tier hook). Merge trunk into wf/fret before you finish (git merge trunk), re-run tsc/build and at least the third-person finger measurement and one first-person sheet on the merged head: the fretboard/string mesh changed (GuitarGeometrySpec identical, per the gate).

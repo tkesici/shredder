@@ -1,6 +1,15 @@
 # Shredder job state (kept by the orchestrator; read this first on every check-in)
 
-## >>> NOW (15:50 UTC Dec 26): STOPPED AT THE CAP (20.01 M units at 15:41), waiting for the user's readout
+## >>> NOW (16:48 UTC Dec 26): RUNNING after the user's "Devam" (no readout given)
+- DEPLOYED ~18:00 UTC: sixth release, trunk = main = e03659b (rc/6 + CREDITS note on the Les Paul). Gate 6 both ship=true
+  (nits: strings fainter in 0.3 m close-ups, cymbals copper wash, strat headstock maple). Pages run 51983514282 ok,
+  live index-DsZVtzTz.js, prodcheck clean (S/rc6/prod_live). wf/fret must merge trunk e03659b (note in fret-7 + COMMON).
+- (done) Gate 6 (two agents, gate-6a looks / gate-6b regressions) on rc/6 = 16755a5 (= wf/look 71e2ee7 squashed onto trunk):
+  task wtsnx59ja, run wf_489e13a2-550. Both ship=true + my look at sheets -> deploy rc/6 (steps in the summary procedure).
+- fret lane 6 fix:polish (fret-7) resumed from wf/fret = d3d3ee8: task w4pv9x5d0, run wf_c7b1c7dc-751. Then gate 7.
+- Window 12:00-17:00 ended at 20.2 M. New window from 17:00: watcher (since 17:00, cap 20 M, until 21:58). At the cap:
+  stop, save, ask.
+### earlier (15:50 UTC Dec 26): STOPPED AT THE CAP (20.01 M units at 15:41), waiting for the user's readout
 - look lane 7 DONE: wf/look = 71e2ee7 (reviewed + fixed). NEXT: two-agent gate on trunk + wf/look, deploy.
 - fret lane 6: review DONE (S/wf/fret-6-review/NOTES.md: A target not met, some worse counts, wrist flexion slightly worse,
   bass picking hand at the edge, logic 78/83 due to tool waits), fix:polish (fret-7) stopped right after start; only a
