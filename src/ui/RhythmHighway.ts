@@ -33,6 +33,8 @@ export class RhythmHighway {
 
   private width = 0;
   private height = 0;
+  /** The display's pixel ratio the backing store was sized for. */
+  private storeRatio = 0;
   private roadGradient: CanvasGradient | null = null;
 
   private feedbackText = '';
@@ -85,6 +87,8 @@ export class RhythmHighway {
     keyLabels: LaneKeyLabels
   ): void {
     if (this.width === 0 || this.height === 0) return;
+    // A new pixel ratio with the same CSS size (zoom with the panel at its widest, another display) escapes the resize observer
+    if ((window.devicePixelRatio || 1) !== this.storeRatio) this.syncBackingStore();
 
     let animating = this.feedbackAge < FEEDBACK_SEC;
     for (let lane = 0; lane < LANE_COUNT; lane++) {
@@ -243,7 +247,8 @@ export class RhythmHighway {
     this.height = cssH;
     if (cssW === 0 || cssH === 0) return;
 
-    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    this.storeRatio = window.devicePixelRatio || 1;
+    const ratio = Math.min(this.storeRatio, MAX_PIXEL_RATIO);
     const pxW = Math.round(cssW * ratio);
     const pxH = Math.round(cssH * ratio);
     if (this.canvas.width !== pxW || this.canvas.height !== pxH) {
