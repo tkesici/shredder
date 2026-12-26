@@ -1,7 +1,8 @@
+/** The renderer (three r174) needs WebGL 2; a browser with only WebGL 1 cannot run the stage either. */
 function hasWebGL(): boolean {
   try {
     const canvas = document.createElement('canvas');
-    return Boolean(canvas.getContext('webgl2') ?? canvas.getContext('webgl'));
+    return Boolean(canvas.getContext('webgl2'));
   } catch {
     return false;
   }
@@ -26,6 +27,6 @@ export function reportBootFailure(err: unknown): void {
   showFatalError(
     hasWebGL()
       ? 'Something went wrong while loading the stage. Check your connection and reload the page.'
-      : 'This browser or device has no WebGL support, or hardware acceleration is turned off. Enable it or try another browser.'
+      : 'This browser or device has no WebGL 2 support, or hardware acceleration is turned off. Enable it or try another browser.'
   );
 }
