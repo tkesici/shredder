@@ -53,3 +53,53 @@ Running: chainA.sh (tours on prod), chainB.sh (looks, mem, hiddenmid, crowd 2, d
 ## Interrupted Dec 26 05:00 UTC (the run was stopped for the day)
 - Published and on wf/look: 516ad01 (F5: preload hints dropped). Nothing uncommitted. The other findings of the loading review (F1 major: silent failed pick + mismatched stage; F7, F2, F3, F4, F6 minor; S/wf/load-review/NOTES.md and the fourth result in the look journal) are still open.
 - Servers stopped, worktrees removed (also the trunk checkout).
+
+## Successor, Dec 26 05:37 UTC onward (same stage load-3, same worktree path)
+- Machine was rebooted; started dev 5198 (dev.pid), trunk checkout wf/load-3/trunk (9e1096f) on 5298 (dev_trunk.pid), static builds
+  cand 5398 (dist_cand), trunk 5498 (dist_trunk), baseline 5190 (http*.pid). Reviewed 828e725 and 516ad01 by reading: nothing to change.
+- F7 looked into with two new tools (firstuse.cjs: which program meets the GPU first in which warm batch and what the fence wait was;
+  sig.cjs: what distinguishes each program). Dev, frames held, reveal 9.66 s: 31 batches with a first use, their waits sum 7.1 s;
+  a lit program costs 205-290 ms on SwiftShader, a depth program 25-60 ms, the six post programs together 230 ms; batches without a
+  first use 4 ms. So the reveal is first-use JIT of 24 lit programs (5.8 s). 30 % below the trunk (<= 8.66 s) needs 4 fewer of them.
+  Pure waste found: 1 (teeth + tongue of the band, hidden for ever but drawn by the warm-up) -> removed in bcb6266 (published), 46 programs.
+  The others each have a reason (custom shader key, transparent double-sided pair, own slot set); merging them was measured by the author
+  to cost frame time (floors/walls slot fills, +1-2 %) or would change sidedness/blending. Not pursued.
+- 05:44 chain2.sh started (pid chain2.pid, log out/chain2.log): timing series (3 rounds held + spinner, 10 Mbit pair) -> node sum.cjs;
+  ltframes; tours full/minimal/reduced + eager on prod; looks cand vs trunk (then: python3 cmp.py); mem; robust hiddenmid, crowd 2,
+  pickfail 5, rapid; draws x3; tier switch; logic test. Series 1 of the predecessor (tree 516ad01) moved to out/series1/.
+
+## Acceptance series 2 (FINAL tree bcb6266; cand 5398, trunk 9e1096f 5498, baseline 5190; out/a_*, s_*, n10_*; load 0.6-3.3)
+Frames held (no spinner), Enter 0 ms after the reveal:
+- reveal cand 9185 / 9312 / 10290 (median 9312) | trunk 13441 / 14747 / 12945 (13441) | base 12442 / 13814 / 13645 (13645) -> paired 31.7 / 36.9 / 20.5 %, by medians 30.7 % below the trunk.
+  (series 1 on 516ad01 gave 22.8 / 23.2 / 28.1 %. Noisy: four more pairs queued in chain3.sh -> out/chain3.log.)
+- stage painted 13106 / 13243 / 14029 | trunk 15189 / 16775 / 14681 | base 13860 / 15340 / 15113. Wait after click 2.9-3.1 s vs 0.9-1.1.
+- long before reveal max 119 / 103 / 100 | trunk 237 / 273 / 316 | base 145-191. Between reveal and stage painted max 785 / 879 / 807 | trunk 846 / 1004 / 1011 | base 707-826.
+With the spinner: reveal 9782 / 10953 / 10865 (10865) | trunk 17940 / 21253 / 19170 (19170) | base 18001 / 17490 / 17893 -> 45.5 / 48.5 / 43.3 %.
+- stage painted 13497 / 15396 / 14869 | trunk 19738 / 23471 / 21092 | base 19489 / 19376 / 19330.
+- long before: sum 3.4-3.9 s, max 255 / 322 / 338, over 250: 1 / 4 / 4 | trunk sum 11.0-13.1 s, max 1136-1286, 18-24 over 250 | base max 747-1200, 16-18 over.
+  ltframes (out/lt_cand.json): 7 tasks > 200 ms; 5 are spinner frames with 1-2 ms of script whose task lasted 209-298 ms (the frame waits for the GPU,
+  which is inside a first use: 1-4 programs first used in the 400 ms before), 2 are not frames (240 ms at 763 ms = build, 235 ms at the reveal).
+- between: 764 / 1074 / 881 | trunk 852 / 1096 / 928 | base 720-965.
+- programs at reveal 46 | 81 | 73; at stage 52 | 82 | 74; GL create/compile/link after stage entry 0 | 8-12 | 8.
+- textures at reveal 140 live / 194.8 MiB | 202 / 360.1 | 188 / 322.7 (teeth and tongue textures gone: -9 textures, -5.3 MiB). Requests 30 | 28 | 28.
+- 10 Mbit/s + 40 ms: reveal 14.96 s | trunk 26.28 s; three.js in at 1007 | 940 ms.
+Tours on the production build (out/t_*.json): full/alex, minimal/devon, reduced/chloe: 65 programs, 0 GL create/compile/link after stage entry, 0 requests, 0 errors.
+Eager (maya, Enter at reveal, picks on the stage): 36 GL calls, all busy=true and outside frames; club 53.6 s, Les Paul 39.4 s, Ibanez 26.0 s (software GL).
+Tier switch at run time (dev): 0. mem (dev): geometries 185/186, textures 223, programs 65, GL textures 227 / 352.9 MiB flat over 3 launch + 3 stage rounds, glError 0.
+Robust (dev): hiddenmid reached; crowd 2 (crowd_woman aborted twice) reached alone; pickfail 5 -> launch back on strat/hall, Enter -> stage strat/hall = HUD;
+rapid -> festival / 12string / maya consistent, entered 14.6 s. Draws per launch frame 138/181 avg 159.5 | trunk 209/252 avg 231.6 | base 222; close-up 130 | 157.3 | 147.
+Looks: out/looks (reviewer-style, light show moving, numbers useless) -> out/sheet_cu.jpg looked at (bassist, drummer, drums, crowd equal). Deterministic frames: chain4.sh -> out/chain4.log.
+- chain3 (four more held pairs, out/chain3.log): reveal cand 9185 / 9312 / 10290 / 8531 / 8464 / 8954 / 8311 (median 8954) | trunk 13441 / 14747 / 12945 /
+  11641 / 11359 / 10946 / 13146 (12945): paired 31.7 / 36.9 / 20.5 / 26.7 / 25.5 / 18.2 / 36.8 %, median of pairs 26.7 %, by medians 30.8 %.
+  -> the 30 % line is reached in 3 of 7 pairs; NOT robustly met. Another agent (fret-6) shared the machine (load 0.6-3.3).
+  Stage painted for the click-at-once player: cand median 12486 | trunk 14681 (7 pairs, cand ahead in every pair by 0.2-3.5 s).
+- chain4 (author's deterministic frames, out/det_*, out/chain4.log): 12 stage frames cand vs trunk mean 1.14-1.71 (third person, front, arena) = trunk vs trunk
+  1.11-1.68; first person 4.5-7.5 vs 3.7-6.9 (not deterministic in this tool: the hands move). Launch screenshots differ by the light show's phase and the
+  dock pictures: out/sheet_launch.jpg looked at (same framing, lead, band, banner; stills in the dock instead of spinning models).
+- wire bytes before the reveal with the plan's gzip model on a_*_1.json: cand 6.21 MB in 29 requests + favicon (1.32 MB crowd; 4.90 MB without) | trunk 9.38 | base 9.35.
+- logic test 83/83, 0 console/page errors. tsc clean, build ok on bcb6266.
+
+## FINISHED Dec 26 06:45 UTC. wf/look = bcb6266 (published). Servers stopped, trunk checkout removed. Nothing uncommitted.
+Decisions on the findings: F1 F2 F3 F5 F6 F10 fixed; F4 notice fixed, slice sizing left (needs a real GPU); F7 reported with both series, one wasted
+program removed; F8 accepted as is (the crowd does not hold the reveal; starting it later would lengthen the wait after Enter); F9 no change (reviewer: none needed;
+texture memory now 194.8 MiB).

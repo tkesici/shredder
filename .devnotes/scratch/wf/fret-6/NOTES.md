@@ -1,0 +1,70 @@
+# fret-6 NOTES (track fret, stage 6: brief S/tools/brief_fret3.md; branch wf/fret; port 5184)
+Worktree: /home/user/shredder/.claude/worktrees/wf_c7b1c7dc-751-1 (a successor gets a new one: `git reset --hard wf/fret`, rewrite
+vite.mjs root, restart the dev server; dev.pid may be stale). Started Dec 26 05:37 UTC from wf/fret = trunk = 9e1096f.
+
+## Status per item (update on every commit)
+(nothing done yet)
+- A1+A2 DONE, published ac73076: GuitaristCharacter.watchingView(aspect, lens) replaces watchingGaze. WatchedHold caches joint/nut/picking
+  knuckle/picking thumb (root space, at rest) so the view per window shape is pure arithmetic (one cached view per hold, reused object).
+  Rule: usual lens 76 and usual gaze if nut and picking knuckle are within 0.95 of half the picture; else turn to balance them, then open
+  the lens (also for the thumb below); pitch = max(usual, lowestEdge + fov/2) with lowestEdge = -65 - 38 = -103 deg; StageScene clamps the
+  look to [lowestEdge + fov/2, 63 - fov/2] (withinPovPitch). Lens follows instantly on guitar/character/resize (followWatchedGuitar).
+  Offline model: fr_dump.cjs -> fr1.jsonl, fr_lib.py, fr_rule3.py (28 pairs x 6 sizes: before 28/28 pairs lose a hand at 360/480/768 wide and
+  3/28 (bass) at 960x600; after 0/28 at all six sizes, worst margin +0.024). Real page a1_now.log (alex/strat F: fov 134.3/124.3/112.9/76/76/76,
+  hand margin >= 0.075 at all six sizes; bass 960x600: fov 84.5 alex, 84.9 devon, 76 chloe, 81.1 maya, margins 0.05..0.10).
+  Pictures looked at: a1/now_sizes.jpg (the three wide cells are stretched by the sheet tool), a1/now_bass.jpg.
+  Turning the head further (up to 90 deg) does NOT bring both hands into a portrait window (fr_search.py): they are 95 deg apart.
+  Clip scans with reachable pitches: clip_360b.log (chloe, maya x strat, bass at 360x740: 0 cuts, nearest 4.5 cm), clip_768.log, clip_bass960.log: 0 cuts.
+  TRAP: fret-5 clipscan.cjs sets s.lookPitch directly (-65..25); with a wide lens that is outside what the player can reach. Use fret-6/clipscan.cjs.
+  Tools that read g.watchingGaze (fret-5 pov_shots.cjs, perf6.cjs) need g.watchingView(aspect, {fov:76, lowestEdge:-103*PI/180}).
+- A3 DONE, published 8567ede: #rhythmPanel gets class rhythm-panel-aside in first person (GameHud) = absolute, top right under the HUD row
+  (style.css). a3_now.log: no hand bone within 14 px of bar, canvas or lane buttons in 8 situations (960x600, 480x800, 1400x560).
+  Looked at a3/now_rhythm.jpg. The lane buttons' lower left corner just meets the bass neck beyond the hand (frets 9+).
+- logic1.log 83/83 on 8567ede. tsc + build clean.
+- A4 NOT DONE, with evidence (a4_lift.jsonl, fret-5 explore.cjs, lift 0.09 -> 0.06 -> 0.03 at the tilt limit): every 3 cm the watched guitar
+  is held lower gives +3.5 deg of sight but +6..7 deg of wrist flexion (chloe strat 91 -> 98 -> 105, devon bass 85 -> 92 -> 98) and more poses
+  over 80 deg; chloe/bass picking reach 0.942 -> 0.967 -> 0.986. Tilt is already at its limit for the five pairs. Item 9 asks for LESS wrist: left as is.
+
+## B (fretting hand) — published 638a0a6 (07:13 UTC)
+TOOLS: mfull.sh TAG (full 4x7x20 third + first person via harness, ~1.5 min) -> m_tp_TAG.json / m_fp_TAG.json; msum.py files... (dashboard);
+mdiff.py base new (poses with something worse); mchord.py (overlap per chord); idle2.py; dbg_ov.cjs (finger joint geometry), dbg_idle.cjs
+(idle candidates), dbg_det*.cjs (determinism); chords_views.cjs (A B7 E Em Am square on + from the eyes, real page) -> b5/*_square.jpg, *_eye.jpg;
+gc/s2/runC.cjs + sumC.cjs (gate-2 chord-change tool, runs on current code). Baseline = fret-5 m_tpF.json / m_fpF.json (trunk 9e1096f).
+Snapshots of FrettingHand.ts per experiment: FrettingHand.e*.ts.
+FINDINGS
+- !! The grip search is CHAOTIC: 1e-8 relative noise in stance.upperArmLength / handUnit (world-matrix measurement, depends on the pose of
+  the frame and where the body stands) moved a wrist by 5-20 mm (devon/acoustic/A5 overlap 4.7 vs 0). solve() itself is deterministic
+  (dbg_det.cjs). FIX: GuitarHoldPose.frettingStance measures with the root at the origin and the rig in clip moments -> bit-identical stances
+  (dbg_det5.cjs: 129 fields, 0 differ). Consequence: every code change reshuffles individual poses; judge by totals (msum.py), not pose by pose.
+- A (x02220, three adjacent strings in one fret) cannot reach 1.5 mm with rigid fingers: alex tips 16.6 mm wide, strings 7.3 mm apart,
+  fret space 34 mm of which 0.2-0.8 is usable -> tips at most 12.6 mm apart on the diagonal. Wider yaw seeds change nothing (e2), a wider
+  one-sided range 0.2-0.88 helps alex and hurts maya (e3). A mini-barre would mute the open high E. Left as is: A 21/24 poses > 1.5 mm.
+- e1/e4: stagger of two fingers in one fret by the MIDDLE phalanges' widths (not for a pair with the little finger: F and power chords got
+  worse with it). e7 (squeezed 0.9) worse. e5: idle rework (hover only if the tip gets there over the board; bent-back cost; spreads to +-30;
+  e6: root-on-string that cannot be avoided is not held against a pose; e8: no squeeze allowance for idle fingers; e10/e11: root of an idle
+  finger off sounding strings as a requirement (rod, and real skin in the whole-skin phase); e13: held poses must have a way out (else chord
+  changes went through the neck: 13 fingers below a string top, 13 mm in the mesh). REJECTED: e12 (prefer hand places from which idle fingers
+  reach their waiting place: more fingers beside the neck), e14 (wider detours for dragging fingers: new 3.8 mm case), e15 (5 finalists: +50 % time).
+RESULTS e13 = 638a0a6 (third person | first person; trunk -> now):
+  overlap >1.5 mm six-strings 64 -> 55 | 68 -> 55; >3 mm 30 -> 22 | 30 -> 22; max 6.9 -> 7.1 | 6.6 -> 7.1; bass >1 mm 11 -> 4 (max 8.9 -> 2.0)
+  fell back 12 -> 10 | 11 -> 10; skin >1 mm in guitar 7 -> 7 (max 6.5 -> 2.0) | 9 -> 8; open strings touched 0 -> 0; muted touched 36 -> 34 | 41 -> 36
+  idle hover/bent back/beside 489/97/66 -> 550/39/59; poses with a bad idle finger 151 -> 97 | 146 -> 96
+  WORSE: pad >2.5 mm off target 0 -> 1 (devon/sunburst/C ring 3.0 mm), thumb gap >1.5 mm 1 -> 2 (chloe/classical/A5 6.0, alex/strat/G5 High 1.7).
+  alex/strat/F barre gap 1.02 mm: unchanged (same grip as trunk).
+  Chord changes alex/strat 200 (C_e13.json): skin >1 mm below a string top 2 fingers (Em>A little 3.1, A>C little 2.0); rise max 21.2 mm, >30 mm: 0;
+  skin in mesh mid-change 3 changes. (TRUNK by the same tool: not measured yet -> serve the trunk and run gc/s2/runC.cjs.)
+  Pictures looked at: b5/before_square.jpg, b5/before_eye.jpg (alex, maya on trunk), b5/e13_square.jpg, b5/e13_eye.jpg (4 chars).
+  logic2.log 83/83.
+- B9 PARTLY, published (suitElbow): borrowed grips get their elbow swung for the borrowing stance. fp deviation >30 deg 21 -> 0 (p90 25 -> 13, max 45 -> 30);
+  flexion unchanged (median 73 -> 72, >65: 443 -> 442, max 91 -> 93). dbg_wrist.cjs: over the elbow's WHOLE circle the least flexion of the fp grips is
+  56..92 deg (alex/strat A 76, chloe/strat C 87): not reducible by the elbow. Would need own-searched fp grips (fret-5 chose borrowed: own grips sank
+  into the neck) or a less tipped guitar (sight). Third person: flex median 54, >=59 in 22/560, >65 in 0 (trunk 1): left.
+- Trunk reference server: port 5284 from S/wf/fret-6/trunk (dev_trunk.pid). REMOVE at the end: kill, git worktree remove --force, prune.
+
+## From the orchestrator, Dec 26 07:40 UTC: fifth release is live (trunk = main = bcb6266)
+
+The loading work of the other track is in the trunk now (30 files; it touches StageScene.ts, main.ts, GameHud.ts, AssetLoader.ts,
+CharacterCustomizer and adds StagePreparation, MaterialClasses, ViewCulling). `cat S/wf/TRUNK.txt` gives bcb6266. Merge the
+trunk into the track branch at a quiet moment (`git merge trunk` in your worktree, type check, logic test: the loading work
+changed when things exist, use the adapted logic test S/wf/gate-5b/t/ and prodcheck S/rc5/prodcheck.cjs) and publish, so
+that the track can be released on top of it.

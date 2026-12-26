@@ -8,7 +8,8 @@ the user says stop). Two lanes at most (the user is cost-sensitive). Usage windo
 Running (launched Dec 26 05:40 UTC):
 | what | script | run id | task id |
 |------|--------|--------|---------|
-| look lane RESUMED: fix:loading (stage load-3, from wf/look = 516ad01; F1 major and minors open) | shredder-look-lane-4-wf_c62a2955-57f.js | wf_c62a2955-57f | wmlk5w37f |
+| look lane: FINISHED Dec 26 06:42 UTC (wf/look = bcb6266, contains the trunk 9e1096f through a clean merge; fix report = last result in its journal: F1, F2, F3, F5, F6 fixed, F4 partly, F7 not robustly met: reveal 18-37 % below the trunk without the spinner, 43-48 % with it) | shredder-look-lane-4-wf_c62a2955-57f.js | wf_c62a2955-57f | - |
+| release gate 5: DONE, both agents ship=true; rc/5 deployed | - | wf_a90cf358-b7f | - |
 | fret lane 6 (new): implement:polish (stage fret-6, brief S/tools/brief_fret3.md, port 5184) -> review:polish (fret-6-review, 5185) -> fix:polish (fret-7, 5187) | shredder-fret-lane-6-wf_c7b1c7dc-751.js | wf_c7b1c7dc-751 | w3bd5fqex |
 
 When the look lane ends: REAL merge of wf/look into a candidate on top of the trunk (`git branch -f rc/5 trunk`, worktree,
@@ -22,7 +23,19 @@ render review's verdict), reviewed and fixed.
 When the fret lane ends (or publishes a finished item worth releasing): gate on trunk + wf/fret, deploy if it passes.
 After both: audit lane (gameplay, audio, engine), characters (issues #2 #3 #5), final whole-tree review, clean-up.
 
-Production = origin/main = trunk = 9e1096f (fourth release, Dec 26 04:10 UTC). Four releases went live in this run:
+DEPLOYED Dec 26 07:36 UTC (fifth release): production = origin/main = trunk = bcb6266 (TRUNK.txt) = the loading work on top
+of 9e1096f. Pages run 51916144238 ok, live serves index-BQVouKLQ.js, adapted prodcheck (S/rc5/prodcheck.cjs, two waits for
+the gated Enter) on the live URL: boot 13.1 s (was 19-24 s), no errors (S/rc5/prod_live). Gate notes S/wf/gate-5a/NOTES.md
+(player) and gate-5b/NOTES.md (regressions). Confirmed by the gate: reveal 46 % earlier with the spinner, programs 46/52
+against 81/82, 0 GL compiles after stage entry, frame cost equal, 36 views equal. NOT confirmed: "30 % without the
+spinner" (9.9-30.5 %, median 17.9 %). Open from the gates, for the look track: a thumbnail that fails to load shows the
+broken-image box; an abandoned character pick keeps pulsing and holds Enter a little longer; after a failed Enter the
+pill keeps "Setting the stage..."; StagePreparation.pump reports not-busy during a retry pause (read only). Not checked:
+chrome under the 512 maps in close-ups, 1.5 Mbit/s, a first-screen file failing during boot, a real hidden tab.
+GLB files are served uncompressed by the host (crowd_woman.glb 554601 bytes with Accept-Encoding gzip, br): the
+"6.2 MB" figure needs the owner's Cloudflare compression/caching rules (owner actions in the loading report).
+
+Production before that = 9e1096f (fourth release, Dec 26 04:10 UTC). Four releases went live in this run:
 4a04f67 (review fixes), fa1ec34 (deck pools, follow spot, tower, band culling), 9e1096f (first person through the
 lead's own eyes, picking hand, issue #4). See the DEPLOYED paragraphs below for each one's contents and open points.
 
@@ -277,3 +290,5 @@ about 110 minutes. The scheduled check-in (trig_01L7sjdrk8Ri3ynwvhd4eTaG, enable
 - Dec 26 04:05 UTC: gate 4 ship=true (both). 04:10 UTC: trunk = 9e1096f pushed to main, live verified, merged into the dev branch. NEXT for the look lane: its branch wf/look (loading) must be merged with the new trunk (fret) before a gate: StageScene.ts overlaps; the loading author says the merge with wf/fret type-checks.
 - Dec 26 05:00 UTC: stop turn. Look lane stopped in fix:loading (516ad01), servers and leftover script chains killed, worktrees removed, journals copied to S/wf/journals, wf/look merged into the dev branch (-X ours), check-in disabled, notes pushed. Reported to the user and asked when the next run may happen.
 - Dec 26 05:35 UTC: the user said "Devam et". 05:40 UTC: look lane resumed (fix:loading), fret lane 6 launched (polish list), check-in hourly.
+- Dec 26 06:42 UTC: look lane finished (bcb6266). 06:50 UTC: gate 5 launched on rc/5 = bcb6266 (two agents). Fret lane 6 running (implement:polish).
+- Dec 26 07:30 UTC: gate 5 ship=true (both). 07:36 UTC: trunk = bcb6266 pushed to main, live verified, merged into the dev branch. NEXT: materials stage on the look track (write brief_mat.md, launch lane); fret lane 6 still running.
