@@ -401,7 +401,6 @@ export class StageScene {
   }
 
   private attachBand(secondary: SecondaryStageAssets): void {
-
     const drummer = SkeletonUtils.clone(secondary.drummerTemplate) as THREE.Group;
     drummer.position.set(0, 0.0, -0.58);
     this.drummerMixer = new THREE.AnimationMixer(drummer);
