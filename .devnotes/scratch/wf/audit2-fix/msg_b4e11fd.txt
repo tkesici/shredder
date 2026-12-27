@@ -1,0 +1,11 @@
+Change guitar at most once per wheel gesture
+
+The wheel was limited only by a 150 ms throttle, so one inertial
+trackpad flick stepped through eight guitars on the launch screen and
+started and dropped a preparation for each. Wheel events now add up to
+a step and a gesture gives at most one; a quarter second without wheel
+events ends the gesture.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Hqc7KFgzBQTGdFSbSXr2ba
+

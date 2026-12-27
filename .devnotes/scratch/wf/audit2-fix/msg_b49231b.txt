@@ -1,0 +1,14 @@
+Keep the audio clock in the state asked for last, and give up on missing audio once
+
+suspend() and resume() decided from ctx.state, which lags behind a
+request still pending: a resume overtaken by a suspend in the same task
+left the clock running while held, so a song ran on behind a dialog or
+in a hidden tab. Both now always issue their request, and a state change
+that lands on the wrong side is corrected. If the AudioContext cannot be
+created at all, that is remembered: every key press no longer tries
+again and logs two errors, and the player is told once that audio is
+unavailable, in freeplay too.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Hqc7KFgzBQTGdFSbSXr2ba
+

@@ -1,9 +1,20 @@
 # Shredder job state (kept by the orchestrator; read this first on every check-in)
 
-## >>> NOW (21:50 UTC Dec 26): STOPPED AT THE CAP (20.29 M at 21:48 in window 17:00-22:00), waiting for the user
-Audit lane stopped in its Verify phase: the 3 auditors finished (results cached in journal wf_9352384f-ac3), verifiers
-killed. Resume: Workflow({scriptPath: .../shredder-audit-lane-wf_9352384f-ac3.js, resumeFromRunId: 'wf_9352384f-ac3'})
-reruns the verifiers, then fix, then gate. New window from 22:00, cap 20 (watcher not running: restart on resume).
+## >>> NOW (Dec 27 ~00:30 UTC): JOB FINISHED for the user's last scope. Eighth release live: trunk = main = f5894bd.
+Audit fixes (18 confirmed + 3 follow-ups from gate 8: highway cap on 441-480 px, recap Shift+Tab, double audio notice).
+Gate 8 both ship=true. Issues #4 and #6 closed with notes, #7 got the real-device + Cloudflare checklist; #2 #3 #5 open
+(optional, not in scope). Dev branch reset in content to trunk (merge commit with trunk's tree, .devnotes removed).
+Check-in trigger DISABLED, watcher stopped. Start nothing new unless the user asks.
+### before (22:50 UTC Dec 26): RUNNING the user's LAST SCOPE: "sadece şunları yap ve canlıya al. limitin %80e yaklaşırsa dur"
+ONLY: (1) the 19 audit fixes + gate 8 + deploy; (2) closing: update GitHub issues, final notes, owner-actions list.
+NOTHING ELSE (no optional lanes, no characters). Audit lane resumed: task wcgosrkqf, run wf_9352384f-ac3 (fix -> gate).
+Window 22:00(22:05)-03:05, cap 20 M, watcher bbnxi4kh8. Check-in trigger re-enabled. Before deploy: fetch origin/main,
+build on it if it moved (another session pushes to main). After deploy: closing, then disable the trigger and stop.
+### before (22:10 UTC Dec 26): PAUSED BY THE USER ("şimdilik dur devam etme ben diyene kadar"). Hourly check-in trig_01L7sjdrk8Ri3ynwvhd4eTaG DISABLED. Start nothing until the user says so.
+### before: STOPPED AT THE CAP (20.29 M at 21:48 in window 17:00-22:00), waiting for the user
+Audit lane: 3 auditors AND 3 verifiers finished (cached in journal wf_9352384f-ac3): 30 findings, 19 confirmed and worth
+fixing (3 major: G1 judge, G4 dialog focus/rhythm hold, G15 short screens). The fix agent had just started and was stopped. Resume: Workflow({scriptPath: .../shredder-audit-lane-wf_9352384f-ac3.js, resumeFromRunId: 'wf_9352384f-ac3'})
+reruns only fix (audit2-fix, 5201), then gate 8. New window from 22:00, cap 20 (watcher not running: restart on resume).
 ### earlier (21:40 UTC Dec 26): SEVENTH RELEASE LIVE, trunk = main = acbc51e (fret track). Both lanes done.
 NOTE: main received c4f82c4 (home-screen icon, manifest) from ANOTHER session at 18:17 UTC: always fetch origin/main and
 build on it before a deploy; never force-push main.

@@ -1,0 +1,12 @@
+# gate-8a notes
+- started; candidate 18bf1b0 on 5178, trunk acbc51e on 5278 (/tmp/claude-0/s/767637191183/scratchpad/wf/gate-8a/trunk)
+- chain started 23:25:53: cmp trunk/cand, play cand full, play trunk layout
+- cmp trunk: G8 repro (bass d6 'E2'), G3 repro (click under H opens drawer), G7 repro (blur: no pause), G11 flick 7 switches; GN1 pill not reproduced at 50 ms (stays Ready).
+- cmp cand run 1 confounded: my click on canvas under H took pointer lock, Esc then only released lock; rerunning (chain2) with exitPointerLock. cand: wheel flick 1, 5 notches @120ms 1 (trunk 3), aria-pressed ok, pill 'Setting the stage...' then Ready, G8 E1/E3 ok.
+- cand2 (clean rerun): H+Esc opens drawer (ok; earlier 'fail' was pointer lock from my canvas click), Tab trap 21 controls 0 outside, focus BODY after close, G16 'E5', G17 right=no flash left=flash, G2 band off 0 starts (on 12), G7 blur -> drawer+suspended 0.000 s, closes -> running. Full song cand (Voltage Overload 46.6 s): recap focus title, Space no replay, Tab cycles Replay/Freeplay, Replay -> playing, ctx running. Auto-player only 14% accuracy at software-GL fps: trunk run queued for comparison (play_trunkfull). Layout: desktop sizes no overflow (scrollH==clientH at 960x600/1280x720/480x800); 568x320 scrollH 393.
+- trunk2: repro G16 (readout 'G3 · Em' with chord E5), G17 (right button flashes lane), G2 (band off 11 starts vs on 10), G3, G8, G7, G11 flick 7. G4 drawer trap: trunk also 0 outside with my Tab pattern; recap on trunk: focus '' and Tab -> btnStopSong (outside modal) = repro; cand: recap focus title, Tab stays inside.
+- g1 (stubbed clock, Voltage Overload notes 0/1 dt 0.221): trunk late 0.13/0.17 judges note 1 (wrong note, PERFECT at 0.17); cand judges note 0 GOOD. Min same-lane spacing in all songs 0.221 s > GOOD 0.175: no stealing of an on-time press by a missed earlier note.
+- full song: trunk auto-player 17% / cand 14% (both max combo 1, software GL fps): environment-limited, same order. Both reach recap; Replay starts song with running audio on both.
+- misc: no-audio: cand 1 console error (trunk 13), notice once on first key + once on Play (trunk only on Play). DPR 1->2: cand renderer pr 1.35 buf 1296x810, highway 1040x420; trunk stays 960x600/520x210.
+- minor: 5 wheel notches 120 ms apart -> cand 1 switch, trunk 3-4 (one step per gesture by design).
+- tsc clean on 18bf1b0. Servers stopped, trunk worktree removed. VERDICT: ship.
