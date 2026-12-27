@@ -306,7 +306,9 @@ export class GameHud {
     const last = focusable[focusable.length - 1];
     const active = document.activeElement;
     const inside = active instanceof HTMLElement && dialog.contains(active);
-    if (!inside || (e.shiftKey && active === first) || (!e.shiftKey && active === last)) {
+    // Focus on something inside that is not in the tab order (the recap's title) wraps like focus outside the dialog
+    const inOrder = inside && focusable.includes(active);
+    if (!inOrder || (e.shiftKey && active === first) || (!e.shiftKey && active === last)) {
       e.preventDefault();
       (e.shiftKey ? last : first).focus();
     }

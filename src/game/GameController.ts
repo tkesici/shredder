@@ -349,9 +349,11 @@ export class GameController {
   }
 
   public startOrRestartSong(): void {
+    const alreadyNoticed = this.audioUnavailableNoticed;
     this.initAudio();
     if (!this.audio.isReady) {
-      this.callbacks.onToast(AUDIO_UNAVAILABLE_NOTICE);
+      // initAudio has just told the player if this is the first time audio turned out impossible
+      if (alreadyNoticed || !this.audio.isUnavailable) this.callbacks.onToast(AUDIO_UNAVAILABLE_NOTICE);
       return;
     }
     this.mode = 'rhythm';
