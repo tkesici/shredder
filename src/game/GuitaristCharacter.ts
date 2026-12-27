@@ -72,6 +72,12 @@ const PICKING_THUMB_FROM_PICK = new THREE.Vector3(0, 0.055, 0.045);
  * points of the picking hand are kept: the rest is for the fingers around them.
  */
 const HANDS_WITHIN_PICTURE = 0.95;
+/**
+ * Share of half the picture's width within which the outermost knuckle of the picking hand is
+ * kept: the back of the hand and the wrist lie further out beyond it, and with the knuckle at the
+ * very edge only the fingers would show. A six-string in a wide window rests with it at about 0.83.
+ */
+const PICKING_KNUCKLE_WITHIN_PICTURE = 0.85;
 /** Widest the first-person lens ever gets (degrees, top to bottom), however narrow the window. */
 const WATCHING_FOV_MOST = 150;
 /** Times the lens, the turn and the pitch of a narrow window's view are worked out in turn; each depends on the others. */
@@ -635,16 +641,19 @@ export class GuitaristCharacter {
     let pitch = held.gaze.pitch;
     let turn = held.gaze.turn;
     let down = usual;
-    /** Tangents of how far left of the line of sight the nut is and how far right of it the picking hand ends, looking `turned` to the left. */
+    /**
+     * How far left of the line of sight the nut is and how far right of it the picking hand ends,
+     * looking `turned` to the left: tangents, each over the share of the picture it is kept within.
+     */
     let left = 0;
     let right = 0;
     const look = (turned: number): void => {
       this.eyesFor(held.joint, pitch, turned, eyes);
       setSightFrame(pitch, turned);
-      left = -rightOfSight(eyes, held.nut);
-      right = rightOfSight(eyes, held.pickingKnuckle);
+      left = -rightOfSight(eyes, held.nut) / HANDS_WITHIN_PICTURE;
+      right = rightOfSight(eyes, held.pickingKnuckle) / PICKING_KNUCKLE_WITHIN_PICTURE;
     };
-    const fits = (): boolean => Math.max(left, right) <= across * HANDS_WITHIN_PICTURE;
+    const fits = (): boolean => Math.max(left, right) <= across;
     for (let round = 0; round < WATCHING_VIEW_ROUNDS; round++) {
       turn = held.gaze.turn;
       look(turn);
@@ -677,7 +686,7 @@ export class GuitaristCharacter {
         }
       }
       const below = -aboveSight(eyes, held.pickingThumb);
-      down = Math.min(most, Math.max(usual, Math.max(left, right) / HANDS_WITHIN_PICTURE / aspect, below / HANDS_WITHIN_PICTURE));
+      down = Math.min(most, Math.max(usual, Math.max(left, right) / aspect, below / HANDS_WITHIN_PICTURE));
       pitch = Math.max(held.gaze.pitch, lens.lowestEdge + Math.atan(down));
     }
     view.pitch = pitch;

@@ -30,12 +30,15 @@ function byId<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
+/** What Tab can reach inside a dialog. */
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), select:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
 function buttons(selector: string): HTMLButtonElement[] {
   return Array.from(document.querySelectorAll<HTMLButtonElement>(selector));
 }
 
 /** Marks a toggle/option button as selected, for both styling and assistive technology. */
-function setPressed(btn: HTMLElement, pressed: boolean): void {
+export function setPressed(btn: HTMLElement, pressed: boolean): void {
   btn.classList.toggle('active', pressed);
   btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
 }
@@ -99,12 +102,16 @@ export class GameHud {
     this.root.classList.remove('hidden');
   }
 
-  /** H key: hides the whole HUD for an unobstructed view of the stage. */
+  /**
+   * H key: hides the whole HUD for an unobstructed view of the stage, and the passing notes with
+   * it; a note that something could not be loaded still shows. Inert, the faded HUD's controls
+   * take neither clicks nor focus, though some of them set pointer-events for themselves.
+   */
   public toggleMinimal(): void {
     this.minimal = !this.minimal;
     this.root.style.opacity = this.minimal ? '0' : '';
-    this.notices.style.opacity = this.minimal ? '0' : '';
-    this.root.style.pointerEvents = this.minimal ? 'none' : '';
+    this.root.inert = this.minimal;
+    this.notices.classList.toggle('notices-minimal', this.minimal);
   }
 
   /** Esc / O: closes whichever dialog is open, otherwise opens the settings drawer. */
@@ -114,6 +121,11 @@ export class GameHud {
     } else {
       this.setOpen(this.drawer, !this.isOpen(this.drawer));
     }
+  }
+
+  /** Opens the settings drawer unless a dialog is already open. */
+  public openDrawer(): void {
+    if (!this.isOpen(this.recap)) this.setOpen(this.drawer, true);
   }
 
   public showRecap(stats: SongFinishStats): void {
@@ -242,6 +254,8 @@ export class GameHud {
     this.laneButtons.forEach((btn, lane) => {
       // pointerdown, not click: a click only fires on release, far too late for a timing game
       btn.addEventListener('pointerdown', (e) => {
+        // Only the primary button (a touch, a pen tip or the left mouse button) plays a lane
+        if (e.button !== 0) return;
         e.preventDefault();
         controller.hitRhythmLane(lane as LaneIndex);
       });
@@ -266,12 +280,39 @@ export class GameHud {
       controller.setMode('freeplay');
     });
 
+    document.addEventListener('keydown', this.keepFocusInDialog);
+
     // A button clicked with the mouse must not keep focus, or the next Space/Enter meant for the
     // guitar would press it again. Keyboard activation (detail 0) keeps focus for Tab navigation.
     document.addEventListener('click', (e) => {
       if (e.detail > 0 && e.target instanceof Element) e.target.closest('button')?.blur();
     });
   }
+
+  /**
+   * Both dialogs are modal: Tab and Shift+Tab cycle through their own controls. Were focus to
+   * reach a HUD button behind the dialog, Space and Enter would press it unseen (start a song
+   * behind the settings, for example) instead of reaching the guitar once the dialog closes.
+   */
+  private readonly keepFocusInDialog = (e: KeyboardEvent): void => {
+    if (e.key !== 'Tab') return;
+    const dialog = this.isOpen(this.recap) ? this.recap : this.isOpen(this.drawer) ? this.drawer : null;
+    if (!dialog) return;
+    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+      (el) => el.getClientRects().length > 0
+    );
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    const inside = active instanceof HTMLElement && dialog.contains(active);
+    // Focus on something inside that is not in the tab order (the recap's title) wraps like focus outside the dialog
+    const inOrder = inside && focusable.includes(active);
+    if (!inOrder || (e.shiftKey && active === first) || (!e.shiftKey && active === last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  };
 
   private isOpen(dialog: HTMLElement): boolean {
     return !dialog.classList.contains('hidden');

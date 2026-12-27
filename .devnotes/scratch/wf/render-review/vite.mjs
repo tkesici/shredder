@@ -1,1 +1,0 @@
-export default { root: '/home/user/shredder/.claude/worktrees/wf_c62a2955-57f-1', base: './', cacheDir: '/home/user/shredder/.claude/worktrees/wf_c62a2955-57f-1/.vite-cache', server: { hmr: false, port: 5192, strictPort: true }, clearScreen: false };

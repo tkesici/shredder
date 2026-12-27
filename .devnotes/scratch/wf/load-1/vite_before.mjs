@@ -1,1 +1,0 @@
-export default { root: '/tmp/claude-0/s/767637191183/scratchpad/wf/load-1/before', base: './', cacheDir: '/tmp/claude-0/s/767637191183/scratchpad/wf/load-1/before/.vite-cache', server: { hmr: false, port: 5297, strictPort: true }, clearScreen: false };

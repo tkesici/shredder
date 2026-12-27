@@ -140,9 +140,10 @@ const IDLE_MIDDLE_JOINTS: readonly number[] = [0, 60 * DEG, 85 * DEG, 105 * DEG]
  * Knuckle flexions tried for an unused finger that cannot hover over the strings and waits beside
  * the neck or curled up instead. Of equally good ones the first is taken: nearly level with the
  * fretboard, from where the way back over the strings is short, then curled in further; bent back
- * it points away from the hand, and where it is over the fretboard it stands up from it.
+ * it points away from the hand, and where it is over the fretboard it stands up from it. Bent back
+ * as far as it goes it is held clear of a neck that leaves it no other way out (see hoverFinger).
  */
-const IDLE_KNUCKLES: readonly number[] = [10 * DEG, 35 * DEG, 60 * DEG, 85 * DEG, -10 * DEG];
+const IDLE_KNUCKLES: readonly number[] = [10 * DEG, 35 * DEG, 60 * DEG, 85 * DEG, -10 * DEG, KNUCKLE_MIN];
 /**
  * Cost of an unused finger's pose per millimetre it is short of its room over the strings or deep
  * in the neck, and per millimetre it runs into a neighbour beyond what flesh gives way, against
@@ -640,6 +641,13 @@ const SEARCH_TIME_MOST_SLOW_MS = 12;
  */
 const SEARCH_TIME_KEPT_MS = SEARCH_TIME_MOST_MS / 2;
 /**
+ * A grip the player has just asked for and is waiting on, while the hand still shows another, is
+ * first searched for quickly (see QUICK_SEED_FINALISTS) and may take up to this many milliseconds
+ * of a frame: the change then starts within a frame or two, as it did when grips were searched for
+ * in one go, without one frame taking all of the search.
+ */
+const SEARCH_TIME_ASKED_MS = 8;
+/**
  * A hand that gives way to the player does not search in the moments after the player hits the
  * strings: the strum, and the chord change it may have started, are on screen for about that long.
  */
@@ -712,7 +720,21 @@ interface GripSearch {
   readonly stance: FrettingStance;
   readonly fingering: Fingering | null;
   readonly restFret: number;
+  /** Whether it is for something the hand was asked to show, rather than worked out ahead of need. */
+  readonly asked: boolean;
+  /** Whether it is the quick search for a grip the player is waiting on (see QUICK_SEED_FINALISTS). */
+  readonly quick: boolean;
   readonly steps: Generator<void, HandPlacement, void>;
+}
+
+/**
+ * A grip found by a quick search, shown while the full search for the same grip goes on; none
+ * where the quick one did not manage the fingering, which then waits for the full one.
+ */
+interface QuickGrip {
+  readonly stance: FrettingStance;
+  readonly fingering: Fingering;
+  readonly placement: HandPlacement | null;
 }
 
 export class FrettingHand {
@@ -732,6 +754,10 @@ export class FrettingHand {
   private ahead = false;
   /** The search this hand has not finished yet, if any: nothing else may use the candidate pose until it is finished or given up. */
   private searching: GripSearch | null = null;
+  /** Whether searchFor is finishing the search under way before it starts another (it does not do that twice over). */
+  private finishingSearch = false;
+  /** The grip a quick search found for what the player asked for, until the full search for it is finished. */
+  private quickGrip: QuickGrip | null = null;
   /** For each fingering announced by prepare, the number of the group it was announced in. */
   private readonly announcedGroups: number[] = [];
   /** Fingerings announced by prepare, in the order they are worked out in, and a count of the announcements. */
@@ -876,6 +902,7 @@ export class FrettingHand {
       this.spec = spec;
       this.target = null;
       this.searching = null;
+      this.quickGrip = null;
     }
 
     const restKey = Math.round(restFret);
@@ -1201,7 +1228,9 @@ export class FrettingHand {
    * simpler: fingers held clear of the strings, not stretched out short of where they belong. At
    * most `searches` fingerings are searched for on the way (a hand that may search without end
    * does not stop for want of time either); null if that was not enough, or if the time the hands
-   * have for searching ran out, in which case the search goes on with the next call.
+   * have for searching ran out, in which case the search goes on with the next call. With
+   * `quickly`, a grip that is not known yet is first searched for quickly and shown while the full
+   * search for it goes on (see QUICK_SEED_FINALISTS).
    */
   private placementFor(
     stance: FrettingStance,
@@ -1236,13 +1265,22 @@ export class FrettingHand {
           const grip = lent?.held.get(wanted);
           if (grip instanceof HandPlacement && this.reaches(stance, grip.wrist)) known = this.suitElbow(stance, grip);
           else {
+            const quick = this.quickGrip;
+            const showsQuick = quick !== null && quick.stance === stance && quick.fingering === wanted;
+            if (quickly && !showsQuick && searches > 0 && searches !== Infinity && !stance.gripsFrom) {
+              // The player waits on a hand that still shows something else: a quick search first,
+              // whose grip the hand sets off toward while the full one goes on.
+              const found = this.searchFor(stance, wanted, restFret, true, true);
+              if (!found) return null;
+              const shown = this.manages(stance.spec, wanted) ? found : null;
+              this.quickGrip = { stance, fingering: wanted, placement: shown };
+              return shown;
+            }
             const placement = searches > 0 ? this.searchFor(stance, wanted, restFret, searches !== Infinity) : null;
-            if (!placement) return null;
+            if (!placement) return showsQuick ? quick.placement : null;
             searches--;
-            // Something simpler that leaves the hand idle is nothing to fall back on.
-            const hasSimpler = wanted.simpler !== null && wanted.simpler.placements.length > 0;
-            const managed = this.unmet <= (hasSimpler ? UNMET_LIMIT : UNMET_GIVE_UP) && this.pressGap(stance.spec) <= PRESS_GAP_GIVE_UP;
-            known = managed ? placement : wanted.simpler;
+            if (showsQuick) this.quickGrip = null;
+            known = this.manages(stance.spec, wanted) ? placement : wanted.simpler;
           }
         }
         memory.held.set(wanted, known);
@@ -1279,21 +1317,37 @@ export class FrettingHand {
 
   /**
    * Searches for the grip of `fingering` in `stance` (null: the idle hand over `restFret`): goes
-   * on with the search for it that is under way, or starts one, giving up one for anything else.
-   * A `patient` search stops when the time the hands have for searching in this frame is used up
-   * and returns null; the next call for the same grip takes it up where it stopped. An impatient
-   * one is finished at once.
+   * on with the search for it that is under way, or starts one. A `patient` search first finishes
+   * one under way for another grip the hand was asked for, and stops when the time the hands have
+   * for searching in this frame is used up and returns null; the next call for the same grip takes
+   * it up where it stopped. An impatient one gives up a search for anything else and is finished
+   * at once. A `quick` one refines fewer starts and may take more of a frame (see SEARCH_TIME_ASKED_MS).
    */
-  private searchFor(stance: FrettingStance, fingering: Fingering | null, restFret: number, patient: boolean): HandPlacement | null {
+  private searchFor(stance: FrettingStance, fingering: Fingering | null, restFret: number, patient: boolean, quick = false): HandPlacement | null {
     let search = this.searching;
-    if (!search || search.stance !== stance || search.fingering !== fingering || search.restFret !== restFret) {
-      search = { stance, fingering, restFret, steps: this.solveSteps(stance, fingering, restFret) };
+    if (patient && search && search.asked && !this.finishingSearch && (search.stance !== stance || search.fingering !== fingering || search.restFret !== restFret)) {
+      // A grip the hand was asked for is found and kept before another is started: asked for two
+      // unknown grips in turn faster than either can be found, the hand would otherwise find
+      // neither. One worked out ahead of need is given up instead, for what is needed now. The
+      // new search starts in a frame of its own, whose time its first long step may need.
+      this.finishingSearch = true;
+      this.placementFor(search.stance, this.memoryOf(search.stance), search.fingering, search.restFret, 1);
+      this.finishingSearch = false;
+      return null;
+    }
+    if (!search || search.stance !== stance || search.fingering !== fingering || search.restFret !== restFret || search.quick !== quick) {
+      // The full search for a grip a quick one already shows is not waited on: it gives way to
+      // the next grip asked for like work ahead of need.
+      const shown = this.quickGrip;
+      const following = !quick && shown !== null && shown.placement !== null && shown.stance === stance && shown.fingering === fingering;
+      search = { stance, fingering, restFret, asked: !this.ahead && !following, quick, steps: this.solveSteps(stance, fingering, restFret, quick) };
       this.searching = search;
     }
     this.searched = true;
     // Whatever was posed since the search stopped may have been at another size.
     this.unit = stance.handUnit;
     resumeSearching();
+    if (quick) searchTimeLeftMs = Math.max(searchTimeLeftMs, SEARCH_TIME_ASKED_MS);
     const kept = this.ahead ? SEARCH_TIME_KEPT_MS : 0;
     if (patient && !maySearchOn(kept)) return null;
     for (;;) {
@@ -1312,7 +1366,7 @@ export class FrettingHand {
    * further, the last returns the grip. Between two steps nothing else may touch the candidate
    * pose (see `searching`).
    */
-  private *solveSteps(stance: FrettingStance, fingering: Fingering | null, restFret: number): Generator<void, HandPlacement, void> {
+  private *solveSteps(stance: FrettingStance, fingering: Fingering | null, restFret: number, quick: boolean): Generator<void, HandPlacement, void> {
     const spec = stance.spec;
     this.unit = stance.handUnit;
     this.shoulder.copy(stance.shoulder);
@@ -1323,7 +1377,7 @@ export class FrettingHand {
 
     this.thickestString = Math.max(...spec.stringRadii);
     this.planTasks(spec, fingering, restFret);
-    yield* this.findGrip(spec);
+    yield* this.findGrip(spec, quick);
 
     // With the hand in place: lay down a barre, which may still move the hand a little, then
     // settle the pads, hover the idle fingers and rest the thumb.
@@ -1491,7 +1545,7 @@ export class FrettingHand {
    * strain toward a chord from more than one side), so a coarse sweep of plausible grips picks where
    * to start, and the best few are each refined.
    */
-  private *findGrip(spec: GuitarGeometrySpec): Generator<void, void, void> {
+  private *findGrip(spec: GuitarGeometrySpec, quick: boolean): Generator<void, void, void> {
     // Starts are ranked by how well they meet the requirements first and by comfort second. Each is
     // then refined on the requirements alone before anything else counts: preferences pull a
     // far-off start into poses that look comfortable but do not reach.
@@ -1536,9 +1590,9 @@ export class FrettingHand {
       this.elbowSwing = this.finalistSwings[k];
       this.resetGoals();
       this.requirementsOnly = true;
-      yield* this.refine(spec, SEARCH_ITERATIONS);
+      yield* this.refine(spec, iterations);
       this.requirementsOnly = false;
-      yield* this.refine(spec, SEARCH_ITERATIONS);
+      yield* this.refine(spec, iterations);
       // The searches kept only a selection of the skin out of the neck; the grips are compared on
       // all of it. A pose that leaves a requirement unmet loses to any that meets them, whatever
       // else it offers.
@@ -2765,29 +2819,7 @@ export class FrettingHand {
 
           let cost = Math.abs(spread - waitingSpread) / IDLE_UNIT_SPREAD + Math.abs(middle - waitingMiddle) / IDLE_UNIT_MIDDLE_JOINT;
           cost += Math.max(0, IDLE_KNUCKLE_EASY - knuckle) / IDLE_UNIT_BENT_BACK + beyondEdge;
-          if (!hovering) {
-            cost += IDLE_HELD_COST + Math.max(0, -this.tipHeight(spec, f)) / IDLE_UNIT_BELOW_STRINGS;
-            // A finger curled in under the neck has to come out again for the next chord: the way
-            // from there to open and bent back, where it is clear of everything, must not lead
-            // through the neck.
-            let through = 0;
-            for (const share of IDLE_WAY_OUT_SHARES) {
-              this.angles[o + 1] = knuckle + (KNUCKLE_MIN - knuckle) * share;
-              this.angles[o + 2] = middle + (waitingMiddle - middle) * share;
-              this.angles[o + 3] = Math.min(this.angles[o + 2] * END_JOINT_COUPLING, END_JOINT_MAX);
-              this.computeDigit(finger, o);
-              for (let joint = 1; joint <= 3; joint++) {
-                const at = this.joints[f * 4 + joint];
-                through = Math.max(through, depthInNeck(spec, at.x, at.y, at.z));
-              }
-            }
-            cost += (through / MILLIMETRE) * IDLE_BLOCKED_WEIGHT;
-            this.angles[o + 1] = knuckle;
-            this.angles[o + 2] = middle;
-            this.angles[o + 3] = Math.min(middle * END_JOINT_COUPLING, END_JOINT_MAX);
-            this.computeDigit(finger, o);
-          }
-
+          if (!hovering) cost += IDLE_HELD_COST + Math.max(0, -this.tipHeight(spec, f)) / IDLE_UNIT_BELOW_STRINGS;
           // Everything that follows can only add to the cost, and is far more work to find out.
           if (cost >= best) continue;
 

@@ -1,4 +1,0 @@
-g.cjs 5178 cand LSDM
-g.cjs 5278 trunk LSDM
-sc6.cjs 5178 cand
-sc6.cjs 5278 trunk

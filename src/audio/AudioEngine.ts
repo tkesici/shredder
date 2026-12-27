@@ -49,10 +49,17 @@ export class AudioEngine {
   private pitchOffset = 0;
   private ampParams: AmpParams = presetToAmpParams('crunch', 82);
   private heldSuspended = false;
+  /** Set once the AudioContext could not be created: this browser will not get one by asking again. */
+  private unavailable = false;
   private prewarmStarted = false;
 
   public get isReady(): boolean {
     return this.ctx !== null;
+  }
+
+  /** True once creating the AudioContext has failed: the game runs without sound. */
+  public get isUnavailable(): boolean {
+    return this.unavailable;
   }
 
   public getContext(): AudioContext | null {
@@ -92,6 +99,7 @@ export class AudioEngine {
       }
       return;
     }
+    if (this.unavailable) return;
 
     try {
       const AudioContextClass =
@@ -113,7 +121,13 @@ export class AudioEngine {
       this.effectsRack.updateParams(this.ampParams);
       this.masterBus = masterBus;
       this.ctx = ctx;
+      // A request can be overtaken by the opposite one while it is still pending: whatever state
+      // the context settles in, it is brought back to the one asked for last.
+      ctx.onstatechange = () => {
+        if (this.heldSuspended ? ctx.state === 'running' : ctx.state === 'suspended') this.applyHold();
+      };
     } catch (err) {
+      this.unavailable = true;
       console.error('Web Audio initialization error:', err);
     }
   }
@@ -124,16 +138,23 @@ export class AudioEngine {
    */
   public suspend(): void {
     this.heldSuspended = true;
-    if (this.ctx && this.ctx.state === 'running') {
-      void this.ctx.suspend().catch(() => undefined);
-    }
+    this.applyHold();
   }
 
   public resume(): void {
     this.heldSuspended = false;
-    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
-      void this.ctx.resume().catch(() => undefined);
-    }
+    this.applyHold();
+  }
+
+  /**
+   * Asks the context for the held or running state whatever `state` says now: `state` lags behind
+   * a request that is still pending, and asking for the state the context is in already is harmless.
+   */
+  private applyHold(): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'closed') return;
+    if (this.heldSuspended) void ctx.suspend().catch(() => undefined);
+    else void ctx.resume().catch(() => undefined);
   }
 
   public pluckString(stringIdx: number, fret: number, velocity = 0.88, when?: number): void {

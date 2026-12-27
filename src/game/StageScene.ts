@@ -29,6 +29,7 @@ import { STAGE_MARKS, StageLightRig } from './StageLighting';
 import { getWireMeshTextures, setStompboxMinimalTier } from './StageTextures';
 import { setGuitarDetailMinimalTier } from './GuitarDetail';
 import { mergeStaticMeshesByMaterial } from './DrumKitBuilder';
+import { WheelStepper } from '../ui/WheelStepper';
 
 export type CameraMode = 0 | 1 | 2 | 3;
 export type PreviewMode = 'off' | 'look' | 'guitar';
@@ -239,7 +240,7 @@ export class StageScene {
   /** Field of view of the first-person lens in force, in degrees from top to bottom. */
   private povFov = POV_FOV;
   private zoomOffset = 0;
-  private lastWheelSwitchMs = 0;
+  private readonly guitarWheel = new WheelStepper();
   private isDraggingCam = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
@@ -510,10 +511,10 @@ export class StageScene {
   }
 
   /**
-   * Prepares the GPU for everything the stage can show, without ever blocking the main thread:
-   * shader programs are created up front and linked by the driver in parallel while textures are
-   * uploaded in slices, then every object (including the hidden POV rig, close-up guitar and dock
-   * thumbnails) is drawn once off-view so the first real frame of any mode has nothing left to set up.
+   * Prepares the GPU for everything the stage shows at first, without ever blocking the main
+   * thread: shader programs are created up front and linked by the driver in parallel while
+   * textures are uploaded in slices, then every object (including the close-up guitar) is drawn
+   * once off-view so the first real frame of any mode has nothing left to set up.
    * `onProgress` receives a 0..1 fraction that only ever increases.
    */
   public async warmupFullPipeline(onProgress: (fraction: number) => void = () => {}): Promise<void> {
@@ -736,11 +737,8 @@ export class StageScene {
       (e) => {
         if (this.previewMode !== 'off') return;
         e.preventDefault();
-        if (Math.abs(e.deltaY) < 4) return;
-        const now = performance.now();
-        if (now - this.lastWheelSwitchMs < 150) return;
-        this.lastWheelSwitchMs = now;
-        this.callbacks.onScrollGuitar?.(e.deltaY > 0 ? 1 : -1);
+        const step = this.guitarWheel.push(e, performance.now());
+        if (step !== 0) this.callbacks.onScrollGuitar?.(step);
       },
       { passive: false, signal: this.lifetime.signal }
     );

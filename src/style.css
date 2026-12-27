@@ -69,6 +69,27 @@
   }
 }
 
+/*
+ * On a short screen (a phone held sideways) the highway gives up height so that the lane
+ * buttons under it stay on screen, in both the bottom and the first-person layout.
+ */
+/* Short screens: the highway shrinks with the height, but never grows past its usual size */
+@media (max-height: 480px) {
+  #rhythmCanvas {
+    height: min(185px, max(96px, calc(100vh - 230px)));
+  }
+}
+@media (max-height: 480px) and (min-width: 640px) {
+  #rhythmCanvas {
+    height: min(210px, max(96px, calc(100vh - 230px)));
+  }
+}
+
+/* With the HUD hidden (H), only notes that something failed to load stay in view */
+#toastContainer.notices-minimal > :not(.notice-failure) {
+  opacity: 0;
+}
+
 .text-shadow-clean {
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.92);
 }

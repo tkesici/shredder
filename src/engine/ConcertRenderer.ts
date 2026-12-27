@@ -170,9 +170,11 @@ export class ConcertRenderer {
   private readonly hazeScene = new THREE.Scene();
   private readonly pmrem: THREE.PMREMGenerator;
   private readonly envTargets = new Map<THREE.Texture, THREE.WebGLRenderTarget>();
-  private readonly basePixelRatio: number;
+  private basePixelRatio: number;
   /** Highest resolution scale the governor may reach: the display's own pixel ratio, within MAX_PIXEL_RATIO. */
-  private readonly maxQualityScale: number;
+  private maxQualityScale: number;
+  /** The display's pixel ratio the two above were derived from. */
+  private deviceRatio: number;
   private governor: FrameGovernor;
   private readonly depthProbeTarget = new THREE.WebGLRenderTarget(1, 1);
   /**
@@ -219,6 +221,7 @@ export class ConcertRenderer {
     installSelectableShadowFilter();
     // The canvas only ever receives finished frames, so it carries no multisampling of its own
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.deviceRatio = deviceRatio;
     this.basePixelRatio = Math.min(deviceRatio, START_PIXEL_RATIO);
 
     this.maxQualityScale = Math.min(deviceRatio, MAX_PIXEL_RATIO) / this.basePixelRatio;
@@ -857,8 +860,28 @@ export class ConcertRenderer {
   }
 
   public resize(width: number, height: number): void {
+    this.followDevicePixelRatio();
     this.renderer.setSize(width, height);
     this.governor.reset();
+  }
+
+  /**
+   * The starting resolution and the governor's ceiling derive from the display's pixel ratio,
+   * which changes when the window moves to another display or the page is zoomed, often without
+   * any resize: checked every frame, or the picture would stay at the old ratio, blurred on a
+   * denser display.
+   */
+  private followDevicePixelRatio(): void {
+    const deviceRatio = window.devicePixelRatio || 1;
+    if (deviceRatio === this.deviceRatio) return;
+    this.deviceRatio = deviceRatio;
+    const base = Math.min(deviceRatio, START_PIXEL_RATIO);
+    const maxScale = Math.min(deviceRatio, MAX_PIXEL_RATIO) / base;
+    if (base === this.basePixelRatio && maxScale === this.maxQualityScale) return;
+    this.basePixelRatio = base;
+    this.maxQualityScale = maxScale;
+    this.governor = this.createGovernor(Math.min(this.governor.scale, maxScale));
+    this.renderer.setPixelRatio(base * this.governor.scale);
   }
 
   /** Call after the render loop was paused so the gap is not mistaken for a slow frame. */
@@ -907,6 +930,7 @@ export class ConcertRenderer {
 
   /** Renders one frame of the attached scene and lets the governor adapt resolution and effects to the frame rate. */
   public render(camera: THREE.Camera, nowMs: number): void {
+    this.followDevicePixelRatio();
     if (this.adaptiveQuality && this.governor.sample(nowMs)) {
       this.renderer.setPixelRatio(this.basePixelRatio * this.governor.scale);
       if (!this.tierPinned) this.tier = QUALITY_TIERS[this.governor.tier];

@@ -55,6 +55,8 @@ export interface GameControllerCallbacks {
   onCycleGuitar?: (dir: 1 | -1) => void;
   onToggleMinimalHud?: () => void;
   onToggleRigDrawer?: () => void;
+  /** Opens the settings drawer, which pauses a running song, unless a dialog is open already. */
+  onPauseSong?: () => void;
 }
 
 /** Lane keys per control scheme, as physical key codes so they survive any keyboard layout. */
@@ -104,6 +106,7 @@ const MAX_FRAME_DT_SEC = 0.05;
 const BEAT_QUEUE_SIZE = 16;
 const BASS_QUEUE_SIZE = 16;
 /** Minimum accuracy (%) for 5, 4, 3 and 2 stars. */
+const AUDIO_UNAVAILABLE_NOTICE = 'Audio is unavailable in this browser';
 const STAR_THRESHOLDS = [92, 80, 65, 45] as const;
 
 function isTextEntryTarget(target: EventTarget | null): boolean {
@@ -147,6 +150,8 @@ export class GameController {
   private moveScheme: MoveScheme = 'wasd';
   private preset: PresetKey = 'clean';
   private guitarId: GuitarId = 'strat';
+  /** Semitones the current guitar sounds away from standard tuning (an octave down on the bass). */
+  private pitchOffset = 0;
   private venueId: VenueId = 'hall';
   private chordBank: ChordBankKey = 'open';
   private palmMute = false;
@@ -197,6 +202,7 @@ export class GameController {
   private playInputEnabled = true;
 
   private running = false;
+  private audioUnavailableNoticed = false;
   private rafId = 0;
   private lastFrameMs = 0;
   private hudDirty = false;
@@ -281,6 +287,7 @@ export class GameController {
   public toggleChordBank(): void {
     this.chordBank = this.chordBank === 'open' ? 'power' : 'open';
     this.activeChord = CHORD_BANKS[this.chordBank][0];
+    this.lastReadout = this.activeChord.name;
     this.callbacks.onToast(this.chordBank === 'open' ? 'Open Chords Selected' : 'Rock Power Chords Selected');
     this.markHudDirty();
   }
@@ -317,7 +324,8 @@ export class GameController {
 
   public setGuitarId(id: GuitarId): void {
     this.guitarId = id;
-    this.audio.setPitchOffset(GUITAR_CATALOG.find((g) => g.id === id)?.pitchOffset ?? 0);
+    this.pitchOffset = GUITAR_CATALOG.find((g) => g.id === id)?.pitchOffset ?? 0;
+    this.audio.setPitchOffset(this.pitchOffset);
     this.markHudDirty();
   }
 
@@ -341,9 +349,11 @@ export class GameController {
   }
 
   public startOrRestartSong(): void {
-    this.audio.init();
+    const alreadyNoticed = this.audioUnavailableNoticed;
+    this.initAudio();
     if (!this.audio.isReady) {
-      this.callbacks.onToast('Audio is unavailable in this browser');
+      // initAudio has just told the player if this is the first time audio turned out impossible
+      if (alreadyNoticed || !this.audio.isUnavailable) this.callbacks.onToast(AUDIO_UNAVAILABLE_NOTICE);
       return;
     }
     this.mode = 'rhythm';
@@ -355,6 +365,8 @@ export class GameController {
     this.songStartAudioTime = this.audio.getCurrentTime() + SONG_START_DELAY_SEC;
     this.songElapsed = -SONG_START_DELAY_SEC;
     this.rhythmPlaying = true;
+    // Started from behind a dialog (Replay, or Play reached with the keyboard), the song waits for it to close
+    this.syncAudioHold();
     this.markHudDirty();
   }
 
@@ -385,7 +397,7 @@ export class GameController {
   private pluckSingleString(stringIdx: number): void {
     const fret = Math.max(0, this.activeChord.frets[stringIdx]);
     this.audio.pluckString(stringIdx, fret);
-    this.lastReadout = `${midiToNoteName(STANDARD_TUNING[stringIdx] + fret)} · ${this.activeChord.name}`;
+    this.lastReadout = `${midiToNoteName(STANDARD_TUNING[stringIdx] + fret + this.pitchOffset)} · ${this.activeChord.name}`;
     this.stage.triggerGuitarHit('down', this.activeChord.frets, stringIdx);
 
     if (this.mode === 'freeplay') this.rewardFreeplayHit(8, 0.018);
@@ -399,6 +411,7 @@ export class GameController {
   }
 
   public hitRhythmLane(lane: LaneIndex): void {
+    this.initAudio();
     this.highway.triggerLaneFlash(lane);
 
     if (this.mode !== 'rhythm' || !this.rhythmPlaying) {
@@ -411,7 +424,9 @@ export class GameController {
     // snapshot, so accuracy does not depend on the frame rate.
     const elapsed = this.audio.getCurrentTime() - this.songStartAudioTime;
 
-    // Closest pending note on this lane inside the GOOD window
+    // Earliest pending note on this lane inside the GOOD window. Not the closest one: with two
+    // notes on a lane closer together than the window, a late press on the first would otherwise
+    // take the second, leaving the first to be missed and the press meant for the second to be wrong.
     const notes = this.song.notes;
     let candidate = -1;
     let bestDiff = Infinity;
@@ -420,9 +435,10 @@ export class GameController {
       if (offset > GOOD_WINDOW_SEC) break;
       if (this.noteStates[i] !== NOTE_PENDING || notes[i].lane !== lane) continue;
       const diff = Math.abs(offset);
-      if (diff <= GOOD_WINDOW_SEC && diff < bestDiff) {
+      if (diff <= GOOD_WINDOW_SEC) {
         bestDiff = diff;
         candidate = i;
+        break;
       }
     }
 
@@ -517,6 +533,8 @@ export class GameController {
   }
 
   private playBackingStep(step: BackingStep, when: number): void {
+    // Switched off, the band stays silent and still in a song as it does in freeplay
+    if (!this.backingBandOn) return;
     if (step.kick) this.bandAudio.playKick(when);
     if (step.snare) this.bandAudio.playSnare(when);
     if (step.hat) this.bandAudio.playHiHat(false, when);
@@ -705,6 +723,15 @@ export class GameController {
     return digit >= 1 && digit <= LANE_COUNT ? ((digit - 1) as LaneIndex) : -1;
   }
 
+  /** Starts or resumes audio from a player gesture; the first time it turns out impossible, the player is told. */
+  private initAudio(): void {
+    this.audio.init();
+    if (this.audio.isUnavailable && !this.audioUnavailableNoticed) {
+      this.audioUnavailableNoticed = true;
+      this.callbacks.onToast(AUDIO_UNAVAILABLE_NOTICE);
+    }
+  }
+
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey || isTextEntryTarget(e.target)) return;
     const code = this.commandCode(e);
@@ -716,7 +743,7 @@ export class GameController {
     if (this.handleShortcut(code) || !this.playInputEnabled) return;
 
     this.pressedCodes.add(e.code);
-    this.audio.init();
+    this.initAudio();
 
     if (code === 'Enter') {
       this.triggerRockShowJump();
@@ -795,8 +822,13 @@ export class GameController {
     this.highway.setLaneHeld(lane, false);
   };
 
+  /**
+   * Another window took the keyboard, though the tab may still be in view. A running song is
+   * paused behind the settings drawer: the player could not press anything until they are back.
+   */
   private readonly onWindowBlur = (): void => {
     this.releaseAllInput();
+    if (this.rhythmPlaying && this.playInputEnabled) this.callbacks.onPauseSong?.();
   };
 
   /**

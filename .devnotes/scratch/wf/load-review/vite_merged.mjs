@@ -1,1 +1,0 @@
-export default { root: '/tmp/claude-0/s/767637191183/scratchpad/wf/load-review/merged', base: './', cacheDir: '/tmp/claude-0/s/767637191183/scratchpad/wf/load-review/merged/.vite-cache', server: { hmr: false, port: 5397, strictPort: true }, clearScreen: false };
