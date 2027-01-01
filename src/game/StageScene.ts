@@ -694,7 +694,7 @@ export class StageScene {
 
     window.addEventListener('pointerdown', (e) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest('button, select, input, a, #rigDrawer, #recapModal')) return;
+      if (target?.closest('button, select, input, a, #rigDrawer, #recapModal, .lc-card-wrap, .lc-ticket')) return;
       if (this.previewMode === 'off' && target !== dom) return;
       this.isDraggingCam = true;
       this.lastPointerX = e.clientX;

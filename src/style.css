@@ -136,6 +136,13 @@
   }
 }
 
+/* Until (or unless) the web font arrives, a local sans set narrower, so that the ticket's line still fits */
+@font-face {
+  font-family: 'LC Condensed Fallback';
+  src: local('Arial Narrow'), local('ArialNarrow'), local('Roboto Condensed'), local('Arial'), local('Helvetica'), local('Liberation Sans'), local('Roboto');
+  size-adjust: 74%;
+}
+
 /* ---------------------------------------------------------------------------------------------
    Launch screen: a crew laminate on a lanyard with the Enter ticket hung below it on two rings.
    Laid out at a fixed size and scaled as a whole (src/ui/launchCard.ts sets --lc-s).
@@ -148,7 +155,7 @@
   --lc-rule: #dcdad2;
   --lc-red: #d63a2b;
   --lc-s: 1;
-  --lc-cond: 'Barlow Condensed', 'Arial Narrow', 'Roboto Condensed', 'Helvetica Neue', Arial, sans-serif;
+  --lc-cond: 'Barlow Condensed', 'LC Condensed Fallback', sans-serif;
   --lc-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   font-family: var(--lc-cond);
   color: var(--lc-ink);
@@ -169,12 +176,18 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
 }
 .lc-scroller::-webkit-scrollbar {
   display: none;
 }
+.lc-portrait .lc-sizer {
+  margin-top: auto;
+}
 .lc-sizer {
   position: relative;
+  flex: none;
   width: calc(568px * var(--lc-s));
   height: calc(830px * var(--lc-s));
 }
@@ -375,6 +388,8 @@
   text-transform: uppercase;
   color: var(--lc-ink);
   caret-color: var(--lc-red);
+  -webkit-user-select: text;
+  user-select: text;
 }
 #launchScreen .lc-name:focus-visible {
   outline: 0;

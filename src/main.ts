@@ -562,6 +562,8 @@ async function bootstrap(): Promise<void> {
     'wheel',
     (e) => {
       if (onStage()) return;
+      // On windows too short for the whole pass the wheel scrolls it; only outside it does it change the guitar
+      if (launchCard.scrollsWheel(e)) return;
       const step = launchWheel.push(e, performance.now());
       if (step === 0) return;
       const idx = GUITAR_CATALOG.findIndex((g) => g.id === selectedGuitarId);
@@ -799,6 +801,7 @@ async function bootstrap(): Promise<void> {
     audioEngine.prewarmCommonNotes();
     if (entering) return;
     entering = true;
+    launchCard.setLocked(true);
     // A retry after a failed attempt is loading again, whatever was ready before
     if (!stageReady || stageStatus === 'failed') showStageStatus('preparing');
     stageScene.setBackgroundWork(!preparation.idle, true);
@@ -821,6 +824,7 @@ async function bootstrap(): Promise<void> {
         (err: unknown) => {
           console.error(err);
           entering = false;
+          launchCard.setLocked(false);
           setEnterLabel('Try again');
           showStageStatus('failed');
         }
