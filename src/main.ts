@@ -31,6 +31,7 @@ import { StageScene } from './game/StageScene';
 import { bootReport } from './ui/bootReport';
 import { reportBootFailure } from './ui/fatalError';
 import { GameHud, setPressed } from './ui/GameHud';
+import { setupLaunchCard } from './ui/launchCard';
 import { RhythmHighway } from './ui/RhythmHighway';
 import { WheelStepper } from './ui/WheelStepper';
 
@@ -72,10 +73,7 @@ const PREPARE_AHEAD_ORDER: readonly DeferredAsset[] = [
   { kind: 'venue', id: 'club' },
   { kind: 'guitar', id: 'ibanez' },
   { kind: 'venue', id: 'festival' },
-  { kind: 'character', id: 'devon' },
   { kind: 'guitar', id: 'acoustic' },
-  { kind: 'character', id: 'chloe' },
-  { kind: 'character', id: 'maya' },
   { kind: 'guitar', id: '12string' },
   { kind: 'guitar', id: 'classical' },
 ];
@@ -255,9 +253,9 @@ async function bootstrap(): Promise<void> {
   const bootLoaderBar = getEl<HTMLDivElement>('bootLoaderBar');
 
   const launchScreen = getEl<HTMLDivElement>('launchScreen');
-  const btnPreviewGuitar = getEl<HTMLButtonElement>('btnPreviewGuitar');
-  const btnPreviewLook = getEl<HTMLButtonElement>('btnPreviewLook');
   const btnEnterStage = getEl<HTMLButtonElement>('btnEnterStage');
+  const enterStageLabel = getEl<HTMLElement>('enterStageLabel');
+  const launchCard = setupLaunchCard();
 
   let selectedGuitarId: GuitarId = 'strat';
   let selectedVenueId: VenueId = 'hall';
@@ -336,7 +334,7 @@ async function bootstrap(): Promise<void> {
 
   const guitarPickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-guitar]'));
   const venuePickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-venue]'));
-  // A dock picture that cannot be loaded would show the browser's broken-image box; the card's name says enough
+  // A card picture that cannot be loaded would show the browser's broken-image box; its number says enough
   for (const thumb of document.querySelectorAll<HTMLImageElement>('img[data-guitar-thumb]')) {
     const hide = (): void => {
       thumb.style.visibility = 'hidden';
@@ -344,9 +342,8 @@ async function bootstrap(): Promise<void> {
     if (thumb.complete && thumb.naturalWidth === 0) hide();
     else thumb.addEventListener('error', hide, { once: true });
   }
-  const charPickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-char]'));
   const headwearButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-headwear]'));
-  const btnToggleShades = getEl<HTMLButtonElement>('btnToggleShades');
+  const shadesButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-shades]'));
   const hairColorRow = getEl<HTMLDivElement>('hairColorRow');
   const outfitColorRow = getEl<HTMLDivElement>('outfitColorRow');
   const stageReadyDot = getEl<HTMLSpanElement>('stageReadyDot');
@@ -417,6 +414,7 @@ async function bootstrap(): Promise<void> {
   bootSpinner.finish();
   stageScene.start();
   launchScreen.classList.remove('hidden');
+  launchCard.revealed();
   bootReport.mark('reveal');
   bootLoaderScreen.style.opacity = '0';
   bootLoaderScreen.style.pointerEvents = 'none';
@@ -552,16 +550,6 @@ async function bootstrap(): Promise<void> {
   };
 
   // Wire Launch Customization Controls
-  const setPreviewTab = (mode: 'look' | 'guitar'): void => {
-    setPressed(btnPreviewLook, mode === 'look');
-    setPressed(btnPreviewGuitar, mode === 'guitar');
-    stageScene.setPreviewMode(mode);
-    stageScene.drawNextFrame();
-  };
-
-  btnPreviewLook.addEventListener('click', () => setPreviewTab('look'));
-  btnPreviewGuitar.addEventListener('click', () => setPreviewTab('guitar'));
-
   for (const btn of guitarPickButtons) {
     btn.addEventListener('click', () => {
       const id = btn.dataset.guitar as GuitarId | undefined;
@@ -626,7 +614,6 @@ async function bootstrap(): Promise<void> {
   let activeCharId: CharacterId = appearance.charId;
   const selectCharacter = (id: CharacterId): void => {
     appearance.charId = id;
-    for (const b of charPickButtons) setPressed(b, b.dataset.char === id);
   };
   /** Brings the lead in line with `appearance`, whose character must be resident. */
   const showAppearance = (): void => {
@@ -650,15 +637,6 @@ async function bootstrap(): Promise<void> {
     if (assets.allCharacters.has(appearance.charId)) showAppearance();
   };
 
-  for (const btn of charPickButtons) {
-    btn.addEventListener('click', () => {
-      const cid = btn.dataset.char as CharacterId | undefined;
-      if (!cid) return;
-      selectCharacter(cid);
-      void refreshLookPreview();
-    });
-  }
-
   for (const btn of headwearButtons) {
     btn.addEventListener('click', () => {
       const hw = btn.dataset.headwear as HeadwearId | undefined;
@@ -669,11 +647,13 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  btnToggleShades.addEventListener('click', () => {
-    appearance.eyewear = appearance.eyewear === 'shades' ? 'none' : 'shades';
-    setPressed(btnToggleShades, appearance.eyewear === 'shades');
-    void refreshLookPreview();
-  });
+  for (const btn of shadesButtons) {
+    btn.addEventListener('click', () => {
+      appearance.eyewear = btn.dataset.shades === 'shades' ? 'shades' : 'none';
+      for (const b of shadesButtons) setPressed(b, b === btn);
+      void refreshLookPreview();
+    });
+  }
 
   const buildSwatches = <T extends string>(
     container: HTMLElement,
@@ -686,7 +666,8 @@ async function bootstrap(): Promise<void> {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.title = c.label;
-      btn.className = 'swatch-dot';
+      btn.setAttribute('aria-label', c.label);
+      btn.className = 'lc-swatch';
       setPressed(btn, c.id === initial);
       btn.style.backgroundColor = `#${c.hex.toString(16).padStart(6, '0')}`;
       btn.addEventListener('click', () => {
@@ -709,7 +690,7 @@ async function bootstrap(): Promise<void> {
   });
 
   // The markup marks the starting choices with the class alone; assistive technology hears them as pressed too
-  for (const b of [...guitarPickButtons, ...venuePickButtons, ...charPickButtons, ...headwearButtons, btnToggleShades, btnPreviewLook, btnPreviewGuitar]) {
+  for (const b of [...guitarPickButtons, ...venuePickButtons, ...headwearButtons, ...shadesButtons]) {
     setPressed(b, b.classList.contains('active'));
   }
 
@@ -761,6 +742,7 @@ async function bootstrap(): Promise<void> {
   };
 
   const enterStage = (): void => {
+    launchCard.entered();
     launchScreen.classList.add('hidden');
     // The notice area moves up from below the launch screen's top bar to where the stage shows its notes
     toastContainer.classList.replace('top-16', 'top-6');
@@ -779,6 +761,7 @@ async function bootstrap(): Promise<void> {
     stageScene.setPreviewMode('off');
     controller.start();
     window.focus();
+    showToast(`${launchCard.playerName} is on stage`);
     bootReport.mark('stage-entered');
   };
 
@@ -789,7 +772,7 @@ async function bootstrap(): Promise<void> {
     stageReadyDot.classList.remove('bg-amber-400', 'bg-emerald-400', 'bg-rose-500');
     stageReadyDot.classList.add(status === 'ready' ? 'bg-emerald-400' : status === 'failed' ? 'bg-rose-500' : 'bg-amber-400');
     stageReadyText.textContent =
-      status === 'ready' ? 'Stage Ready · 100%' : status === 'failed' ? 'Stage not loaded' : 'Setting the stage...';
+      status === 'ready' ? 'Stage ready' : status === 'failed' ? 'Stage not loaded' : 'Setting the stage...';
   };
   let stageReady = false;
   /** Enter waits for the audience and for any pick still being readied, so the pill only says ready when neither is outstanding. */
@@ -800,10 +783,17 @@ async function bootstrap(): Promise<void> {
   };
   onBusyPicksChange = refreshStageStatus;
 
-  const enterLabel = btnEnterStage.textContent ?? '';
+  const enterLabel = enterStageLabel.textContent ?? '';
+  /** The ticket's big line: a short word for a wait or a retry, the usual one otherwise. */
+  const setEnterLabel = (text: string): void => {
+    enterStageLabel.textContent = text;
+    btnEnterStage.classList.toggle('is-busy', text !== enterLabel);
+  };
   /** Set once the player heads for the stage: from then on nothing is downloaded that was not asked for. */
   let stopPrefetching = false;
   btnEnterStage.addEventListener('click', () => {
+    // The pass carries the player's name: without one the field is pointed out instead
+    if (!entering && !launchCard.requireName()) return;
     // This click is the user gesture that unlocks audio, however long the stage still needs
     audioEngine.init();
     audioEngine.prewarmCommonNotes();
@@ -813,7 +803,7 @@ async function bootstrap(): Promise<void> {
     if (!stageReady || stageStatus === 'failed') showStageStatus('preparing');
     stageScene.setBackgroundWork(!preparation.idle, true);
     const showProgress = setTimeout(() => {
-      btnEnterStage.textContent = 'Setting the stage...';
+      setEnterLabel('Setting the stage...');
       setBusy('#btnEnterStage', true);
     }, ENTER_PROGRESS_DELAY_MS);
     // What the stage needs is asked for first, which keeps it in the queue; everything else that was
@@ -831,14 +821,14 @@ async function bootstrap(): Promise<void> {
         (err: unknown) => {
           console.error(err);
           entering = false;
-          btnEnterStage.textContent = 'Could not load the stage. Try again';
+          setEnterLabel('Try again');
           showStageStatus('failed');
         }
       )
       .finally(() => {
         clearTimeout(showProgress);
         setBusy('#btnEnterStage', false);
-        if (entering) btnEnterStage.textContent = enterLabel;
+        if (entering) setEnterLabel(enterLabel);
       });
   });
 

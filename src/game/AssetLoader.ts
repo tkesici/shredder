@@ -27,13 +27,13 @@ export interface GuitarCatalogItem {
 }
 
 export const GUITAR_CATALOG: readonly GuitarCatalogItem[] = [
-  { id: 'strat', name: 'Stratocaster Red', subtitle: 'Clean · Blues', defaultPreset: 'clean', modelFile: 'guitar_strat.glb', pitchOffset: 0 },
-  { id: 'sunburst', name: 'Les Paul Standard', subtitle: 'Classic Rock · Crunch', defaultPreset: 'crunch', modelFile: 'guitar_sunburst.glb', pitchOffset: 0 },
-  { id: 'ibanez', name: 'Ibanez RG', subtitle: 'High Gain · Metal', defaultPreset: 'metal', modelFile: 'guitar_ibanez.glb', pitchOffset: 0 },
-  { id: 'acoustic', name: 'Acoustic Folk', subtitle: 'Natural Warm · Acoustic', defaultPreset: 'acoustic', modelFile: 'guitar_acoustic.glb', pitchOffset: 0 },
-  { id: '12string', name: '12-String Acoustic', subtitle: 'Lush Chorus · Acoustic', defaultPreset: 'acoustic', modelFile: 'guitar_12string.glb', pitchOffset: 0 },
-  { id: 'classical', name: 'Classical Nylon', subtitle: 'Mellow Nylon · Acoustic', defaultPreset: 'acoustic', modelFile: 'guitar_classical.glb', pitchOffset: 0 },
-  { id: 'bass', name: 'Jazz Bass', subtitle: 'Deep Groove · Clean', defaultPreset: 'clean', modelFile: 'guitar_bass.glb', pitchOffset: -12 },
+  { id: 'strat', name: 'Guitar 01', subtitle: 'Clean · Blues', defaultPreset: 'clean', modelFile: 'guitar_strat.glb', pitchOffset: 0 },
+  { id: 'sunburst', name: 'Guitar 02', subtitle: 'Classic Rock · Crunch', defaultPreset: 'crunch', modelFile: 'guitar_sunburst.glb', pitchOffset: 0 },
+  { id: 'ibanez', name: 'Guitar 03', subtitle: 'High Gain · Metal', defaultPreset: 'metal', modelFile: 'guitar_ibanez.glb', pitchOffset: 0 },
+  { id: 'acoustic', name: 'Guitar 04', subtitle: 'Natural Warm · Acoustic', defaultPreset: 'acoustic', modelFile: 'guitar_acoustic.glb', pitchOffset: 0 },
+  { id: '12string', name: 'Guitar 05', subtitle: 'Lush Chorus · Acoustic', defaultPreset: 'acoustic', modelFile: 'guitar_12string.glb', pitchOffset: 0 },
+  { id: 'classical', name: 'Guitar 06', subtitle: 'Mellow Nylon · Acoustic', defaultPreset: 'acoustic', modelFile: 'guitar_classical.glb', pitchOffset: 0 },
+  { id: 'bass', name: 'Guitar 07', subtitle: 'Deep Groove · Clean', defaultPreset: 'clean', modelFile: 'guitar_bass.glb', pitchOffset: -12 },
 ];
 
 export interface VenueCatalogItem {

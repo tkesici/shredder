@@ -15,7 +15,7 @@
   <meta name="apple-mobile-web-app-title" content="Shredder" />
   <!-- Web font is optional polish: loaded without blocking first paint, system fonts are used until (or unless) it arrives -->
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'" />
 </head>
 <body class="bg-[#07080b] text-zinc-100 overflow-hidden select-none">
 
@@ -40,7 +40,7 @@
     <div class="flex items-start justify-between">
       <div class="text-shadow-clean">
         <div id="hudChord" class="text-xl font-medium tracking-tight text-white/95 leading-none">Em</div>
-        <div id="hudRigSub" class="text-xs text-zinc-400 mt-1">Stratocaster Red · Clean · Arena Hall</div>
+        <div id="hudRigSub" class="text-xs text-zinc-400 mt-1">Guitar 01 · Clean · Arena Hall</div>
       </div>
 
       <div class="pointer-events-auto flex items-center gap-4 text-xs text-zinc-400 text-shadow-clean">
@@ -99,13 +99,13 @@
       <div class="flex flex-col gap-2">
         <span class="text-xs text-zinc-400">Guitar (or Mouse Scroll)</span>
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-          <button type="button" data-stage-guitar="strat" class="clean-opt">Stratocaster Red</button>
-          <button type="button" data-stage-guitar="sunburst" class="clean-opt">Les Paul Standard</button>
-          <button type="button" data-stage-guitar="ibanez" class="clean-opt">Ibanez RG</button>
-          <button type="button" data-stage-guitar="acoustic" class="clean-opt">Acoustic Folk</button>
-          <button type="button" data-stage-guitar="12string" class="clean-opt">12-String Acoustic</button>
-          <button type="button" data-stage-guitar="classical" class="clean-opt">Classical Nylon</button>
-          <button type="button" data-stage-guitar="bass" class="clean-opt">Jazz Bass</button>
+          <button type="button" data-stage-guitar="strat" class="clean-opt">Guitar 01</button>
+          <button type="button" data-stage-guitar="sunburst" class="clean-opt">Guitar 02</button>
+          <button type="button" data-stage-guitar="ibanez" class="clean-opt">Guitar 03</button>
+          <button type="button" data-stage-guitar="acoustic" class="clean-opt">Guitar 04</button>
+          <button type="button" data-stage-guitar="12string" class="clean-opt">Guitar 05</button>
+          <button type="button" data-stage-guitar="classical" class="clean-opt">Guitar 06</button>
+          <button type="button" data-stage-guitar="bass" class="clean-opt">Guitar 07</button>
         </div>
       </div>
 
@@ -159,114 +159,104 @@
 
   <!-- DESIGN 3: FULL-BLEED ARENA DIORAMA LAUNCH OVERLAY (Revealed once 100% Loaded) -->
   <div id="launchScreen" class="hidden fixed inset-0 z-50 bg-transparent overflow-hidden pointer-events-none">
-    <!-- Subtle Top Scrim Only (Bottom stays crystal-clear for the guitar strip) -->
-    <div class="pointer-events-none fixed inset-x-0 top-0 h-28 bg-gradient-to-b from-black/70 via-black/25 to-transparent"></div>
+    <!-- The setup card hangs on a lanyard at the left; the stage behind it stays free to drag. Scrolls on screens too short for it at its smallest. -->
+    <div id="lcScroller" class="lc-scroller">
+      <div id="lcSizer" class="lc-sizer">
+        <div id="lcRig" class="lc-rig">
+          <svg class="lc-strap" viewBox="0 0 344 104" aria-hidden="true">
+            <defs>
+              <pattern id="lcTw" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(-62)"><rect width="3" height="3" fill="#22252b"/><path d="M0 .8h3" stroke="#30343b" stroke-width="1"/></pattern>
+              <pattern id="lcTw2" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(62)"><rect width="3" height="3" fill="#22252b"/><path d="M0 .8h3" stroke="#30343b" stroke-width="1"/></pattern>
+            </defs>
+            <path d="M65 -124 L91 -124 L174 72 L150 72 Z" fill="url(#lcTw)"/>
+            <path d="M253 -124 L279 -124 L194 72 L170 72 Z" fill="url(#lcTw2)"/>
+            <path d="M68 -124 L153 72 M88 -124 L171 72 M256 -124 L173 72 M276 -124 L191 72" stroke="#4a4e56" stroke-width=".8" stroke-dasharray="2.2 1.6" fill="none"/>
+            <rect x="152" y="68" width="40" height="13" rx="2" fill="#7f8288"/>
+            <rect x="152" y="68" width="40" height="4" rx="1.5" fill="#c3c6cb"/>
+            <path d="M156 76.5h32" stroke="#62656b" stroke-width="1"/>
+            <rect x="167" y="81" width="10" height="5" fill="#6d7076"/>
+          </svg>
 
-    <!-- Floating Minimal UI Overlay -->
-    <!-- Scrolls on screens too short for the whole dock (landscape phones), which would otherwise hide Enter Stage -->
-    <div class="relative z-10 w-full h-full overflow-y-auto overscroll-contain flex flex-col justify-between px-5 sm:px-8 py-5 sm:py-6 pointer-events-none">
+          <div class="lc-hang">
+            <svg class="lc-hook" viewBox="0 0 30 30" aria-hidden="true"><path d="M8 26 C7 6 10 1 15 1 C20 1 23 6 22 26" fill="none" stroke="#6d7076" stroke-width="3.6" stroke-linecap="round"/><path d="M8 26 C7 6 10 1 15 1 C20 1 23 6 22 26" fill="none" stroke="#c4c7cc" stroke-width="2" stroke-linecap="round"/></svg>
+            <div class="lc-card-wrap">
+              <div class="lc-slot" aria-hidden="true"></div>
+              <div class="lc-card">
+                <div class="lc-side" aria-hidden="true"><span>All areas &middot; Crew</span></div>
+                <div class="lc-main">
+                  <div id="lcHead" class="lc-head">
+                    <div id="lcMonogram" class="lc-monogram" aria-hidden="true"></div>
+                    <div class="lc-who">
+                      <div class="lc-status" role="status"><span id="stageReadyDot" class="lc-dot bg-amber-400"></span><span id="stageReadyText">Setting the stage...</span></div>
+                      <label for="playerName" id="playerNameLabel">Pass holder &middot; type your name</label>
+                      <input id="playerName" class="lc-name" type="text" maxlength="14" autocomplete="nickname" autocapitalize="characters" spellcheck="false" enterkeyhint="go" placeholder="Your name" aria-required="true" aria-describedby="playerNameLabel" />
+                    </div>
+                  </div>
 
-      <!-- TOP BAR: Title + Ready Pill (Left) & Venue Tabs (Right) -->
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="pointer-events-auto flex items-center gap-3.5">
-          <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-white text-shadow-clean">Shredder</h1>
-          <div class="rounded-full bg-zinc-950/75 backdrop-blur-md border border-white/15 px-3 py-1 flex items-center gap-2 text-[11px] text-zinc-200">
-            <span id="stageReadyDot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-            <span id="stageReadyText">Setting the stage...</span>
-          </div>
-          <div class="hidden md:flex items-center rounded-full bg-zinc-950/75 backdrop-blur-md border border-white/15 p-0.5">
-            <button type="button" id="btnPreviewLook" class="preview-tab active">On Stage</button>
-            <button type="button" id="btnPreviewGuitar" class="preview-tab">Guitar Close-Up</button>
-          </div>
-        </div>
+                  <div class="lc-sec">
+                    <div class="lc-lbl"><b>1</b>Guitar</div>
+                    <div id="guitarChoiceRow" role="group" aria-label="Guitar" class="lc-gtr">
+                  <button type="button" data-guitar="strat" class="lc-g active" aria-label="Guitar 01"><i>01</i><img data-guitar-thumb="strat" src="./thumbs/strat.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
+                  <button type="button" data-guitar="sunburst" class="lc-g" aria-label="Guitar 02"><i>02</i><img data-guitar-thumb="sunburst" src="./thumbs/sunburst.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
+                  <button type="button" data-guitar="ibanez" class="lc-g" aria-label="Guitar 03"><i>03</i><img data-guitar-thumb="ibanez" src="./thumbs/ibanez.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
+                  <button type="button" data-guitar="acoustic" class="lc-g" aria-label="Guitar 04"><i>04</i><img data-guitar-thumb="acoustic" src="./thumbs/acoustic.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
+                  <button type="button" data-guitar="12string" class="lc-g" aria-label="Guitar 05"><i>05</i><img data-guitar-thumb="12string" src="./thumbs/12string.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
+                  <button type="button" data-guitar="classical" class="lc-g" aria-label="Guitar 06"><i>06</i><img data-guitar-thumb="classical" src="./thumbs/classical.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
+                  <button type="button" data-guitar="bass" class="lc-g" aria-label="Guitar 07"><i>07</i><img data-guitar-thumb="bass" src="./thumbs/bass.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
+                    </div>
+                  </div>
 
-        <!-- Venue Switcher Capsule -->
-        <div id="venueChoiceRow" role="group" aria-label="Venue" class="pointer-events-auto flex items-center gap-1 rounded-lg bg-zinc-950/75 backdrop-blur-md border border-white/15 p-1">
-          <button type="button" data-venue="hall" class="venue-tab active">Arena Hall</button>
-          <button type="button" data-venue="club" class="venue-tab">Underground Club</button>
-          <button type="button" data-venue="festival" class="venue-tab">Open-Air Night</button>
-        </div>
-      </div>
+                  <div class="lc-sec">
+                    <div class="lc-look-lbl"><div class="lc-lbl"><b>2</b>Look &middot; Head</div><div class="lc-lbl">Shades</div></div>
+                    <div class="lc-heads">
+                      <button type="button" data-headwear="none" class="lc-b active">Natural</button>
+                      <button type="button" data-headwear="swept" class="lc-b">Spiky</button>
+                      <button type="button" data-headwear="beanie" class="lc-b">Beanie</button>
+                      <button type="button" data-headwear="cap" class="lc-b">Cap</button>
+                      <button type="button" data-shades="none" class="lc-b active" aria-label="Shades off">Off</button>
+                      <button type="button" data-shades="shades" class="lc-b" aria-label="Shades on">On</button>
+                    </div>
+                    <div class="lc-sw"><span>Hair</span><div id="hairColorRow" role="group" aria-label="Hair colour" class="lc-sw-row"></div></div>
+                    <div class="lc-sw"><span>Outfit</span><div id="outfitColorRow" role="group" aria-label="Outfit colour" class="lc-sw-row"></div></div>
+                  </div>
 
-      <!-- BOTTOM FLOATING DOCK: 7 Guitar Cards + Character Customization (Left) & Enter Stage Pill (Right) -->
-      <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 w-full">
-        <div class="pointer-events-auto flex flex-col gap-2.5 max-w-full lg:max-w-[78%]">
-
-          <!-- Guitar Selector Strip (pictures rendered by the game itself: open the dev server with ?thumbs to renew them) -->
-          <div id="guitarChoiceRow" role="group" aria-label="Guitar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl bg-black/20 border border-white/15 p-1.5">
-            <button type="button" data-guitar="strat" class="guitar-thumb active" title="Stratocaster Red · Clean">
-              <img data-guitar-thumb="strat" class="guitar-thumb-canvas" src="./thumbs/strat.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
-              <span class="truncate text-shadow-clean">Strat Red</span>
-            </button>
-            <button type="button" data-guitar="sunburst" class="guitar-thumb" title="Les Paul Standard · Crunch">
-              <img data-guitar-thumb="sunburst" class="guitar-thumb-canvas" src="./thumbs/sunburst.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
-              <span class="truncate text-shadow-clean">Les Paul</span>
-            </button>
-            <button type="button" data-guitar="ibanez" class="guitar-thumb" title="Ibanez RG · Metal">
-              <img data-guitar-thumb="ibanez" class="guitar-thumb-canvas" src="./thumbs/ibanez.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
-              <span class="truncate text-shadow-clean">Ibanez RG</span>
-            </button>
-            <button type="button" data-guitar="acoustic" class="guitar-thumb" title="Acoustic Folk · Acoustic">
-              <img data-guitar-thumb="acoustic" class="guitar-thumb-canvas" src="./thumbs/acoustic.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
-              <span class="truncate text-shadow-clean">Acoustic</span>
-            </button>
-            <button type="button" data-guitar="12string" class="guitar-thumb" title="12-String Acoustic">
-              <img data-guitar-thumb="12string" class="guitar-thumb-canvas" src="./thumbs/12string.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
-              <span class="truncate text-shadow-clean">12-String</span>
-            </button>
-            <button type="button" data-guitar="classical" class="guitar-thumb" title="Classical Nylon">
-              <img data-guitar-thumb="classical" class="guitar-thumb-canvas" src="./thumbs/classical.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
-              <span class="truncate text-shadow-clean">Classical</span>
-            </button>
-            <button type="button" data-guitar="bass" class="guitar-thumb" title="Jazz Bass · Clean">
-              <img data-guitar-thumb="bass" class="guitar-thumb-canvas" src="./thumbs/bass.webp" width="108" height="52" alt="" decoding="async" draggable="false" />
-              <span class="truncate text-shadow-clean">Jazz Bass</span>
-            </button>
-          </div>
-
-          <!-- Slim Character & Style Strip -->
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-zinc-200 bg-zinc-950/80 backdrop-blur-md border border-white/15 rounded-xl px-3 py-1.5 w-fit">
-            <div class="flex items-center gap-1">
-              <span class="text-zinc-400 mr-1">Character</span>
-              <button type="button" data-char="alex" class="dock-pill active">Alex</button>
-              <button type="button" data-char="devon" class="dock-pill">Devon</button>
-              <button type="button" data-char="chloe" class="dock-pill">Chloe</button>
-              <button type="button" data-char="maya" class="dock-pill">Maya</button>
+                  <div class="lc-sec">
+                    <div class="lc-lbl"><b>3</b>Venue</div>
+                    <div id="venueChoiceRow" role="group" aria-label="Venue" class="lc-three">
+                      <button type="button" data-venue="hall" class="lc-v active"><i>A</i><span>Arena<br />Hall</span></button>
+                      <button type="button" data-venue="club" class="lc-v"><i>B</i><span>Underground<br />Club</span></button>
+                      <button type="button" data-venue="festival" class="lc-v"><i>C</i><span>Open-Air<br />Night</span></button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            <span class="hidden sm:inline text-white/15">|</span>
-
-            <div class="flex items-center gap-1">
-              <button type="button" data-headwear="none" class="dock-pill active">Natural</button>
-              <button type="button" data-headwear="swept" class="dock-pill">Spiky</button>
-              <button type="button" data-headwear="beanie" class="dock-pill">Beanie</button>
-              <button type="button" data-headwear="cap" class="dock-pill">Cap</button>
-              <button type="button" id="btnToggleShades" class="dock-pill">Shades</button>
-            </div>
-
-            <span class="hidden sm:inline text-white/15">|</span>
-
-            <div class="flex items-center gap-2">
-              <span class="text-zinc-400">Hair</span>
-              <div id="hairColorRow" role="group" aria-label="Hair colour" class="flex items-center gap-1.5"></div>
-            </div>
-
-            <div class="flex items-center gap-2">
-              <span class="text-zinc-400">Outfit</span>
-              <div id="outfitColorRow" role="group" aria-label="Outfit colour" class="flex items-center gap-1.5"></div>
+            <div class="lc-stub">
+              <svg class="lc-rings" viewBox="0 0 540 60" aria-hidden="true">
+                <g fill="none" stroke-linecap="round">
+                  <ellipse cx="226" cy="6" rx="8" ry="24" stroke="#6d7076" stroke-width="3.4"/>
+                  <ellipse cx="226" cy="6" rx="8" ry="24" stroke="#c9ccd1" stroke-width="1.6"/>
+                  <ellipse cx="498" cy="6" rx="8" ry="24" stroke="#6d7076" stroke-width="3.4"/>
+                  <ellipse cx="498" cy="6" rx="8" ry="24" stroke="#c9ccd1" stroke-width="1.6"/>
+                </g>
+              </svg>
+              <div class="lc-ticket">
+                <button type="button" id="btnEnterStage" class="lc-tk">
+                  <span class="lc-tk-in">
+                    <span><strong id="enterStageLabel">Enter Stage</strong><small>Admit one &middot; <span id="ticketName">Stage door</span></small></span>
+                    <span class="lc-arr" aria-hidden="true"><svg width="22" height="16" viewBox="0 0 22 16" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M0 8h19M12 1l7 7-7 7"/></svg></span>
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
-
-        <!-- Primary Rounded Ivory Enter Stage Pill CTA -->
-        <button type="button" id="btnEnterStage" class="pointer-events-auto hero-cta shrink-0">
-          Enter Stage
-        </button>
       </div>
     </div>
   </div>
 
-  <!-- DEDICATED PRE-GAME 0% -> 100% SPINNING STRATOCASTER LOADING SCREEN -->
+  <!-- DEDICATED PRE-GAME 0% -> 100% SPINNING GUITAR LOADING SCREEN -->
   <div id="bootLoaderScreen" class="fixed inset-0 z-[60] bg-[#07080b] flex flex-col items-center justify-center px-6 transition-opacity duration-300">
     <div class="text-xs uppercase tracking-[0.28em] text-zinc-500 font-medium mb-2">Shredder</div>
     <canvas id="stratLoaderCanvas" width="520" height="300" aria-hidden="true" class="w-[340px] sm:w-[460px] h-[200px] sm:h-[260px] pointer-events-none"></canvas>

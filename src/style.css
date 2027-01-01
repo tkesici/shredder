@@ -124,49 +124,6 @@
   font-weight: 500;
 }
 
-.venue-tab {
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  color: #a1a1aa;
-  transition: color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
-}
-
-.venue-tab:hover {
-  color: #f4f4f5;
-}
-
-.venue-tab.active {
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
-}
-
-.guitar-thumb {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-width: 116px;
-  padding: 4px 6px 6px;
-  border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(10, 11, 15, 0.18);
-  font-size: 11px;
-  font-weight: 500;
-  color: #d4d4d8;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease, color 0.14s ease;
-}
-
-.guitar-thumb-canvas {
-  width: 108px;
-  height: 52px;
-  display: block;
-  pointer-events: none;
-}
-
 /* A control whose asset is still being prepared: it stays clickable, so a pick can be changed */
 .is-loading {
   cursor: progress;
@@ -179,91 +136,545 @@
   }
 }
 
-.guitar-thumb:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.34);
+/* ---------------------------------------------------------------------------------------------
+   Launch screen: a crew laminate on a lanyard with the Enter ticket hung below it on two rings.
+   Laid out at a fixed size and scaled as a whole (src/ui/launchCard.ts sets --lc-s).
+   --------------------------------------------------------------------------------------------- */
+#launchScreen {
+  --lc-pvc: #f7f6f1;
+  --lc-edge: #cfccc2;
+  --lc-ink: #17191d;
+  --lc-ink-2: #5f6166;
+  --lc-rule: #dcdad2;
+  --lc-red: #d63a2b;
+  --lc-s: 1;
+  --lc-cond: 'Barlow Condensed', 'Arial Narrow', 'Roboto Condensed', 'Helvetica Neue', Arial, sans-serif;
+  --lc-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-family: var(--lc-cond);
+  color: var(--lc-ink);
+}
+#launchScreen button {
+  font-family: inherit;
+  cursor: pointer;
+}
+#launchScreen button:focus-visible,
+#launchScreen .lc-name:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+.lc-scroller {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.lc-scroller::-webkit-scrollbar {
+  display: none;
+}
+.lc-sizer {
+  position: relative;
+  width: calc(568px * var(--lc-s));
+  height: calc(830px * var(--lc-s));
+}
+.lc-rig {
+  position: absolute;
+  left: 28px;
+  top: 0;
+  width: 540px;
+  height: 830px;
+  transform: scale(var(--lc-s));
+  transform-origin: -28px 0;
+}
+.lc-strap {
+  position: absolute;
+  left: 98px;
+  top: 64px;
+  width: 344px;
+  height: 104px;
+  overflow: visible;
+}
+.lc-hang {
+  position: absolute;
+  left: 0;
+  top: 152px;
+  width: 540px;
+  transform: rotate(1.1deg);
+  transform-origin: 270px 18px;
+}
+.lc-card-wrap,
+.lc-ticket {
+  pointer-events: auto;
+}
+.lc-card-wrap {
+  position: relative;
+  border-radius: 14px;
+  box-shadow: 0 2.5px 0 var(--lc-edge), 0 3.5px 0 #a9a69c, 0 26px 40px -18px rgba(0, 0, 0, 0.75), 0 3px 6px rgba(0, 0, 0, 0.35);
+}
+.lc-card-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  pointer-events: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+/* PVC card with the lanyard slot and two ring holes punched through it */
+.lc-card {
+  position: relative;
+  width: 540px;
+  background: var(--lc-pvc);
+  border-radius: 14px;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 36px 1fr;
+  -webkit-mask:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='56' height='11'><rect width='56' height='11' rx='5.5'/></svg>") 50% 12px / 56px 11px no-repeat,
+    radial-gradient(circle 5.5px at 226px calc(100% - 15px), #000 92%, transparent 100%),
+    radial-gradient(circle 5.5px at 498px calc(100% - 15px), #000 92%, transparent 100%),
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='56' height='11'><rect width='56' height='11' rx='5.5'/></svg>") 50% 12px / 56px 11px no-repeat,
+    radial-gradient(circle 5.5px at 226px calc(100% - 15px), #000 92%, transparent 100%),
+    radial-gradient(circle 5.5px at 498px calc(100% - 15px), #000 92%, transparent 100%),
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+.lc-slot {
+  position: absolute;
+  left: 242px;
+  top: 12px;
+  width: 56px;
+  height: 11px;
+  border-radius: 6px;
+  z-index: 3;
+  pointer-events: none;
+  box-shadow: inset 0 1.5px 0 var(--lc-edge), 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+.lc-hook {
+  position: absolute;
+  left: 254px;
+  top: -9px;
+  width: 32px;
+  height: 32px;
+  z-index: 4;
+}
+.lc-side {
+  background: var(--lc-red);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lc-side span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-weight: 800;
+  font-size: 23px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.lc-main {
+  padding: 32px 20px 30px 18px;
+  min-width: 0;
+}
+.lc-lbl,
+.lc-who label,
+.lc-status,
+.lc-sw > span {
+  font-family: var(--lc-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--lc-ink-2);
+  white-space: nowrap;
+}
+.lc-lbl {
+  margin-bottom: 6px;
+}
+.lc-lbl b {
+  color: var(--lc-red);
+  font-weight: 600;
+  margin-right: 6px;
 }
 
-.guitar-thumb.active {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(244, 244, 245, 0.88);
-  box-shadow: 0 0 22px rgba(255, 255, 255, 0.14);
+/* --- Name: the pass holder's line replaces the wordmark ---------------------------------------- */
+.lc-head {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  gap: 16px;
+  align-items: end;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 2px solid var(--lc-ink);
+  transition: border-color 0.15s ease;
 }
-
-.dock-pill {
-  padding: 3px 9px;
-  border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(15, 15, 18, 0.65);
-  color: #a1a1aa;
+.lc-monogram {
+  width: 84px;
+  height: 100px;
+  background: var(--lc-ink);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 64px;
+  line-height: 1;
+  text-transform: uppercase;
+  overflow: hidden;
+}
+.lc-monogram.is-empty {
+  background:
+    radial-gradient(circle 17px at 50% 38%, #3a3d44 96%, transparent 100%),
+    radial-gradient(ellipse 34px 26px at 50% 100%, #3a3d44 96%, transparent 100%),
+    var(--lc-ink);
+}
+.lc-who {
+  min-width: 0;
+  height: 100px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 5px;
+}
+.lc-status {
+  align-self: flex-end;
+  margin-bottom: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--lc-ink);
+  letter-spacing: 0.14em;
   font-size: 11px;
-  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+.lc-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: block;
+}
+.lc-name {
+  display: block;
+  width: 100%;
+  height: 42px;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font-family: var(--lc-cond);
+  font-weight: 800;
+  font-size: 44px;
+  line-height: 42px;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: var(--lc-ink);
+  caret-color: var(--lc-red);
+}
+#launchScreen .lc-name:focus-visible {
+  outline: 0;
+}
+.lc-name::placeholder {
+  color: #bdbab0;
+  opacity: 1;
+}
+.lc-name:focus::placeholder {
+  color: #d3d0c7;
+}
+.lc-head:focus-within {
+  border-bottom-color: var(--lc-red);
+}
+.lc-head.needs-name {
+  border-bottom-color: var(--lc-red);
+  animation: lc-nudge 0.32s ease;
+}
+.lc-head.needs-name .lc-name::placeholder {
+  color: #e39a91;
+}
+.lc-head.needs-name label {
+  color: var(--lc-red);
+}
+@keyframes lc-nudge {
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(4px); }
 }
 
-.dock-pill:hover {
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.28);
+/* --- Sections ------------------------------------------------------------------------------------ */
+.lc-sec {
+  padding-bottom: 12px;
+  margin-bottom: 11px;
+  border-bottom: 1px solid var(--lc-rule);
 }
-
-.dock-pill.active {
-  background: #f4f4f5;
-  border-color: #f4f4f5;
-  color: #09090b;
+.lc-sec:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-bottom: 0;
+}
+.lc-gtr {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+.lc-g {
+  position: relative;
+  height: 54px;
+  background: #eceae3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.12s ease;
+}
+.lc-g img {
+  width: 60px;
+  height: 36px;
+  object-fit: contain;
+  object-view-box: inset(22px 56px 10px 6px);
+  margin-top: 7px;
+  pointer-events: none;
+}
+.lc-g i {
+  position: absolute;
+  left: 5px;
+  top: 3px;
+  font-family: var(--lc-mono);
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--lc-ink-2);
+}
+.lc-g:hover:not(.active) {
+  background: #e2dfd6;
+}
+.lc-g.active {
+  background: #fff;
+  box-shadow: inset 0 0 0 2.5px var(--lc-red);
+}
+.lc-g.active i {
+  color: #fff;
+  background: var(--lc-red);
+  left: 0;
+  top: 0;
+  padding: 2px 5px;
+}
+.lc-b,
+.lc-v {
+  border: 1.5px solid var(--lc-ink);
+  font-weight: 700;
+  text-transform: uppercase;
+  line-height: 1;
+  color: var(--lc-ink);
+  background: transparent;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.lc-b {
+  height: 36px;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  padding: 0;
+}
+.lc-b.active,
+.lc-v.active {
+  background: var(--lc-ink);
+  color: #fff;
+}
+.lc-b:hover:not(.active),
+.lc-v:hover:not(.active) {
+  background: #ebe9e2;
+}
+.lc-look-lbl {
+  display: grid;
+  grid-template-columns: 1fr 86px;
+}
+.lc-look-lbl > :last-child {
+  text-align: center;
+}
+.lc-heads {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr) 40px 40px;
+  gap: 4px;
+}
+.lc-heads > :nth-child(5) {
+  margin-left: 6px;
+}
+.lc-sw {
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  gap: 4px;
+  align-items: center;
+  margin-top: 6px;
+}
+.lc-sw > span {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+}
+.lc-sw-row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+.lc-swatch {
+  height: 38px;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+}
+.lc-swatch.active {
+  box-shadow: 0 0 0 2px var(--lc-pvc), 0 0 0 4px var(--lc-ink);
+  position: relative;
+  z-index: 1;
+}
+.lc-three {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.lc-v {
+  height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  text-align: left;
+}
+.lc-v i {
+  font-family: var(--lc-mono);
+  font-style: normal;
+  font-size: 10.5px;
   font-weight: 600;
 }
-
-.preview-tab {
-  padding: 3px 10px;
-  border-radius: 9999px;
-  font-size: 11px;
-  color: #a1a1aa;
-  transition: color 0.12s ease, background-color 0.12s ease;
+.lc-v span {
+  font-size: 15px;
+  line-height: 0.95;
+  letter-spacing: 0.03em;
+}
+.lc-v.active i {
+  color: #ff8b7d;
 }
 
-.preview-tab.active {
-  background: rgba(255, 255, 255, 0.18);
-  color: #ffffff;
-  font-weight: 500;
+/* --- The ticket: the one big target ------------------------------------------------------------- */
+.lc-stub {
+  position: relative;
+  height: 0;
+}
+.lc-rings {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 540px;
+  height: 60px;
+  overflow: visible;
+}
+.lc-ticket {
+  position: absolute;
+  left: 186px;
+  top: 18px;
+  width: 352px;
+  height: 92px;
+  transform: rotate(-1.6deg);
+  transform-origin: 176px 0;
+}
+.lc-tk {
+  position: relative;
+  display: block;
+  width: 352px;
+  height: 92px;
+  color: #fff;
+  text-align: left;
+  padding: 18px 18px 0 20px;
+  background: var(--lc-red);
+  border-radius: 3px;
+  filter: drop-shadow(0 14px 14px rgba(0, 0, 0, 0.45)) drop-shadow(0 2px 2px rgba(0, 0, 0, 0.3));
+  -webkit-mask:
+    radial-gradient(circle 5px at 40px 9px, #000 92%, transparent 100%),
+    radial-gradient(circle 5px at 312px 9px, #000 92%, transparent 100%),
+    radial-gradient(circle 7px at 268px 0, #000 92%, transparent 100%),
+    radial-gradient(circle 7px at 268px 100%, #000 92%, transparent 100%),
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    radial-gradient(circle 5px at 40px 9px, #000 92%, transparent 100%),
+    radial-gradient(circle 5px at 312px 9px, #000 92%, transparent 100%),
+    radial-gradient(circle 7px at 268px 0, #000 92%, transparent 100%),
+    radial-gradient(circle 7px at 268px 100%, #000 92%, transparent 100%),
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  transition: filter 0.12s ease;
+}
+.lc-tk::before {
+  content: '';
+  position: absolute;
+  left: 267px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.75) 0.9px, transparent 1.3px) 50% 0 / 2px 6px repeat-y;
+}
+.lc-tk-in {
+  display: grid;
+  grid-template-columns: 1fr 54px;
+  align-items: center;
+  column-gap: 30px;
+}
+.lc-tk-in > span:first-child {
+  min-width: 0;
+}
+.lc-tk strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 800;
+  font-size: 42px;
+  line-height: 0.85;
+  letter-spacing: 0.005em;
+  text-transform: uppercase;
+}
+.lc-tk.is-busy strong {
+  font-size: 26px;
+  line-height: 1.3;
+}
+.lc-tk small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--lc-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.9;
+  margin-top: 7px;
+}
+.lc-arr {
+  width: 48px;
+  height: 48px;
+  border: 2px solid #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.lc-tk:hover {
+  filter: drop-shadow(0 14px 14px rgba(0, 0, 0, 0.45)) drop-shadow(0 2px 2px rgba(0, 0, 0, 0.3)) brightness(0.93);
+}
+.lc-tk:hover .lc-arr {
+  background: #fff;
+  color: var(--lc-red);
+}
+#launchScreen .lc-tk:focus-visible {
+  outline: 0;
+}
+.lc-tk:focus-visible .lc-arr {
+  background: #fff;
+  color: var(--lc-red);
 }
 
-.swatch-dot {
-  width: 15px;
-  height: 15px;
-  border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  transition: transform 0.12s ease, border-color 0.12s ease;
-}
-
-.swatch-dot:hover {
-  transform: scale(1.14);
-}
-
-.swatch-dot.active {
-  border: 2px solid #ffffff;
-  transform: scale(1.16);
-}
-
-.hero-cta {
-  padding: 15px 38px;
-  border-radius: 9999px;
-  background: #f4f4f5;
-  color: #09090b;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
-  transition: transform 0.14s ease, background-color 0.14s ease, opacity 0.14s ease;
-}
-
-.hero-cta:hover:not(:disabled) {
-  background: #ffffff;
-  transform: translateY(-1px);
-}
-
-.hero-cta:disabled {
-  background: rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.45);
-  cursor: not-allowed;
+@media (prefers-reduced-motion: reduce) {
+  .lc-head.needs-name {
+    animation: none;
+  }
 }
