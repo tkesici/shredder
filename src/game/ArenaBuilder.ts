@@ -14,7 +14,6 @@ import {
   getStageCurtainTextures,
   getStageWearTexture,
   getStompboxTextures,
-  getTourBannerTexture,
   STAGE_DECK_UV_PITCH_M,
   STAGE_WEAR_EXTENT,
   STOMPBOX_ATLAS,
@@ -547,11 +546,10 @@ const LED_WALL_VERTEX_SHADER = /* glsl */ `
   }
 `;
 
-// Equaliser columns on a visible LED pixel grid with the tour logo keyed on top.
+// Equaliser columns on a visible LED pixel grid; the wall carries no lettering.
 const LED_WALL_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uBeat;
-  uniform sampler2D uLogo;
   varying vec2 vUv;
   const vec2 GRID = vec2(120.0, 42.0);
   float hash(float n) { return fract(sin(n * 91.345) * 47453.5453); }
@@ -564,12 +562,7 @@ const LED_WALL_FRAGMENT_SHADER = /* glsl */ `
     float y = cell.y / GRID.y;
     float bar = step(y, level) * step(0.5, mod(cell.x, 3.0));
     vec3 barColor = mix(vec3(0.05, 0.75, 1.0), vec3(0.75, 0.2, 1.0), smoothstep(0.0, 0.42, y));
-    // Logo occupies the upper band of the wall at the banner's native 2:1 aspect
-    vec2 logoUv = vec2((vUv.x - 0.5) / 0.44 + 0.5, (vUv.y - 0.38) / 0.62);
-    float inLogo = step(0.0, logoUv.x) * step(logoUv.x, 1.0) * step(0.0, logoUv.y) * step(logoUv.y, 1.0);
-    float logo = texture2D(uLogo, logoUv).r * inLogo;
     vec3 color = barColor * bar * (0.55 + uBeat * 0.6);
-    color = mix(color, vec3(1.0, 0.96, 0.9) * (1.1 + uBeat * 0.5), logo);
     color += vec3(0.012, 0.014, 0.03);
     float dot = smoothstep(0.5, 0.25, max(abs(inCell.x), abs(inCell.y)));
     gl_FragColor = vec4(color * dot, 1.0);
@@ -849,18 +842,6 @@ export function buildConcertArena(
 
     for (const z of [FAR_CROWD_START_Z, 10.7, 11.8, 12.8]) addFarCrowdRow(z, 0, 8.8, 0.8, 0.06);
 
-    // Painted-light logo glowing on the brick behind the drum riser
-    const neonMat = kit.material(
-      new THREE.MeshBasicMaterial({
-        map: getTourBannerTexture(),
-        color: 0xff4a3a,
-        blending: THREE.AdditiveBlending,
-        transparent: true,
-        depthWrite: false,
-        fog: false,
-      })
-    );
-    kit.surface(new THREE.PlaneGeometry(6.4, 3.2), neonMat, 0, stageY + 3.5, ROOM_FRONT_Z + 0.02);
   } else {
     const skyDome = kit.surface(
       new THREE.SphereGeometry(70, 24, 12),
@@ -965,7 +946,7 @@ export function buildConcertArena(
     ledWallUniforms = { uTime: { value: 0 }, uBeat: { value: 0 } };
     const ledMat = kit.material(
       new THREE.ShaderMaterial({
-        uniforms: { ...ledWallUniforms, uLogo: { value: getTourBannerTexture() } },
+        uniforms: { ...ledWallUniforms },
         vertexShader: LED_WALL_VERTEX_SHADER,
         fragmentShader: LED_WALL_FRAGMENT_SHADER,
       })
@@ -974,7 +955,7 @@ export function buildConcertArena(
     kit.box(steelMat, 12.9, 4.7, 0.05, 0, stageY + 3.55, -5.1);
   }
 
-  // --- Upstage drape + banner (indoor venues) --------------------------------------------------
+  // --- Upstage drape (hall) --------------------------------------------------
   if (venueId === 'hall') {
     const curtainMaps = getStageCurtainTextures();
     const curtainMat = kit.material(
@@ -992,19 +973,6 @@ export function buildConcertArena(
     const curtain = kit.surface(new THREE.PlaneGeometry(STAGE_HALF_W * 2, drapeH), curtainMat, 0, stageY + drapeH / 2, -5.1);
     curtain.receiveShadow = true;
 
-    const bannerTex = getTourBannerTexture();
-    const bannerMat = kit.material(
-      new THREE.MeshStandardMaterial({
-        map: bannerTex,
-        emissiveMap: bannerTex,
-        emissive: 0xffffff,
-        emissiveIntensity: 0.3,
-        roughness: 0.9,
-        metalness: 0.0,
-      })
-    );
-    kit.surface(new THREE.PlaneGeometry(6.4, 3.2), bannerMat, 0, stageY + 4.3, -5.04);
-    kit.tube(trussMat, 0.02, -3.3, stageY + 5.92, -5.03, 3.3, stageY + 5.92, -5.03);
   }
 
   // --- Stage deck ----------------------------------------------------------------------------

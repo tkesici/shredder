@@ -285,16 +285,6 @@ export function getKickFrontHeadTexture(): THREE.CanvasTexture {
   ctx.arc(cx, cx, cx - 22, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.fillStyle = '#e4e4e7';
-  ctx.font = '700 44px Inter, Segoe UI, Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('SHREDDER', cx, cx - 44);
-
-  ctx.fillStyle = 'rgba(212,212,216,0.45)';
-  ctx.font = '600 16px Inter, Segoe UI, Arial, sans-serif';
-  ctx.fillText('LIVE TOUR SERIES', cx, cx - 10);
-
   // Off-center resonant port hole + chrome reinforcement ring
   ctx.fillStyle = '#040405';
   ctx.beginPath();
@@ -757,7 +747,6 @@ export function getStompboxTextures(): PbrMaterialMaps {
   });
 
   const knobPx = L.knobRadius * pxPerM;
-  const KNOB_LABELS = ['LEVEL', 'TONE', 'GAIN'];
   const SCALE_FROM = Math.PI * 0.75;
   const SCALE_SWEEP = Math.PI * 1.5;
   const SCALE_TICKS = 11;
@@ -775,10 +764,6 @@ export function getStompboxTextures(): PbrMaterialMaps {
         ctx.lineTo(cx + Math.cos(a) * (knobPx + (major ? 21 : 16)), cy + Math.sin(a) * (knobPx + (major ? 21 : 16)));
         ctx.stroke();
       }
-      ctx.font = '700 19px "Arial Narrow", Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(KNOB_LABELS[k], cx, cy + knobPx + 40);
     });
     // The knob itself: a black cap whose pointer takes the enamel's colour
     const pointer = SCALE_FROM + SCALE_SWEEP * [0.72, 0.5, 0.34][k];
@@ -829,30 +814,6 @@ export function getStompboxTextures(): PbrMaterialMaps {
     hgt.arc(cx, cy, r + rim, 0, Math.PI * 2);
     hgt.fill();
   }
-
-  print((ctx) => {
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const logoY = (py(L.ledZ) + py(L.footswitchZ)) / 2 - 6;
-    ctx.font = 'italic 900 62px "Arial Black", Arial, sans-serif';
-    ctx.fillText('SHREDDER', W / 2, logoY, W - 110);
-    ctx.beginPath();
-    ctx.moveTo(74, logoY + 44);
-    ctx.lineTo(W - 62, logoY + 36);
-    ctx.lineTo(W - 66, logoY + 46);
-    ctx.lineTo(72, logoY + 52);
-    ctx.closePath();
-    ctx.fill();
-    ctx.font = '700 20px Arial, sans-serif';
-    ctx.fillText('S T A G E   S E R I E S', W / 2, logoY + 78);
-    ctx.font = '700 17px "Arial Narrow", Arial, sans-serif';
-    ctx.fillText('CHECK', W / 2, py(L.ledZ) - L.ledRadius * pxPerM - 24);
-    const jackRow = py(L.jackZ);
-    ctx.textAlign = 'left';
-    ctx.fillText('OUTPUT', 52, jackRow);
-    ctx.textAlign = 'right';
-    ctx.fillText('INPUT', W - 52, jackRow);
-  });
 
   // --- Walls -------------------------------------------------------------------------------------
   // Side walls: the picture's width is the box's depth, far edge on the left
@@ -1050,48 +1011,6 @@ export function getNightSkyTexture(): THREE.CanvasTexture {
   grad.addColorStop(1.0, '#07080d');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
-
-  const tex = finalizeTexture(c, true);
-  cache.set(key, tex);
-  return tex;
-}
-
-/**
- * Tour backdrop banner: distressed band logotype on black scrim (used as colour + emissive map).
- */
-export function getTourBannerTexture(): THREE.CanvasTexture {
-  const key = 'tour_banner';
-  const hit = cache.get(key) as THREE.CanvasTexture | undefined;
-  if (hit) return hit;
-
-  const W = 512;
-  const H = 256;
-  const [c, ctx] = makeCanvas(W, H);
-  ctx.fillStyle = '#050506';
-  ctx.fillRect(0, 0, W, H);
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#f4f4f5';
-  ctx.font = '900 italic 92px Impact, "Arial Black", Arial, sans-serif';
-  ctx.save();
-  ctx.translate(W / 2, H / 2 - 14);
-  ctx.transform(1, 0, -0.14, 1, 0, 0);
-  ctx.fillText('SHREDDER', 0, 0, W - 56);
-  ctx.restore();
-
-  // Lightning-slash underline + tour strapline
-  ctx.fillStyle = '#e11d48';
-  ctx.beginPath();
-  ctx.moveTo(52, 178);
-  ctx.lineTo(470, 164);
-  ctx.lineTo(462, 176);
-  ctx.lineTo(60, 190);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#a1a1aa';
-  ctx.font = '700 20px Arial, sans-serif';
-  ctx.fillText('L I V E   W O R L D   T O U R', W / 2, 218);
 
   const tex = finalizeTexture(c, true);
   cache.set(key, tex);
@@ -1385,11 +1304,6 @@ export function getRiserFasciaTexture(): THREE.CanvasTexture {
       ctx.fill();
     }
   }
-  ctx.fillStyle = 'rgba(214,214,220,0.72)';
-  ctx.font = '700 46px "Arial Narrow", Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('S H R E D D E R   ·   W O R L D   T O U R', W / 2, H / 2 + 2, W - 150);
 
   const tex = finalizeTexture(c, true);
   cache.set(key, tex);
@@ -1481,7 +1395,6 @@ export async function prewarmStageTextures(pause: () => Promise<void>): Promise<
     getStageCurtainTextures,
     getBrickWallTextures,
     getNightSkyTexture,
-    getTourBannerTexture,
     getSoftGlowTexture,
     getHazeNoiseTexture,
     getStageWearTexture,
