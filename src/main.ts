@@ -327,7 +327,7 @@ async function bootstrap(): Promise<void> {
 
   const audioEngine = new AudioEngine();
   const bandAndCrowdAudio = new BandAndCrowdAudio(audioEngine);
-  const highway = new RhythmHighway(rhythmCanvas);
+  const highway = new RhythmHighway(rhythmCanvas, Array.from(document.querySelectorAll<HTMLElement>('[data-lane]')));
 
   let controller!: GameController;
 

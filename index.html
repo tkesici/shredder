@@ -44,10 +44,9 @@
       </div>
 
       <div class="pointer-events-auto flex items-center gap-3 text-xs text-zinc-300 text-shadow-clean">
-        <div id="hudRhythmStats" class="hidden font-semibold text-zinc-100 tabular-nums hud-chip">
-          <span id="hudRhythmScore">0</span>
-          <span class="text-zinc-500 mx-1.5">·</span>
-          <span id="hudRhythmCombo">0x</span>
+        <div id="hudRhythmStats" class="hidden font-bold text-sm text-zinc-50 tabular-nums hud-chip">
+          <span class="hud-chip-label">Score</span><span id="hudRhythmScore">0</span>
+          <span class="hud-chip-label ml-3.5">Combo</span><span id="hudRhythmCombo">0x</span>
         </div>
         <button type="button" id="btnHudMenu" title="Settings [Esc]" aria-label="Settings" aria-haspopup="dialog" class="hud-gear">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -69,25 +68,24 @@
         </div>
       </div>
 
-      <div id="rhythmPanel" class="hidden pointer-events-auto flex flex-col items-center gap-2 w-full max-w-[520px]">
-        <div class="flex items-center justify-between gap-2 w-full bg-zinc-950/85 border border-white/10 px-3 py-1.5 rounded-sm">
-          <select id="songSelect" aria-label="Song" class="bg-transparent text-xs text-zinc-200 flex-1"></select>
-          <button type="button" id="btnStartSong" class="px-3 py-1 bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium rounded-sm transition">
-            Play
-          </button>
-          <button type="button" id="btnStopSong" class="px-2.5 py-1 text-zinc-400 hover:text-white text-xs transition">
-            Stop
-          </button>
-        </div>
-        <div class="w-full h-[2px] bg-white/10 overflow-hidden">
-          <div id="songProgressBar" class="h-full w-full bg-zinc-200 origin-left transition-transform duration-100 ease-linear" style="transform: scaleX(0);"></div>
-        </div>
-        <canvas id="rhythmCanvas" width="520" height="210" role="img" aria-label="Rhythm note highway" class="w-full max-w-[520px] h-[185px] sm:h-[210px]"></canvas>
-        <div class="grid grid-cols-4 gap-2 w-full max-w-[420px] text-center text-xs text-zinc-400">
-          <button type="button" data-lane="0" aria-label="Lane 1" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm touch-none"><span class="lane-key">J</span></button>
-          <button type="button" data-lane="1" aria-label="Lane 2" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm touch-none"><span class="lane-key">K</span></button>
-          <button type="button" data-lane="2" aria-label="Lane 3" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm touch-none"><span class="lane-key">L</span></button>
-          <button type="button" data-lane="3" aria-label="Lane 4" class="py-1.5 bg-zinc-950/80 border border-white/10 hover:text-white rounded-sm touch-none"><span class="lane-key">U</span></button>
+    </div>
+
+    <!-- Rhythm mode: the song in a chip at the top left, the notes falling down a highway on the right, clear of the player -->
+    <div id="rhythmPanel" class="hidden absolute inset-0 pointer-events-none">
+      <div class="rh-song pointer-events-auto">
+        <span class="rh-note" aria-hidden="true">♪</span>
+        <select id="songSelect" aria-label="Song" class="rh-select"></select>
+        <button type="button" id="btnStartSong" class="rh-btn rh-btn-main">Play</button>
+        <button type="button" id="btnStopSong" class="rh-btn">Stop</button>
+        <div class="rh-progress"><div id="songProgressBar" style="transform: scaleX(0);"></div></div>
+      </div>
+      <div class="rh-panel pointer-events-auto">
+        <canvas id="rhythmCanvas" width="300" height="600" role="img" aria-label="Rhythm note highway"></canvas>
+        <div class="rh-keys">
+          <button type="button" data-lane="0" aria-label="Lane 1" class="rh-lane rh-c0 touch-none"><span class="lane-key rh-cap">J</span><span class="lane-chord"></span></button>
+          <button type="button" data-lane="1" aria-label="Lane 2" class="rh-lane rh-c1 touch-none"><span class="lane-key rh-cap">K</span><span class="lane-chord"></span></button>
+          <button type="button" data-lane="2" aria-label="Lane 3" class="rh-lane rh-c2 touch-none"><span class="lane-key rh-cap">L</span><span class="lane-chord"></span></button>
+          <button type="button" data-lane="3" aria-label="Lane 4" class="rh-lane rh-c3 touch-none"><span class="lane-key rh-cap">U</span><span class="lane-chord"></span></button>
         </div>
       </div>
     </div>

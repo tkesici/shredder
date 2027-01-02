@@ -56,35 +56,6 @@
  * with a hand at either end, and the stage floor and the crowd are in the upper right. The rhythm
  * panel, which otherwise sits at the bottom, goes there, under the row of HUD buttons.
  */
-#rhythmPanel.rhythm-panel-aside {
-  position: absolute;
-  top: 4.25rem;
-  right: 1.25rem;
-  width: min(520px, calc(100% - 2.5rem));
-}
-
-@media (min-width: 640px) {
-  #rhythmPanel.rhythm-panel-aside {
-    right: 1.5rem;
-  }
-}
-
-/*
- * On a short screen (a phone held sideways) the highway gives up height so that the lane
- * buttons under it stay on screen, in both the bottom and the first-person layout.
- */
-/* Short screens: the highway shrinks with the height, but never grows past its usual size */
-@media (max-height: 480px) {
-  #rhythmCanvas {
-    height: min(185px, max(96px, calc(100vh - 230px)));
-  }
-}
-@media (max-height: 480px) and (min-width: 640px) {
-  #rhythmCanvas {
-    height: min(210px, max(96px, calc(100vh - 230px)));
-  }
-}
-
 /* With the HUD hidden (H), only notes that something failed to load stay in view */
 #toastContainer.notices-minimal > :not(.notice-failure) {
   opacity: 0;
@@ -699,8 +670,8 @@
   transform: rotate(30deg);
 }
 .hud-chip {
-  height: 32px;
-  padding: 0 12px;
+  height: 44px;
+  padding: 0 16px;
   border-radius: 9999px;
   display: flex;
   align-items: center;
@@ -1046,4 +1017,176 @@
 .kb-hint.hidden,
 .hud-chip.hidden {
   display: none;
+}
+
+/* --- Rhythm mode: song chip and the side highway ---------------------------------------------- */
+.rh-song {
+  position: absolute;
+  top: 24px;
+  left: 24px;
+  height: 44px;
+  max-width: min(460px, calc(100% - 200px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 7px 0 16px;
+  border-radius: 22px;
+  overflow: hidden;
+  background: rgba(10, 10, 12, 0.62);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 13px;
+  color: #f4f4f5;
+}
+.rh-note {
+  color: #a1a1aa;
+}
+.rh-select {
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  color: #f4f4f5;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+}
+.rh-select option {
+  background: #18181b;
+}
+.rh-btn {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #a1a1aa;
+  background: rgba(255, 255, 255, 0.07);
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.rh-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+}
+.rh-btn-main {
+  background: #f4f4f5;
+  color: #09090b;
+}
+.rh-btn-main:hover {
+  background: #fff;
+  color: #09090b;
+}
+.rh-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.rh-progress > div {
+  height: 100%;
+  background: #f4f4f5;
+  transform-origin: left;
+  transition: transform 0.1s linear;
+}
+.rh-panel {
+  position: absolute;
+  right: 24px;
+  top: 84px;
+  bottom: 24px;
+  width: clamp(220px, 22vw, 300px);
+  border-radius: 20px;
+  overflow: hidden;
+  background: linear-gradient(rgba(10, 10, 12, 0.35), rgba(10, 10, 12, 0.7));
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+#rhythmCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.rh-keys {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 96px;
+  display: flex;
+}
+.rh-c0 { --c: #38bdf8; }
+.rh-c1 { --c: #22c55e; }
+.rh-c2 { --c: #f59e0b; }
+.rh-c3 { --c: #ec4899; }
+.rh-lane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: #a1a1aa;
+  font-size: 12px;
+  font-weight: 600;
+}
+.rh-cap {
+  width: min(48px, 80%);
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: linear-gradient(#3a3a40, #26262b);
+  border: 1.5px solid var(--c);
+  border-bottom-width: 4px;
+  color: #fafafa;
+  font-size: 18px;
+  font-weight: 700;
+  transition: transform 0.06s ease, background-color 0.06s ease;
+}
+.rh-lane:hover .rh-cap {
+  background: linear-gradient(#45454c, #2e2e33);
+}
+.rh-lane.is-held .rh-cap {
+  background: var(--c);
+  color: #09090b;
+  transform: translateY(3px);
+  border-bottom-width: 1.5px;
+  box-shadow: 0 0 20px var(--c);
+}
+.rh-lane.is-hit .rh-cap {
+  animation: kb-press 0.28s ease-out;
+}
+@media (max-width: 640px) {
+  .rh-song {
+    top: 20px;
+    left: 20px;
+    max-width: calc(100% - 96px);
+  }
+  .rh-panel {
+    right: 20px;
+    top: 76px;
+    bottom: 20px;
+    width: min(240px, 52vw);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rh-lane.is-hit .rh-cap {
+    animation: none;
+  }
+}
+.lane-chord {
+  min-height: 15px;
+}
+.hud-chip-label {
+  margin-right: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #a1a1aa;
 }

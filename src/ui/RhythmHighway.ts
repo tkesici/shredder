@@ -3,26 +3,27 @@ import { LANE_COUNT, NOTE_HIT, NOTE_MISSED, type LaneIndex, type RhythmNote } fr
 export type LaneKeyLabels = readonly [string, string, string, string];
 
 const LANE_COLORS = ['#38bdf8', '#22c55e', '#f59e0b', '#ec4899'] as const;
-const LANE_FILLS_ACTIVE = LANE_COLORS.map((c) => `${c}55`);
-const LANE_GLOWS = LANE_COLORS.map((c) => `${c}38`);
 const STAR_COLOR = '#facc15';
-const STAR_GLOW = `${STAR_COLOR}38`;
 
-const KEY_FONT = 'bold 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-const FEEDBACK_FONT = 'bold 20px Inter, system-ui, sans-serif';
-const NOTE_FONT_MAX_PX = 11;
-const NOTE_FONTS = Array.from({ length: NOTE_FONT_MAX_PX + 1 }, (_, px) => `bold ${px}px Inter, system-ui, sans-serif`);
+const FEEDBACK_FONT = '800 20px Inter, system-ui, sans-serif';
+const NOTE_FONT = '700 12px Inter, system-ui, sans-serif';
 
-const LOOK_AHEAD_SEC = 1.85;
+/** Notes fall at a steady speed whatever the highway's height, inside these bounds of warning. */
+const FALL_PX_PER_SEC = 300;
+const MIN_LOOK_AHEAD_SEC = 1.3;
+const MAX_LOOK_AHEAD_SEC = 2.6;
 const MISSED_LINGER_SEC = 0.25;
 const FEEDBACK_SEC = 0.65;
 const FLASH_DECAY_PER_SEC = 4.5;
 const MAX_PIXEL_RATIO = 2;
-const TOP_Y = 14;
-const TWO_PI = Math.PI * 2;
+const TOP_Y = 12;
+/** Room under the hit line for the key caps, which are HTML over the canvas. */
+const KEYS_HEIGHT = 96;
+const NOTE_H = 22;
 
 /**
- * Translucent perspective 4-lane note highway drawn on a 2D HUD canvas.
+ * Flat 4-lane note highway drawn on a 2D HUD canvas: notes fall straight down to a hit line
+ * above the lane key caps, which light up while their key is held.
  * All drawing is in CSS pixels; the backing store follows the element size and devicePixelRatio.
  */
 export class RhythmHighway {
@@ -35,7 +36,12 @@ export class RhythmHighway {
   private height = 0;
   /** The display's pixel ratio the backing store was sized for. */
   private storeRatio = 0;
-  private roadGradient: CanvasGradient | null = null;
+  private readonly laneCaps: readonly HTMLElement[];
+  /** Under each key cap: the chord of the next note coming down that lane. */
+  private readonly laneChordLabels: (HTMLElement | null)[];
+  private readonly shownLaneChords = ['', '', '', ''];
+  private readonly nextLaneChords = ['', '', '', ''];
+  private readonly laneGlows: (CanvasGradient | null)[] = [null, null, null, null];
 
   private feedbackText = '';
   private feedbackColor = '';
@@ -45,8 +51,11 @@ export class RhythmHighway {
   private lastSongTime = Number.NaN;
   private lastKeyLabels: LaneKeyLabels | null = null;
 
-  constructor(canvas: HTMLCanvasElement) {
+  /** `laneCaps[lane]` is the key cap under each lane; it is marked while held and flashes on a hit. */
+  constructor(canvas: HTMLCanvasElement, laneCaps: readonly HTMLElement[] = []) {
     this.canvas = canvas;
+    this.laneCaps = laneCaps;
+    this.laneChordLabels = laneCaps.map((cap) => cap.querySelector<HTMLElement>('.lane-chord'));
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('RhythmHighway 2D context unavailable');
     this.ctx = ctx;
@@ -58,6 +67,7 @@ export class RhythmHighway {
   public setLaneHeld(lane: LaneIndex, held: boolean): void {
     if (this.laneHeld[lane] === held) return;
     this.laneHeld[lane] = held;
+    this.laneCaps[lane]?.classList.toggle('is-held', held);
     this.needsRedraw = true;
   }
 
@@ -67,6 +77,12 @@ export class RhythmHighway {
 
   public triggerLaneFlash(lane: LaneIndex): void {
     this.laneFlashes[lane] = 1;
+    const cap = this.laneCaps[lane];
+    if (cap) {
+      cap.classList.remove('is-hit');
+      void cap.offsetWidth;
+      cap.classList.add('is-hit');
+    }
   }
 
   public showFeedback(text: string, color: string): void {
@@ -107,125 +123,84 @@ export class RhythmHighway {
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
-    const hitY = h - 48;
-    const botY = h - 8;
-    const cx = w / 2;
-    const topHalfW = w * 0.24;
-    const halfWPerY = (w * 0.46 - topHalfW) / (botY - TOP_Y);
-    const receptorR = Math.min(20, w * 0.05);
+    const hitY = h - KEYS_HEIGHT - 6;
+    const laneW = w / LANE_COUNT;
+    const lookAhead = Math.min(MAX_LOOK_AHEAD_SEC, Math.max(MIN_LOOK_AHEAD_SEC, (hitY - TOP_Y) / FALL_PX_PER_SEC));
 
     ctx.clearRect(0, 0, w, h);
 
-    // Road
-    ctx.beginPath();
-    ctx.moveTo(cx - topHalfW, TOP_Y);
-    ctx.lineTo(cx + topHalfW, TOP_Y);
-    ctx.lineTo(cx + w * 0.46, botY);
-    ctx.lineTo(cx - w * 0.46, botY);
-    ctx.closePath();
-    ctx.fillStyle = this.getRoadGradient(botY);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    // Lanes: a glow rising from the key while it is held or was just hit
+    for (let lane = 0; lane < LANE_COUNT; lane++) {
+      const glow = Math.max(this.laneHeld[lane] ? 0.8 : 0, this.laneFlashes[lane]);
+      if (glow <= 0.02) continue;
+      ctx.globalAlpha = glow;
+      ctx.fillStyle = this.getLaneGlow(lane, hitY);
+      ctx.fillRect(lane * laneW, TOP_Y, laneW, h - TOP_Y);
+    }
+    ctx.globalAlpha = 1;
 
-    // Lane dividers
     ctx.beginPath();
     for (let i = 1; i < LANE_COUNT; i++) {
-      const side = (i / LANE_COUNT - 0.5) * 2;
-      ctx.moveTo(cx + side * topHalfW, TOP_Y);
-      ctx.lineTo(cx + side * w * 0.46, botY);
+      const x = Math.round(i * laneW) + 0.5;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
     }
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+    ctx.lineWidth = 1;
     ctx.stroke();
 
     // Hit line
-    const hitHalfW = topHalfW + halfWPerY * (hitY - TOP_Y);
-    ctx.beginPath();
-    ctx.moveTo(cx - hitHalfW, hitY);
-    ctx.lineTo(cx + hitHalfW, hitY);
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    ctx.fillStyle = 'rgba(244, 244, 245, 0.75)';
+    ctx.fillRect(0, hitY - 1, w, 2);
 
-    // Receptors with key prompts
-    ctx.font = KEY_FONT;
+    // Missed notes fall past the hit line, but not over the key caps
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, hitY + NOTE_H);
+    ctx.clip();
+
+    // Falling notes: a pill per chord, named
+    this.nextLaneChords.fill('');
+    const noteW = Math.min(64, laneW * 0.76);
+    ctx.font = NOTE_FONT;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    for (let lane = 0; lane < LANE_COUNT; lane++) {
-      const rx = cx + ((lane + 0.5) / LANE_COUNT - 0.5) * 2 * hitHalfW;
-      const color = LANE_COLORS[lane];
-      const flash = this.laneFlashes[lane];
-      const held = this.laneHeld[lane];
-      const lit = held || flash > 0.1;
-
-      ctx.beginPath();
-      ctx.arc(rx, hitY, held ? receptorR * 1.15 : receptorR, 0, TWO_PI);
-      ctx.fillStyle = lit ? LANE_FILLS_ACTIVE[lane] : 'rgba(15, 23, 42, 0.85)';
-      ctx.fill();
-      ctx.lineWidth = lit ? 3.5 : 2.5;
-      ctx.strokeStyle = color;
-      ctx.stroke();
-
-      if (flash > 0.05) {
-        ctx.beginPath();
-        ctx.arc(rx, hitY, receptorR * (2 - flash), 0, TWO_PI);
-        ctx.globalAlpha = flash * 0.85;
-        ctx.lineWidth = 3;
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-      }
-
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillText(keyLabels[lane], rx, hitY);
-    }
-
-    // Falling notes
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#ffffff';
-    let fontPx = -1;
     for (let i = 0; i < notes.length; i++) {
       const note = notes[i];
       const delta = note.timeSec - songTime;
-      if (delta > LOOK_AHEAD_SEC) break;
+      if (delta > lookAhead) break;
       const state = noteStates[i];
       if (state === NOTE_HIT || delta < -MISSED_LINGER_SEC) continue;
+      if (state !== NOTE_MISSED && this.nextLaneChords[note.lane] === '') this.nextLaneChords[note.lane] = note.label;
 
-      const progress = 1 - delta / LOOK_AHEAD_SEC;
-      const y = TOP_Y + progress * (hitY - TOP_Y);
-      if (y > botY) continue;
+      const y = hitY - (delta / lookAhead) * (hitY - TOP_Y);
+      if (y - NOTE_H / 2 > h) continue;
+      const x = (note.lane + 0.5) * laneW;
+      const color = note.isStar ? STAR_COLOR : LANE_COLORS[note.lane];
+      ctx.globalAlpha = state === NOTE_MISSED ? 0.3 : Math.min(1, 0.35 + (1 - delta / lookAhead) * 1.3);
 
-      const scale = 0.45 + 0.55 * progress;
-      const halfW = topHalfW + halfWPerY * (y - TOP_Y);
-      const nx = cx + ((note.lane + 0.5) / LANE_COUNT - 0.5) * 2 * halfW;
-      const radius = receptorR * 0.9 * scale;
-
-      ctx.globalAlpha = state === NOTE_MISSED ? 0.35 : Math.min(1, 0.3 + progress * 1.2);
-
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 12;
       ctx.beginPath();
-      ctx.arc(nx, y, radius + 4, 0, TWO_PI);
-      ctx.fillStyle = note.isStar ? STAR_GLOW : LANE_GLOWS[note.lane];
+      ctx.roundRect(x - noteW / 2, y - NOTE_H / 2, noteW, NOTE_H, NOTE_H / 2);
+      ctx.fillStyle = color;
       ctx.fill();
+      ctx.shadowBlur = 0;
 
-      ctx.beginPath();
-      ctx.arc(nx, y, radius, 0, TWO_PI);
-      ctx.fillStyle = note.isStar ? STAR_COLOR : LANE_COLORS[note.lane];
-      ctx.fill();
-      ctx.stroke();
-
-      // Chord label, once the gem is large enough to read
-      if (scale > 0.62) {
-        const px = Math.min(NOTE_FONT_MAX_PX, Math.round(NOTE_FONT_MAX_PX * scale));
-        if (px !== fontPx) {
-          fontPx = px;
-          ctx.font = NOTE_FONTS[px];
-        }
-        ctx.fillStyle = '#090d16';
-        ctx.fillText(note.label, nx, y + 0.5);
-      }
+      ctx.fillStyle = '#09090b';
+      ctx.fillText(note.label, x, y + 0.5, noteW - 8);
     }
     ctx.globalAlpha = 1;
+    ctx.shadowColor = 'transparent';
+    ctx.restore();
+
+    for (let lane = 0; lane < LANE_COUNT; lane++) {
+      const chord = this.nextLaneChords[lane];
+      if (chord === this.shownLaneChords[lane]) continue;
+      this.shownLaneChords[lane] = chord;
+      const label = this.laneChordLabels[lane];
+      if (label) label.textContent = chord;
+    }
 
     // Floating judgement text
     if (this.feedbackAge < FEEDBACK_SEC) {
@@ -235,7 +210,7 @@ export class RhythmHighway {
       ctx.fillStyle = this.feedbackColor;
       ctx.font = FEEDBACK_FONT;
       ctx.textBaseline = 'alphabetic';
-      ctx.fillText(this.feedbackText, cx, hitY - 46 - this.feedbackAge * 26);
+      ctx.fillText(this.feedbackText, w / 2, hitY - 40 - this.feedbackAge * 26);
       ctx.globalAlpha = 1;
     }
   }
@@ -257,18 +232,18 @@ export class RhythmHighway {
     }
     // Resizing resets the context state, so the scale is re-applied either way.
     this.ctx.setTransform(pxW / cssW, 0, 0, pxH / cssH, 0, 0);
-    this.roadGradient = null;
+    this.laneGlows.fill(null);
     this.needsRedraw = true;
   }
 
-  private getRoadGradient(botY: number): CanvasGradient {
-    if (!this.roadGradient) {
-      const gradient = this.ctx.createLinearGradient(0, TOP_Y, 0, botY);
-      gradient.addColorStop(0, 'rgba(10, 15, 32, 0.25)');
-      gradient.addColorStop(0.3, 'rgba(10, 15, 32, 0.78)');
-      gradient.addColorStop(1, 'rgba(8, 12, 26, 0.94)');
-      this.roadGradient = gradient;
+  private getLaneGlow(lane: number, hitY: number): CanvasGradient {
+    let glow = this.laneGlows[lane];
+    if (!glow) {
+      glow = this.ctx.createLinearGradient(0, hitY, 0, TOP_Y);
+      glow.addColorStop(0, `${LANE_COLORS[lane]}55`);
+      glow.addColorStop(0.55, `${LANE_COLORS[lane]}00`);
+      this.laneGlows[lane] = glow;
     }
-    return this.roadGradient;
+    return glow;
   }
 }
