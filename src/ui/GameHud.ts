@@ -8,18 +8,38 @@ import {
 } from '../game/GameController';
 import type { LaneIndex } from '../game/Songs';
 import type { CameraMode } from '../game/StageScene';
+import { CHORD_BANKS, type ChordBankKey } from '../theory/chords';
 
 export interface GameHudHandlers {
   onSelectGuitar: (id: GuitarId) => void;
   onSelectVenue: (id: VenueId) => void;
 }
 
-const CAMERA_SHORT_LABELS = ['TPS', 'POV', 'Front', 'Arena'] as const;
-const FREEPLAY_HINTS = {
-  wasd: 'WASD Move · Mouse Look · Y U I P R T J K L N Chords · 1–6 Strings · Space Strum · Scroll Guitar · V Camera · Esc Settings',
-  arrows:
-    'Arrow Keys Move · Mouse Look · Q W E R T A S D F G Chords · 1–6 Strings · Space Strum · Scroll Guitar · V Camera · Esc Settings',
+/** The letter rows of the keyboard map, each indented a little further, as on a real keyboard. */
+const KEYBOARD_ROWS = ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'] as const;
+const MOVE_KEYS = {
+  wasd: [['W'], ['A', 'S', 'D']],
+  arrows: [['↑'], ['←', '↓', '→']],
 } as const;
+
+/** Chord names short enough for a key cap. */
+function capLabel(chordName: string): string {
+  return chordName.replace(' (High)', '′');
+}
+
+function makeCap(label: string, className = 'kb-cap'): HTMLSpanElement {
+  const cap = document.createElement('span');
+  cap.className = className;
+  cap.textContent = label;
+  return cap;
+}
+
+/** Replays a one-shot CSS animation on an element. */
+function flash(el: HTMLElement): void {
+  el.classList.remove('is-hit');
+  void el.offsetWidth;
+  el.classList.add('is-hit');
+}
 
 const GUITAR_NAMES = new Map<string, string>(GUITAR_CATALOG.map((g) => [g.id, g.name]));
 const VENUE_NAMES = new Map<string, string>(VENUE_CATALOG.map((v) => [v.id, v.name]));
@@ -56,11 +76,15 @@ export class GameHud {
   private readonly rhythmStats = byId<HTMLDivElement>('hudRhythmStats');
   private readonly rhythmScore = byId<HTMLSpanElement>('hudRhythmScore');
   private readonly rhythmCombo = byId<HTMLSpanElement>('hudRhythmCombo');
-  private readonly btnMode = byId<HTMLButtonElement>('btnHudMode');
-  private readonly btnView = byId<HTMLButtonElement>('btnHudView');
   private readonly btnMenu = byId<HTMLButtonElement>('btnHudMenu');
 
   private readonly freeplayHint = byId<HTMLDivElement>('freeplayHint');
+  private readonly kbMove = byId<HTMLDivElement>('kbMove');
+  private readonly kbChords = byId<HTMLDivElement>('kbChords');
+  private readonly kbSpace = byId<HTMLSpanElement>('kbSpace');
+  /** The key caps of the chord map, by the name of the chord each plays. */
+  private chordCaps = new Map<string, HTMLSpanElement>();
+  private activeChordCap: HTMLSpanElement | null = null;
   private readonly rhythmPanel = byId<HTMLDivElement>('rhythmPanel');
   private readonly songSelect = byId<HTMLSelectElement>('songSelect');
   private readonly btnStartSong = byId<HTMLButtonElement>('btnStartSong');
@@ -164,14 +188,22 @@ export class GameHud {
 
     if (!prev || prev.mode !== snap.mode) {
       const rhythm = snap.mode === 'rhythm';
-      this.btnMode.textContent = rhythm ? 'Rhythm' : 'Freeplay';
       this.rhythmStats.classList.toggle('hidden', !rhythm);
       this.rhythmPanel.classList.toggle('hidden', !rhythm);
       setPressed(this.btnModeFreeplay, !rhythm);
       setPressed(this.btnModeRhythm, rhythm);
     }
+    if (!prev || prev.moveScheme !== snap.moveScheme || prev.chordBank !== snap.chordBank) {
+      this.buildKeyboardMap(snap.moveScheme, snap.chordBank);
+      this.showActiveChord(snap.activeChordName);
+    } else if (prev.activeChordName !== snap.activeChordName) {
+      this.showActiveChord(snap.activeChordName);
+    }
+    if (prev && prev.strumCount !== snap.strumCount) {
+      if (this.activeChordCap) flash(this.activeChordCap);
+      flash(this.kbSpace);
+    }
     if (!prev || prev.moveScheme !== snap.moveScheme) {
-      this.freeplayHint.textContent = FREEPLAY_HINTS[snap.moveScheme];
       this.moveSchemeText.textContent = snap.moveScheme === 'arrows' ? 'Arrow Keys' : 'WASD';
       const laneKeys = LANE_KEY_LABELS[snap.moveScheme];
       this.laneKeyLabels.forEach((label, lane) => {
@@ -185,17 +217,13 @@ export class GameHud {
     if (!prev || prev.cameraMode !== snap.cameraMode) {
       // And its lower middle is the guitar with both hands on it: the highway goes where the stage floor and the crowd are.
       this.rhythmPanel.classList.toggle('rhythm-panel-aside', snap.cameraMode === 1);
-      this.btnView.textContent = CAMERA_SHORT_LABELS[snap.cameraMode];
       const active = String(snap.cameraMode);
       for (const btn of this.cameraButtons) setPressed(btn, btn.dataset.cam === active);
     }
 
     if (!prev || prev.palmMute !== snap.palmMute) setPressed(this.btnPalmMute, snap.palmMute);
     if (!prev || prev.backingBandOn !== snap.backingBandOn) setPressed(this.btnBackingBand, snap.backingBandOn);
-    if (!prev || prev.chordBank !== snap.chordBank) {
-      this.btnChordBank.textContent = snap.chordBank === 'open' ? 'Open Chords [Z]' : 'Power Chords [Z]';
-      setPressed(this.btnChordBank, snap.chordBank === 'power');
-    }
+    if (!prev || prev.chordBank !== snap.chordBank) setPressed(this.btnChordBank, snap.chordBank === 'power');
 
     if (!prev || prev.score !== snap.score) this.rhythmScore.textContent = snap.score.toLocaleString('en-US');
     if (!prev || prev.combo !== snap.combo) this.rhythmCombo.textContent = `${snap.combo}x`;
@@ -211,6 +239,49 @@ export class GameHud {
     }
   }
 
+  /** Draws the keyboard map for a key scheme: the movement keys, and every chord on the key that plays it. */
+  private buildKeyboardMap(scheme: 'wasd' | 'arrows', bank: ChordBankKey): void {
+    this.kbMove.replaceChildren(
+      ...MOVE_KEYS[scheme].map((keys) => {
+        const row = document.createElement('div');
+        row.className = 'kb-row';
+        for (const k of keys) row.appendChild(makeCap(k, 'kb-cap kb-move-cap'));
+        return row;
+      })
+    );
+    const chordByLetter = new Map<string, string>();
+    for (const chord of CHORD_BANKS[bank]) {
+      chordByLetter.set((scheme === 'wasd' ? chord.altCode : chord.code).replace('Key', ''), chord.name);
+    }
+    this.chordCaps = new Map();
+    this.activeChordCap = null;
+    this.kbChords.replaceChildren(
+      ...KEYBOARD_ROWS.map((letters, r) => {
+        const row = document.createElement('div');
+        row.className = 'kb-row';
+        row.style.paddingLeft = `${r * 12}px`;
+        for (const letter of letters) {
+          const chordName = chordByLetter.get(letter);
+          const cap = makeCap(letter, chordName ? 'kb-key kb-key-chord' : 'kb-key');
+          if (chordName) {
+            const name = document.createElement('b');
+            name.textContent = capLabel(chordName);
+            cap.appendChild(name);
+            this.chordCaps.set(chordName, cap);
+          }
+          row.appendChild(cap);
+        }
+        return row;
+      })
+    );
+  }
+
+  private showActiveChord(chordName: string): void {
+    this.activeChordCap?.classList.remove('is-active');
+    this.activeChordCap = this.chordCaps.get(chordName) ?? null;
+    this.activeChordCap?.classList.add('is-active');
+  }
+
   /** Wires every HUD control to the controller. Call once, after the controller exists. */
   public bindControls(controller: GameController, handlers: GameHudHandlers): void {
     this.onOverlayChange = (anyOpen) => controller.setPlayInputEnabled(!anyOpen);
@@ -223,8 +294,6 @@ export class GameHud {
       this.songSelect.appendChild(option);
     }
 
-    this.btnMode.addEventListener('click', () => controller.toggleMode());
-    this.btnView.addEventListener('click', () => controller.cycleCamera());
     this.btnMenu.addEventListener('click', () => this.toggleDrawer());
     this.btnCloseDrawer.addEventListener('click', () => this.setOpen(this.drawer, false));
     this.drawer.addEventListener('click', (e) => {

@@ -25,8 +25,7 @@ export interface LaunchCard {
   entered(): void;
   /** While the stage is being readied for entry the name cannot change. */
   setLocked(locked: boolean): void;
-  /** True when this wheel event scrolls the pass (it is taller than the window and under the pointer). */
-  scrollsWheel(e: WheelEvent): boolean;
+
 }
 
 function cleanName(raw: string): string {
@@ -68,7 +67,6 @@ export function setupLaunchCard(): LaunchCard {
   const monogram = document.getElementById('lcMonogram') as HTMLDivElement;
   const ticketName = document.getElementById('ticketName') as HTMLSpanElement;
   const enterButton = document.getElementById('btnEnterStage') as HTMLButtonElement;
-  const scroller = document.getElementById('lcScroller') as HTMLDivElement;
 
   const ticketFallback = ticketName.textContent ?? '';
   let playerName = readStoredName();
@@ -136,10 +134,6 @@ export function setupLaunchCard(): LaunchCard {
     },
     setLocked(locked: boolean): void {
       input.readOnly = locked;
-    },
-    scrollsWheel(e: WheelEvent): boolean {
-      const target = e.target as Element | null;
-      return scroller.scrollHeight > scroller.clientHeight + 1 && !!target?.closest('#lcScroller');
     },
   };
 }

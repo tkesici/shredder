@@ -31,6 +31,10 @@ export interface HudSnapshot {
   palmMute: boolean;
   backingBandOn: boolean;
   lastReadout: string;
+  /** The chord that Space strums (the last one picked), named as in its bank. */
+  activeChordName: string;
+  /** Counts strums, so the HUD can show each one even when the chord stays the same. */
+  strumCount: number;
   score: number;
   combo: number;
   selectedSongId: string;
@@ -159,6 +163,7 @@ export class GameController {
 
   private activeChord: ChordDefinition = CHORD_BANKS.open[1];
   private lastReadout = this.activeChord.name;
+  private strumCount = 0;
 
   private score = 0;
   private combo = 0;
@@ -378,6 +383,7 @@ export class GameController {
   private selectAndStrumChord(chord: ChordDefinition, direction: StrumDirection = 'down'): void {
     this.activeChord = chord;
     this.lastReadout = chord.name;
+    this.strumCount++;
 
     this.audio.strum(chord.frets, direction);
     this.stage.triggerGuitarHit(direction, chord.frets);
@@ -871,6 +877,8 @@ export class GameController {
       palmMute: this.palmMute,
       backingBandOn: this.backingBandOn,
       lastReadout: this.lastReadout,
+      activeChordName: this.activeChord.name,
+      strumCount: this.strumCount,
       score: this.score,
       combo: this.combo,
       selectedSongId: this.song.id,

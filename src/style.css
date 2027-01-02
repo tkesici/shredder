@@ -102,28 +102,6 @@
   scrollbar-width: none;
 }
 
-.clean-opt {
-  padding: 7px 10px;
-  border-radius: 2px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.03);
-  font-size: 12px;
-  color: #a1a1aa;
-  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
-}
-
-.clean-opt:hover {
-  color: #f4f4f5;
-  border-color: rgba(255, 255, 255, 0.26);
-}
-
-.clean-opt.active {
-  background: #f4f4f5;
-  border-color: #f4f4f5;
-  color: #09090b;
-  font-weight: 500;
-}
-
 /* A control whose asset is still being prepared: it stays clickable, so a pick can be changed */
 .is-loading {
   cursor: progress;
@@ -692,4 +670,380 @@
   .lc-head.needs-name {
     animation: none;
   }
+}
+
+/* ---------------------------------------------------------------------------------------------
+   In-game HUD: one gear for every setting, and the freeplay keys drawn as a keyboard map
+   --------------------------------------------------------------------------------------------- */
+.hud-gear,
+.hud-chip {
+  background: rgba(12, 12, 14, 0.55);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.hud-gear {
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #e4e4e7;
+  text-shadow: none;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.3s ease;
+}
+.hud-gear:hover {
+  background: rgba(32, 32, 36, 0.78);
+  color: #fff;
+  transform: rotate(30deg);
+}
+.hud-chip {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  text-shadow: none;
+}
+
+.kb-hint {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  pointer-events: none;
+  color: #d4d4d8;
+  font-size: 12px;
+  font-weight: 500;
+}
+.kb-panel {
+  background: rgba(10, 10, 12, 0.62);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  padding: 11px 13px;
+}
+.kb-ttl {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #a1a1aa;
+}
+.kb-sub {
+  color: #52525b;
+}
+.kb-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kb-row {
+  display: flex;
+  gap: 4px;
+}
+.kb-move .kb-row:first-child {
+  padding-left: 38px;
+}
+.kb-cap,
+.kb-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.kb-cap {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  background: linear-gradient(#3a3a40, #26262b);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-bottom: 3px solid #111;
+  font-size: 12px;
+  color: #fafafa;
+}
+.kb-wide {
+  min-width: 64px;
+}
+.kb-move-cap {
+  width: 34px;
+  height: 34px;
+  background: #f4f4f5;
+  border-color: #fff;
+  border-bottom-color: #a1a1aa;
+  color: #18181b;
+  font-size: 13px;
+  font-weight: 700;
+}
+.kb-key {
+  width: 34px;
+  height: 34px;
+  flex-direction: column;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 9px;
+  color: #52525b;
+}
+.kb-key-chord {
+  background: linear-gradient(#34343a, #232327);
+  border-color: rgba(255, 255, 255, 0.2);
+  border-bottom: 3px solid #0c0c0e;
+  color: #a1a1aa;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.08s ease;
+}
+.kb-key b {
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+}
+/* The chord that Space strums: lit as a key held down */
+.kb-key-chord.is-active {
+  background: linear-gradient(#f0503f, #c9321f);
+  border-color: #ff8a7a;
+  border-bottom-width: 1px;
+  color: rgba(255, 255, 255, 0.8);
+  transform: translateY(2px);
+  box-shadow: 0 0 18px rgba(240, 80, 63, 0.55);
+}
+.kb-key-chord.is-active.is-hit,
+.kb-cap.is-hit {
+  animation: kb-press 0.28s ease-out;
+}
+@keyframes kb-press {
+  0% {
+    transform: translateY(3px) scale(0.92);
+    filter: brightness(1.45);
+  }
+  100% {
+    transform: translateY(2px) scale(1);
+    filter: brightness(1);
+  }
+}
+.kb-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kb-it {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kb-dash {
+  color: #71717a;
+}
+.kb-mouse {
+  width: 18px;
+  height: 26px;
+  border: 1.6px solid #e4e4e7;
+  border-radius: 9px;
+  position: relative;
+}
+.kb-mouse::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 5px;
+  width: 2px;
+  height: 6px;
+  background: #e4e4e7;
+  border-radius: 1px;
+  transform: translateX(-50%);
+}
+/* Narrow windows keep the chords; the rest is in Settings */
+@media (max-width: 900px) {
+  .kb-side {
+    display: none;
+  }
+}
+@media (max-width: 640px), (max-height: 520px) {
+  .kb-hint {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kb-key-chord.is-active.is-hit,
+  .kb-cap.is-hit {
+    animation: none;
+  }
+}
+
+/* --- Settings --------------------------------------------------------------------------------- */
+.set-panel {
+  width: 100%;
+  max-width: 620px;
+  max-height: 92vh;
+  overflow-y: auto;
+  border-radius: 18px;
+  background: #121214;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 22px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  font-size: 13px;
+}
+.set-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #a1a1aa;
+}
+.set-close:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+}
+.set-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #71717a;
+}
+.set-key {
+  letter-spacing: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #a1a1aa;
+}
+.set-guitars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+.set-guitar {
+  height: 62px;
+  border-radius: 10px;
+  background: #1c1c20;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.set-guitar img {
+  width: 70px;
+  height: 40px;
+  object-fit: contain;
+  object-view-box: inset(22px 56px 10px 6px);
+  pointer-events: none;
+}
+.set-guitar:hover:not(.active) {
+  background: #24242a;
+}
+.set-guitar.active {
+  background: #26262b;
+  border-color: #f4f4f5;
+  box-shadow: 0 0 0 1px #f4f4f5;
+}
+.set-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+.set-grid {
+  display: grid;
+  gap: 6px;
+}
+.set-grid-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+.set-grid-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+.set-opt,
+.set-switch {
+  min-height: 38px;
+  border-radius: 9px;
+  background: #1c1c20;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: #d4d4d8;
+  font-weight: 500;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.set-opt {
+  padding: 0 8px;
+}
+.set-opt:hover:not(.active),
+.set-switch:hover {
+  background: #24242a;
+  color: #fff;
+}
+.set-opt.active {
+  background: #f4f4f5;
+  border-color: #f4f4f5;
+  color: #09090b;
+  font-weight: 600;
+}
+.set-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  text-align: left;
+}
+.set-switch i {
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 10px;
+  background: #3f3f46;
+  position: relative;
+  transition: background-color 0.15s ease;
+}
+.set-switch i::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: left 0.15s ease;
+}
+.set-switch.active i {
+  background: #22c55e;
+}
+.set-switch.active i::after {
+  left: 17px;
+}
+.set-switch-text b {
+  font-weight: 600;
+  color: #fff;
+}
+@media (max-width: 560px) {
+  .set-two {
+    grid-template-columns: 1fr;
+  }
+  .set-guitars {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+/* These set their own display; the utility that hides them must still win */
+.kb-hint.hidden,
+.hud-chip.hidden {
+  display: none;
 }

@@ -33,7 +33,6 @@ import { reportBootFailure } from './ui/fatalError';
 import { GameHud, setPressed } from './ui/GameHud';
 import { setupLaunchCard } from './ui/launchCard';
 import { RhythmHighway } from './ui/RhythmHighway';
-import { WheelStepper } from './ui/WheelStepper';
 
 bootReport.mark('script-start');
 
@@ -395,7 +394,6 @@ async function bootstrap(): Promise<void> {
     onPadPreset: (preset) => controller?.applyPreset(preset, true),
     onZoneChange: (nearCrowd) => controller?.triggerZoneChange(nearCrowd),
     onPointerLockChange: (locked) => reticleDot.classList.toggle('hidden', !locked),
-    onScrollGuitar: cycleStageGuitar,
   });
   bootReport.mark('stage-built');
 
@@ -556,22 +554,6 @@ async function bootstrap(): Promise<void> {
       if (id) void switchActiveGuitar(id, true, false);
     });
   }
-
-  const launchWheel = new WheelStepper();
-  window.addEventListener(
-    'wheel',
-    (e) => {
-      if (onStage()) return;
-      // On windows too short for the whole pass the wheel scrolls it; only outside it does it change the guitar
-      if (launchCard.scrollsWheel(e)) return;
-      const step = launchWheel.push(e, performance.now());
-      if (step === 0) return;
-      const idx = GUITAR_CATALOG.findIndex((g) => g.id === selectedGuitarId);
-      const nextIdx = (idx + step + GUITAR_CATALOG.length) % GUITAR_CATALOG.length;
-      void switchActiveGuitar(GUITAR_CATALOG[nextIdx].id, true, false);
-    },
-    { passive: true }
-  );
 
   const selectVenue = (id: VenueId): void => {
     selectedVenueId = id;
