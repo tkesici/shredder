@@ -28,8 +28,10 @@ export interface HudSnapshot {
   guitarId: GuitarId;
   venueId: VenueId;
   chordBank: ChordBankKey;
-  palmMute: boolean;
   backingBandOn: boolean;
+  bandStyle: BandStyle;
+  /** How fast a held string key repeats, in beats per minute of sixteenth notes. */
+  tremoloBpm: number;
   lastReadout: string;
   /** The chord that Space strums (the last one picked), named as in its bank. */
   activeChordName: string;
@@ -56,7 +58,6 @@ export interface GameControllerCallbacks {
   onHudUpdate: (snap: HudSnapshot) => void;
   onSongFinished: (stats: SongFinishStats) => void;
   onToast: (msg: string) => void;
-  onCycleGuitar?: (dir: 1 | -1) => void;
   onToggleMinimalHud?: () => void;
   onToggleRigDrawer?: () => void;
   /** Opens the settings drawer, which pauses a running song, unless a dialog is open already. */
@@ -98,8 +99,97 @@ const SONG_START_DELAY_SEC = 0.08;
 const SCHEDULE_AHEAD_SEC = 0.2;
 /** Backing hits that are already this late (after a long stall) are dropped, not played in a burst. */
 const MAX_LATE_SEC = 0.12;
-const FREEPLAY_EIGHTH_SEC = 60 / 110 / 2;
-const FREEPLAY_BASS_SEC = 0.34;
+export type BandStyle = 'rock' | 'metal' | 'acoustic';
+
+/** A one-bar freeplay groove in sixteenth notes: 'x' plays on that step. */
+interface Groove {
+  bpm: number;
+  kick: string;
+  snare: string;
+  hat: string;
+  openHat: string;
+  bass: string;
+  bassSec: number;
+  /** A crash on the first beat of every this many bars, 0 for none. */
+  crashEveryBars: number;
+  /** Overall loudness of the kit, and of kicks that fall off the beat. */
+  level: number;
+  offbeatKickLevel: number;
+}
+
+const GROOVES: Record<BandStyle, Groove> = {
+  rock: {
+    bpm: 118,
+    kick: 'x.....x.x.....x.',
+    snare: '....x.......x...',
+    hat: 'x.x.x.x.x.x.x...',
+    openHat: '..............x.',
+    bass: 'x.x.x.x.x.x.x.x.',
+    bassSec: 0.22,
+    crashEveryBars: 4,
+    level: 1,
+    offbeatKickLevel: 0.85,
+  },
+  metal: {
+    bpm: 152,
+    kick: 'xxxxxxxxxxxxxxxx',
+    snare: '....x.......x...',
+    hat: '................',
+    openHat: 'x...x...x...x...',
+    bass: 'x.x.x.x.x.x.x.x.',
+    bassSec: 0.14,
+    crashEveryBars: 2,
+    level: 1,
+    offbeatKickLevel: 0.6,
+  },
+  acoustic: {
+    bpm: 92,
+    kick: 'x.......x.x.....',
+    snare: '....x.......x...',
+    hat: 'x.x.x.x.x.x.x.x.',
+    openHat: '................',
+    bass: 'x.......x.x.....',
+    bassSec: 0.5,
+    crashEveryBars: 0,
+    level: 0.5,
+    offbeatKickLevel: 0.8,
+  },
+};
+const GROOVE_STEPS = 16;
+export const TREMOLO_BPM_MIN = 60;
+export const TREMOLO_BPM_MAX = 240;
+const TREMOLO_BPM_DEFAULT = 140;
+/** A held string repeats only after this long, so that a normal tap never plays twice. */
+const TREMOLO_MIN_HOLD_SEC = 0.2;
+/** Space strums alternate down and up while they come this close together. */
+const ALTERNATE_STRUM_SEC = 0.32;
+const STORAGE_BAND_STYLE = 'shredder.bandStyle';
+const STORAGE_TREMOLO_BPM = 'shredder.tremoloBpm';
+
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Private browsing: the choice lasts until the page closes
+  }
+}
+
+function storedBandStyle(): BandStyle {
+  const v = readStored(STORAGE_BAND_STYLE);
+  return v === 'metal' || v === 'acoustic' ? v : 'rock';
+}
+
+function clampTremoloBpm(bpm: number): number {
+  return Number.isFinite(bpm) ? Math.round(Math.min(TREMOLO_BPM_MAX, Math.max(TREMOLO_BPM_MIN, bpm))) : TREMOLO_BPM_DEFAULT;
+}
 const HYPE_FLOOR_FREEPLAY = 0.24;
 const HYPE_FLOOR_RHYTHM = 0.08;
 const NEAR_CROWD_BONUS = 1.25;
@@ -158,8 +248,14 @@ export class GameController {
   private pitchOffset = 0;
   private venueId: VenueId = 'hall';
   private chordBank: ChordBankKey = 'open';
-  private palmMute = false;
   private backingBandOn = true;
+  private bandStyle: BandStyle = storedBandStyle();
+  private grooveBar = 0;
+  private tremoloBpm = clampTremoloBpm(Number(readStored(STORAGE_TREMOLO_BPM) ?? TREMOLO_BPM_DEFAULT));
+  /** String keys being held, by physical key: the string and when it sounds again. */
+  private readonly heldStrings = new Map<string, { stringIdx: number; nextSec: number }>();
+  private lastSpaceStrumSec = -1;
+  private lastStrumUp = true;
 
   private activeChord: ChordDefinition = CHORD_BANKS.open[1];
   private lastReadout = this.activeChord.name;
@@ -297,17 +393,34 @@ export class GameController {
     this.markHudDirty();
   }
 
-  public togglePalmMute(): void {
-    this.palmMute = !this.palmMute;
-    this.audio.setPalmMute(this.palmMute);
-    this.callbacks.onToast(this.palmMute ? 'Palm Mute: ON' : 'Palm Mute: OFF');
+  /** The backing band's style, or off. */
+  public setBand(style: BandStyle | 'off'): void {
+    const on = style !== 'off';
+    if (on && style !== this.bandStyle) {
+      this.bandStyle = style;
+      writeStored(STORAGE_BAND_STYLE, style);
+      this.restartGroove();
+    }
+    if (on !== this.backingBandOn) {
+      this.backingBandOn = on;
+      if (on) this.restartGroove();
+    }
+    this.markHudDirty();
+  }
+
+  public setTremoloBpm(bpm: number): void {
+    const next = clampTremoloBpm(bpm);
+    if (next === this.tremoloBpm) return;
+    this.tremoloBpm = next;
+    writeStored(STORAGE_TREMOLO_BPM, String(next));
     this.markHudDirty();
   }
 
   public toggleBackingBand(): void {
     this.backingBandOn = !this.backingBandOn;
     if (this.backingBandOn) this.restartGroove();
-    this.callbacks.onToast(this.backingBandOn ? 'Live Drums & Bass: ON' : 'Live Drums & Bass: OFF');
+    const styleName = this.bandStyle[0].toUpperCase() + this.bandStyle.slice(1);
+    this.callbacks.onToast(this.backingBandOn ? `Backing band: ${styleName}` : 'Backing band: Off');
     this.markHudDirty();
   }
 
@@ -400,9 +513,9 @@ export class GameController {
     this.markHudDirty();
   }
 
-  private pluckSingleString(stringIdx: number): void {
+  private pluckSingleString(stringIdx: number, when?: number): void {
     const fret = Math.max(0, this.activeChord.frets[stringIdx]);
-    this.audio.pluckString(stringIdx, fret);
+    this.audio.pluckString(stringIdx, fret, 0.88, when);
     this.lastReadout = `${midiToNoteName(STANDARD_TUNING[stringIdx] + fret + this.pitchOffset)} · ${this.activeChord.name}`;
     this.stage.triggerGuitarHit('down', this.activeChord.frets, stringIdx);
 
@@ -503,6 +616,7 @@ export class GameController {
       this.highway.render(dt, this.songElapsed, this.song.notes, this.noteStates, LANE_KEY_LABELS[this.moveScheme]);
     } else {
       if (this.backingBandOn && this.audio.isReady) this.scheduleGroove(audioNow);
+      if (this.heldStrings.size > 0) this.repeatHeldStrings(audioNow);
       this.hype = Math.max(HYPE_FLOOR_FREEPLAY, this.hype - dt * 0.012);
     }
 
@@ -560,25 +674,31 @@ export class GameController {
     while (this.nextGrooveTime < audioNow + SCHEDULE_AHEAD_SEC) {
       const when = this.nextGrooveTime;
       const step = this.grooveStep;
-      const kick = step === 0 || step === 3 || step === 4;
-      const snare = step === 2 || step === 6;
+      const g = GROOVES[this.bandStyle];
+      const kick = g.kick[step] === 'x';
+      const snare = g.snare[step] === 'x';
 
-      if (kick) this.bandAudio.playKick(when);
-      if (snare) this.bandAudio.playSnare(when);
-      this.bandAudio.playHiHat(step === 7, when);
-      if (step % 2 === 0) {
-        this.bandAudio.playBassNote(this.grooveRootMidi, FREEPLAY_BASS_SEC, when);
+      if (kick) this.bandAudio.playKick(when, g.level * (step % 4 === 0 ? 1 : g.offbeatKickLevel));
+      if (snare) this.bandAudio.playSnare(when, g.level);
+      if (g.hat[step] === 'x') this.bandAudio.playHiHat(false, when, g.level * (step % 4 === 0 ? 1 : 0.75));
+      if (g.openHat[step] === 'x') this.bandAudio.playHiHat(true, when, g.level);
+      if (step === 0 && g.crashEveryBars > 0 && this.grooveBar % g.crashEveryBars === 0) this.bandAudio.playCrash(when);
+      if (g.bass[step] === 'x') {
+        this.bandAudio.playBassNote(this.grooveRootMidi, g.bassSec, when);
         this.queueBassNote(when, this.grooveRootMidi);
       }
-      if (kick || snare) this.queueBeat(when, step === 0);
+      // The stage pulses on the beat, not on every sixteenth of a metal double kick
+      if (step % 4 === 0 && (kick || snare)) this.queueBeat(when, step === 0);
 
-      this.grooveStep = (step + 1) % 8;
-      this.nextGrooveTime += FREEPLAY_EIGHTH_SEC;
+      this.grooveStep = (step + 1) % GROOVE_STEPS;
+      if (this.grooveStep === 0) this.grooveBar++;
+      this.nextGrooveTime += 60 / g.bpm / 4;
     }
   }
 
   private restartGroove(): void {
     this.grooveStep = 0;
+    this.grooveBar = 0;
     this.nextGrooveTime = 0;
   }
 
@@ -704,7 +824,26 @@ export class GameController {
     this.stage.setMoveInput(x, y, pressed.has('ShiftLeft') || pressed.has('ShiftRight'));
   }
 
+  /**
+   * Held string keys pick again as sixteenth notes at the tremolo tempo, scheduled on the audio
+   * clock a little ahead so that the picking stays even through uneven frames.
+   */
+  private repeatHeldStrings(audioNow: number): void {
+    if (!this.playInputEnabled) return;
+    const interval = 60 / this.tremoloBpm / 4;
+    this.audio.setPalmMute(this.pressedCodes.has('ShiftLeft') || this.pressedCodes.has('ShiftRight'));
+    for (const held of this.heldStrings.values()) {
+      // After a stall, carry on from now rather than catching up in a burst
+      if (held.nextSec < audioNow - MAX_LATE_SEC) held.nextSec = audioNow;
+      while (held.nextSec < audioNow + SCHEDULE_AHEAD_SEC) {
+        this.pluckSingleString(held.stringIdx, held.nextSec);
+        held.nextSec += interval;
+      }
+    }
+  }
+
   private releaseAllInput(): void {
+    this.heldStrings.clear();
     this.pressedCodes.clear();
     this.heldLanes.clear();
     this.highway.releaseAllLanes();
@@ -750,11 +889,17 @@ export class GameController {
 
     this.pressedCodes.add(e.code);
     this.initAudio();
+    // Shift held while striking damps the strings with the picking hand
+    this.audio.setPalmMute(e.shiftKey);
 
     if (code === 'Enter') {
       this.triggerRockShowJump();
     } else if (code === 'Space') {
-      this.selectAndStrumChord(this.activeChord, e.shiftKey ? 'up' : 'down');
+      const nowSec = performance.now() / 1000;
+      const up = nowSec - this.lastSpaceStrumSec < ALTERNATE_STRUM_SEC ? !this.lastStrumUp : false;
+      this.lastSpaceStrumSec = nowSec;
+      this.lastStrumUp = up;
+      this.selectAndStrumChord(this.activeChord, up ? 'up' : 'down');
     } else if (this.mode === 'rhythm') {
       const lane = this.laneFromCode(code);
       if (lane !== -1) {
@@ -763,19 +908,13 @@ export class GameController {
         this.hitRhythmLane(lane);
       }
     } else {
-      this.handleFreeplayKey(code);
+      this.handleFreeplayKey(code, e.code);
     }
   };
 
   /** Shortcuts that work in every mode, including while a dialog is open. */
   private handleShortcut(code: string): boolean {
     switch (code) {
-      case 'PageUp':
-        this.callbacks.onCycleGuitar?.(-1);
-        return true;
-      case 'PageDown':
-        this.callbacks.onCycleGuitar?.(1);
-        return true;
       case 'KeyV':
       case 'KeyC':
         this.cycleCamera();
@@ -791,7 +930,7 @@ export class GameController {
         this.callbacks.onToggleRigDrawer?.();
         return true;
       case 'KeyM':
-        this.togglePalmMute();
+        this.toggleMode();
         return true;
       case 'KeyB':
         this.toggleBackingBand();
@@ -804,10 +943,12 @@ export class GameController {
     }
   }
 
-  private handleFreeplayKey(code: string): void {
+  private handleFreeplayKey(code: string, physicalCode: string): void {
     const digit = digitFromCode(code);
     if (digit >= 1 && digit <= STRING_COUNT) {
       this.pluckSingleString(digit - 1);
+      const holdSec = Math.max(TREMOLO_MIN_HOLD_SEC, 60 / this.tremoloBpm / 4);
+      this.heldStrings.set(physicalCode, { stringIdx: digit - 1, nextSec: this.audio.getCurrentTime() + holdSec });
       return;
     }
     const useAlt = this.moveScheme === 'wasd';
@@ -821,6 +962,7 @@ export class GameController {
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
     this.pressedCodes.delete(e.code);
+    this.heldStrings.delete(e.code);
     // Released by physical key: the typed character may differ from keydown once Shift changes
     const lane = this.heldLanes.get(e.code);
     if (lane === undefined) return;
@@ -834,7 +976,8 @@ export class GameController {
    */
   private readonly onWindowBlur = (): void => {
     this.releaseAllInput();
-    if (this.rhythmPlaying && this.playInputEnabled) this.callbacks.onPauseSong?.();
+    // Away from the game, the settings come up over a softly blurred stage (and a running song pauses)
+    if (this.playInputEnabled) this.callbacks.onPauseSong?.();
   };
 
   /**
@@ -844,6 +987,7 @@ export class GameController {
   private readonly onVisibilityChange = (): void => {
     if (document.hidden) {
       this.releaseAllInput();
+      if (this.playInputEnabled) this.callbacks.onPauseSong?.();
     } else {
       this.lastFrameMs = performance.now();
     }
@@ -874,8 +1018,9 @@ export class GameController {
       guitarId: this.guitarId,
       venueId: this.venueId,
       chordBank: this.chordBank,
-      palmMute: this.palmMute,
       backingBandOn: this.backingBandOn,
+      bandStyle: this.bandStyle,
+      tremoloBpm: this.tremoloBpm,
       lastReadout: this.lastReadout,
       activeChordName: this.activeChord.name,
       strumCount: this.strumCount,

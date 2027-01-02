@@ -29,9 +29,6 @@
   <div id="stage-canvas" class="fixed inset-0 w-screen h-screen cursor-grab active:cursor-grabbing"></div>
 
   <!-- Minimalist Center Focus Dot -->
-  <div id="reticleDot" class="hidden fixed inset-0 pointer-events-none z-20 flex items-center justify-center">
-    <div class="w-1 h-1 rounded-full bg-white/70"></div>
-  </div>
 
   <!-- MINIMALIST IN-GAME HUD -->
   <div id="hudRoot" class="hidden fixed inset-0 pointer-events-none flex flex-col justify-between p-5 sm:p-6 z-10 transition-opacity duration-200">
@@ -44,6 +41,7 @@
       </div>
 
       <div class="pointer-events-auto flex items-center gap-3 text-xs text-zinc-300 text-shadow-clean">
+        <button type="button" id="btnHudMode" class="hud-chip hud-mode" title="Switch between free play and rhythm [M]"><span id="hudModeText">Free play</span><span class="hud-mode-key" aria-hidden="true">M</span></button>
         <div id="hudRhythmStats" class="hidden font-bold text-sm text-zinc-50 tabular-nums hud-chip">
           <span class="hud-chip-label">Score</span><span id="hudRhythmScore">0</span>
           <span class="hud-chip-label ml-3.5">Combo</span><span id="hudRhythmCombo">0x</span>
@@ -62,7 +60,8 @@
         <div class="kb-panel kb-chords"><div class="kb-ttl"><span>Chords</span><span class="kb-sub">press a key to play</span></div><div id="kbChords" class="kb-rows"></div></div>
         <div class="kb-panel kb-side">
           <div class="kb-it"><span id="kbSpace" class="kb-cap kb-wide">Space</span><span>Strum again</span></div>
-          <div class="kb-it"><span class="kb-cap">1</span><span class="kb-dash">–</span><span class="kb-cap">6</span><span>One string</span></div>
+          <div class="kb-it"><span class="kb-cap">1</span><span class="kb-dash">–</span><span class="kb-cap">6</span><span>One string · hold to repeat</span></div>
+          <div class="kb-it"><span class="kb-cap kb-wide">Shift</span><span>Hold for palm mute</span></div>
           <div class="kb-it"><span class="kb-mouse"></span><span>Look around</span></div>
           <div class="kb-it"><span class="kb-cap">V</span><span>Camera</span></div>
         </div>
@@ -95,8 +94,8 @@
   <div id="toastContainer" role="status" aria-live="polite" class="fixed top-16 left-1/2 -translate-x-1/2 z-[55] pointer-events-none flex flex-col items-center gap-1"></div>
 
   <!-- MINIMAL SETTINGS & RIG OVERLAY (Esc / O) -->
-  <div id="rigDrawer" role="dialog" aria-modal="true" aria-labelledby="rigDrawerTitle" class="hidden fixed inset-0 z-30 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="set-panel">
+  <div id="rigDrawer" role="dialog" aria-modal="true" aria-labelledby="rigDrawerTitle" class="hidden fixed inset-0 z-30 bg-black/35 backdrop-blur-[3px] flex items-center justify-center p-4">
+    <div class="set-panel set-panel-slim">
       <div class="flex items-center justify-between">
         <h2 id="rigDrawerTitle" class="text-base font-semibold text-white">Settings</h2>
         <button type="button" id="btnCloseDrawer" data-autofocus class="set-close" aria-label="Close settings" title="Close [Esc]">
@@ -105,67 +104,46 @@
       </div>
 
       <div>
-        <div class="set-label">Guitar</div>
-        <div class="set-guitars" role="group" aria-label="Guitar">
-            <button type="button" data-stage-guitar="strat" class="set-guitar" aria-label="Guitar 01"><img src="./thumbs/strat.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
-            <button type="button" data-stage-guitar="sunburst" class="set-guitar" aria-label="Guitar 02"><img src="./thumbs/sunburst.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
-            <button type="button" data-stage-guitar="ibanez" class="set-guitar" aria-label="Guitar 03"><img src="./thumbs/ibanez.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
-            <button type="button" data-stage-guitar="acoustic" class="set-guitar" aria-label="Guitar 04"><img src="./thumbs/acoustic.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
-            <button type="button" data-stage-guitar="12string" class="set-guitar" aria-label="Guitar 05"><img src="./thumbs/12string.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
-            <button type="button" data-stage-guitar="classical" class="set-guitar" aria-label="Guitar 06"><img src="./thumbs/classical.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
-            <button type="button" data-stage-guitar="bass" class="set-guitar" aria-label="Guitar 07"><img src="./thumbs/bass.webp" width="108" height="52" alt="" decoding="async" draggable="false" /></button>
-        </div>
-      </div>
-
-      <div class="set-two">
-        <div>
-          <div class="set-label">Sound</div>
-          <div class="set-grid set-grid-3" role="group" aria-label="Sound">
-            <button type="button" data-preset="clean" class="set-opt">Clean</button>
-            <button type="button" data-preset="crunch" class="set-opt">Crunch</button>
-            <button type="button" data-preset="metal" class="set-opt">Metal</button>
-            <button type="button" data-preset="acoustic" class="set-opt">Acoustic</button>
-            <button type="button" data-preset="lead" class="set-opt">Solo</button>
-            <button type="button" id="btnPalmMute" class="set-opt" title="Palm mute [M]">Mute</button>
-          </div>
-        </div>
-        <div>
-          <div class="set-label">Camera <span class="set-key">V</span></div>
-          <div class="set-grid set-grid-2" role="group" aria-label="Camera">
-            <button type="button" data-cam="0" class="set-opt">Behind</button>
-            <button type="button" data-cam="1" class="set-opt">Eyes</button>
-            <button type="button" data-cam="2" class="set-opt">Front</button>
-            <button type="button" data-cam="3" class="set-opt">Crowd</button>
-          </div>
+        <div class="set-label">Sound</div>
+        <div class="set-grid set-grid-3" role="group" aria-label="Sound">
+          <button type="button" data-preset="clean" class="set-opt">Clean</button>
+          <button type="button" data-preset="crunch" class="set-opt">Crunch</button>
+          <button type="button" data-preset="metal" class="set-opt">Metal</button>
         </div>
       </div>
 
       <div>
-        <div class="set-label">Venue</div>
-        <div class="set-grid set-grid-3" role="group" aria-label="Venue">
-          <button type="button" data-stage-venue="hall" class="set-opt">Arena Hall</button>
-          <button type="button" data-stage-venue="club" class="set-opt">Underground Club</button>
-          <button type="button" data-stage-venue="festival" class="set-opt">Open-Air Night</button>
+        <div class="set-label">Camera <span class="set-key">V</span></div>
+        <div class="set-grid set-grid-4" role="group" aria-label="Camera">
+          <button type="button" data-cam="0" class="set-opt">Behind</button>
+          <button type="button" data-cam="1" class="set-opt">Eyes</button>
+          <button type="button" data-cam="2" class="set-opt">Front</button>
+          <button type="button" data-cam="3" class="set-opt">Crowd</button>
         </div>
       </div>
 
-      <div class="set-two">
-        <div>
-          <div class="set-label">Mode</div>
-          <div class="set-grid set-grid-2" role="group" aria-label="Mode">
-            <button type="button" id="btnModeFreeplay" class="set-opt">Free play</button>
-            <button type="button" id="btnModeRhythm" class="set-opt">Rhythm</button>
-          </div>
-        </div>
-        <div>
-          <div class="set-label">Extras</div>
-          <div class="flex flex-col gap-1.5">
-            <button type="button" id="btnBackingBand" class="set-switch" title="Backing band [B]"><span>Backing band</span><i aria-hidden="true"></i></button>
-            <button type="button" id="btnChordBank" class="set-switch" title="Power chords [Z]"><span>Power chords</span><i aria-hidden="true"></i></button>
-            <button type="button" id="btnMoveScheme" class="set-switch set-switch-text" title="Switch between WASD and arrow-key controls"><span>Move with</span><b id="moveSchemeText">WASD</b></button>
-          </div>
+      <div>
+        <div class="set-label">Backing band <span class="set-key">B</span></div>
+        <div class="set-grid set-grid-4" role="group" aria-label="Backing band">
+          <button type="button" data-band="off" class="set-opt">Off</button>
+          <button type="button" data-band="rock" class="set-opt">Rock</button>
+          <button type="button" data-band="metal" class="set-opt">Metal</button>
+          <button type="button" data-band="acoustic" class="set-opt">Acoustic</button>
         </div>
       </div>
+
+      <details class="set-adv">
+        <summary>Advanced</summary>
+        <div class="set-adv-body">
+          <label class="set-range">
+            <span>Held string repeat</span>
+            <input type="range" id="tremoloBpm" min="60" max="240" step="5" value="140" aria-describedby="tremoloBpmText" />
+            <b id="tremoloBpmText">140 BPM</b>
+          </label>
+          <button type="button" id="btnChordBank" class="set-switch" title="Power chords [Z]"><span>Power chords</span><i aria-hidden="true"></i></button>
+          <button type="button" id="btnMoveScheme" class="set-switch set-switch-text" title="Switch between WASD and arrow-key controls"><span>Move with</span><b id="moveSchemeText">WASD</b></button>
+        </div>
+      </details>
     </div>
   </div>
 

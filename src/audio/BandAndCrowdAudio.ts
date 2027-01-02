@@ -24,7 +24,8 @@ export class BandAndCrowdAudio {
     this.audio = audio;
   }
 
-  public playKick(when?: number): void {
+  /** `level` scales the hit, for ghost notes and softer styles. */
+  public playKick(when?: number, level = 1): void {
     const b = this.getBuses();
     if (!b) return;
     const t = when ?? b.ctx.currentTime;
@@ -33,35 +34,35 @@ export class BandAndCrowdAudio {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(145, t);
     osc.frequency.exponentialRampToValueAtTime(42, t + 0.12);
-    const gain = this.decayGain(b.ctx, 0.85, t, 0.28);
+    const gain = this.decayGain(b.ctx, 0.85 * level, t, 0.28);
 
     osc.connect(gain);
     gain.connect(b.band);
     playOnce(osc, t, 0.3, gain);
   }
 
-  public playSnare(when?: number): void {
+  public playSnare(when?: number, level = 1): void {
     const b = this.getBuses();
     if (!b) return;
     const t = when ?? b.ctx.currentTime;
 
-    this.playNoiseBurst(b, b.band, 'bandpass', 1850, 0.9, 0.55, t, 0.18);
+    this.playNoiseBurst(b, b.band, 'bandpass', 1850, 0.9, 0.55 * level, t, 0.18);
 
     const body = b.ctx.createOscillator();
     body.type = 'triangle';
     body.frequency.setValueAtTime(185, t);
     body.frequency.exponentialRampToValueAtTime(95, t + 0.09);
-    const bodyGain = this.decayGain(b.ctx, 0.45, t, 0.12);
+    const bodyGain = this.decayGain(b.ctx, 0.45 * level, t, 0.12);
     body.connect(bodyGain);
     bodyGain.connect(b.band);
     playOnce(body, t, 0.14, bodyGain);
   }
 
-  public playHiHat(open = false, when?: number): void {
+  public playHiHat(open = false, when?: number, level = 1): void {
     const b = this.getBuses();
     if (!b) return;
     const t = when ?? b.ctx.currentTime;
-    this.playNoiseBurst(b, b.band, 'highpass', 6800, 1, open ? 0.22 : 0.15, t, open ? 0.24 : 0.065);
+    this.playNoiseBurst(b, b.band, 'highpass', 6800, 1, (open ? 0.22 : 0.15) * level, t, open ? 0.24 : 0.065);
   }
 
   public playCrash(when?: number): void {

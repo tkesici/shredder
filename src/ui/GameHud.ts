@@ -1,7 +1,8 @@
 import { AMP_PRESETS, type PresetKey } from '../audio/AmpPresets';
-import { GUITAR_CATALOG, VENUE_CATALOG, type GuitarId, type VenueId } from '../game/AssetLoader';
+import { GUITAR_CATALOG, VENUE_CATALOG } from '../game/AssetLoader';
 import {
   LANE_KEY_LABELS,
+  type BandStyle,
   type GameController,
   type HudSnapshot,
   type SongFinishStats,
@@ -9,11 +10,6 @@ import {
 import type { LaneIndex } from '../game/Songs';
 import type { CameraMode } from '../game/StageScene';
 import { CHORD_BANKS, type ChordBankKey } from '../theory/chords';
-
-export interface GameHudHandlers {
-  onSelectGuitar: (id: GuitarId) => void;
-  onSelectVenue: (id: VenueId) => void;
-}
 
 /** The letter rows of the keyboard map, each indented a little further, as on a real keyboard. */
 const KEYBOARD_ROWS = ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'] as const;
@@ -77,6 +73,8 @@ export class GameHud {
   private readonly rhythmScore = byId<HTMLSpanElement>('hudRhythmScore');
   private readonly rhythmCombo = byId<HTMLSpanElement>('hudRhythmCombo');
   private readonly btnMenu = byId<HTMLButtonElement>('btnHudMenu');
+  private readonly btnMode = byId<HTMLButtonElement>('btnHudMode');
+  private readonly modeText = byId<HTMLSpanElement>('hudModeText');
 
   private readonly freeplayHint = byId<HTMLDivElement>('freeplayHint');
   private readonly kbMove = byId<HTMLDivElement>('kbMove');
@@ -95,15 +93,12 @@ export class GameHud {
 
   private readonly drawer = byId<HTMLDivElement>('rigDrawer');
   private readonly btnCloseDrawer = byId<HTMLButtonElement>('btnCloseDrawer');
-  private readonly btnModeFreeplay = byId<HTMLButtonElement>('btnModeFreeplay');
-  private readonly btnModeRhythm = byId<HTMLButtonElement>('btnModeRhythm');
   private readonly btnMoveScheme = byId<HTMLButtonElement>('btnMoveScheme');
   private readonly moveSchemeText = byId<HTMLSpanElement>('moveSchemeText');
-  private readonly btnPalmMute = byId<HTMLButtonElement>('btnPalmMute');
-  private readonly btnBackingBand = byId<HTMLButtonElement>('btnBackingBand');
+  private readonly bandButtons = buttons('[data-band]');
+  private readonly tremoloInput = byId<HTMLInputElement>('tremoloBpm');
+  private readonly tremoloText = byId<HTMLElement>('tremoloBpmText');
   private readonly btnChordBank = byId<HTMLButtonElement>('btnChordBank');
-  private readonly guitarButtons = buttons('[data-stage-guitar]');
-  private readonly venueButtons = buttons('[data-stage-venue]');
   private readonly presetButtons = buttons('[data-preset]');
   private readonly cameraButtons = buttons('[data-cam]');
 
@@ -176,12 +171,6 @@ export class GameHud {
       const venue = VENUE_NAMES.get(snap.venueId) ?? '';
       this.rigSub.textContent = `${guitar} · ${AMP_PRESETS[snap.preset].label} · ${venue}`;
     }
-    if (!prev || prev.guitarId !== snap.guitarId) {
-      for (const btn of this.guitarButtons) setPressed(btn, btn.dataset.stageGuitar === snap.guitarId);
-    }
-    if (!prev || prev.venueId !== snap.venueId) {
-      for (const btn of this.venueButtons) setPressed(btn, btn.dataset.stageVenue === snap.venueId);
-    }
     if (!prev || prev.preset !== snap.preset) {
       for (const btn of this.presetButtons) setPressed(btn, btn.dataset.preset === snap.preset);
     }
@@ -190,8 +179,8 @@ export class GameHud {
       const rhythm = snap.mode === 'rhythm';
       this.rhythmStats.classList.toggle('hidden', !rhythm);
       this.rhythmPanel.classList.toggle('hidden', !rhythm);
-      setPressed(this.btnModeFreeplay, !rhythm);
-      setPressed(this.btnModeRhythm, rhythm);
+      this.modeText.textContent = rhythm ? 'Rhythm' : 'Free play';
+      this.btnMode.classList.toggle('is-rhythm', rhythm);
     }
     if (!prev || prev.moveScheme !== snap.moveScheme || prev.chordBank !== snap.chordBank) {
       this.buildKeyboardMap(snap.moveScheme, snap.chordBank);
@@ -219,8 +208,14 @@ export class GameHud {
       for (const btn of this.cameraButtons) setPressed(btn, btn.dataset.cam === active);
     }
 
-    if (!prev || prev.palmMute !== snap.palmMute) setPressed(this.btnPalmMute, snap.palmMute);
-    if (!prev || prev.backingBandOn !== snap.backingBandOn) setPressed(this.btnBackingBand, snap.backingBandOn);
+    if (!prev || prev.backingBandOn !== snap.backingBandOn || prev.bandStyle !== snap.bandStyle) {
+      const band = snap.backingBandOn ? snap.bandStyle : 'off';
+      for (const btn of this.bandButtons) setPressed(btn, btn.dataset.band === band);
+    }
+    if (!prev || prev.tremoloBpm !== snap.tremoloBpm) {
+      this.tremoloInput.value = String(snap.tremoloBpm);
+      this.tremoloText.textContent = `${snap.tremoloBpm} BPM`;
+    }
     if (!prev || prev.chordBank !== snap.chordBank) setPressed(this.btnChordBank, snap.chordBank === 'power');
 
     if (!prev || prev.score !== snap.score) this.rhythmScore.textContent = snap.score.toLocaleString('en-US');
@@ -281,7 +276,7 @@ export class GameHud {
   }
 
   /** Wires every HUD control to the controller. Call once, after the controller exists. */
-  public bindControls(controller: GameController, handlers: GameHudHandlers): void {
+  public bindControls(controller: GameController): void {
     this.onOverlayChange = (anyOpen) => controller.setPlayInputEnabled(!anyOpen);
 
     for (const song of controller.songs) {
@@ -298,12 +293,10 @@ export class GameHud {
       if (e.target === this.drawer) this.setOpen(this.drawer, false);
     });
 
-    for (const btn of this.guitarButtons) {
-      btn.addEventListener('click', () => handlers.onSelectGuitar(btn.dataset.stageGuitar as GuitarId));
+    for (const btn of this.bandButtons) {
+      btn.addEventListener('click', () => controller.setBand(btn.dataset.band as BandStyle | 'off'));
     }
-    for (const btn of this.venueButtons) {
-      btn.addEventListener('click', () => handlers.onSelectVenue(btn.dataset.stageVenue as VenueId));
-    }
+    this.tremoloInput.addEventListener('input', () => controller.setTremoloBpm(Number(this.tremoloInput.value)));
     for (const btn of this.presetButtons) {
       btn.addEventListener('click', () => controller.applyPreset(btn.dataset.preset as PresetKey, true));
     }
@@ -311,11 +304,8 @@ export class GameHud {
       btn.addEventListener('click', () => controller.setCameraMode(Number(btn.dataset.cam) as CameraMode));
     }
 
-    this.btnModeFreeplay.addEventListener('click', () => controller.setMode('freeplay'));
-    this.btnModeRhythm.addEventListener('click', () => controller.setMode('rhythm'));
+    this.btnMode.addEventListener('click', () => controller.toggleMode());
     this.btnMoveScheme.addEventListener('click', () => controller.toggleMoveScheme());
-    this.btnPalmMute.addEventListener('click', () => controller.togglePalmMute());
-    this.btnBackingBand.addEventListener('click', () => controller.toggleBackingBand());
     this.btnChordBank.addEventListener('click', () => controller.toggleChordBank());
 
     this.laneButtons.forEach((btn, lane) => {

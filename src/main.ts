@@ -243,7 +243,6 @@ class BootSpinner {
 async function bootstrap(): Promise<void> {
   const stageContainer = getEl<HTMLDivElement>('stage-canvas');
   const rhythmCanvas = getEl<HTMLCanvasElement>('rhythmCanvas');
-  const reticleDot = getEl<HTMLDivElement>('reticleDot');
 
   const bootLoaderScreen = getEl<HTMLDivElement>('bootLoaderScreen');
   const stratLoaderCanvas = getEl<HTMLCanvasElement>('stratLoaderCanvas');
@@ -383,17 +382,13 @@ async function bootstrap(): Promise<void> {
     setTimeout(addNotice(msg, true), FAILURE_NOTICE_MS);
   };
 
-  const cycleStageGuitar = (dir: 1 | -1): void => {
-    if (!onStage()) return;
-    const idx = GUITAR_CATALOG.findIndex((g) => g.id === selectedGuitarId);
-    const nextIdx = (idx + dir + GUITAR_CATALOG.length) % GUITAR_CATALOG.length;
-    switchActiveGuitar(GUITAR_CATALOG[nextIdx].id, true, true);
-  };
-
   const stageScene = new StageScene(stageContainer, assets, engine, {
     onPadPreset: (preset) => controller?.applyPreset(preset, true),
     onZoneChange: (nearCrowd) => controller?.triggerZoneChange(nearCrowd),
-    onPointerLockChange: (locked) => reticleDot.classList.toggle('hidden', !locked),
+    // Esc releases the mouse before the page hears it: losing the lock on stage opens the settings at once
+    onPointerLockChange: (locked) => {
+      if (!locked && onStage()) hud.openDrawer();
+    },
   });
   bootReport.mark('stage-built');
 
@@ -685,7 +680,6 @@ async function bootstrap(): Promise<void> {
     onHudUpdate: (snap) => hud.render(snap),
     onSongFinished: (stats) => hud.showRecap(stats),
     onToast: showToast,
-    onCycleGuitar: cycleStageGuitar,
     onToggleMinimalHud: () => hud.toggleMinimal(),
     onToggleRigDrawer: () => hud.toggleDrawer(),
     onPauseSong: () => hud.openDrawer(),
@@ -697,10 +691,7 @@ async function bootstrap(): Promise<void> {
     devWindow.__shredder = { ...devWindow.__shredder, controller, audioEngine };
   }
 
-  hud.bindControls(controller, {
-    onSelectGuitar: (id) => void switchActiveGuitar(id, true, true),
-    onSelectVenue: (id) => void switchActiveVenue(id, true),
-  });
+  hud.bindControls(controller);
 
   /** Readies the audience and whatever is selected right now, following the selection if it changes meanwhile. */
   const ensureStageEnterable = async (): Promise<void> => {
@@ -732,7 +723,6 @@ async function bootstrap(): Promise<void> {
     toastContainer.classList.replace('top-16', 'top-6');
     hud.show();
     stageContainer.classList.remove('cursor-grab', 'active:cursor-grabbing');
-    stageContainer.classList.add('cursor-crosshair');
 
     // The scene follows the selection as each pick becomes ready; whatever has not caught up does so
     // here, so that the stage, its labels and its sound can never name different things
